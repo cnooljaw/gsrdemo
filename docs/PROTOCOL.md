@@ -533,9 +533,6 @@ C2S_LANDLORD_PLAY（1121）→ Call landlordattack.RoomPlayCommand
     └─ 结果未知 → 保留同一 OperationID 和金额，按原请求重试
 ```
 
-两个游戏在回执未知时都重提原 ID 和原内容，不追加玩家查账。重启只恢复已经保存的账务请求，不恢复未保存命中或进行中手牌；边界见[持久化与故障汇总](DESIGN.md#8-持久化与故障边界汇总)。
-
-
 ### 3.5 定海麻将终局
 
 ```text
@@ -551,3 +548,5 @@ C2S_LANDLORD_PLAY（1121）→ Call landlordattack.RoomPlayCommand
        → 目录向在线玩家 Send accessagent.DhmjSettlementPushCommand
        → Agent 下发 S2C_DHMJ_SETTLEMENT_PUSH（1396）个人回执
 ```
+
+三个游戏在结算结果未知时都使用原 ID 和原内容重试。客户端通过游戏响应或推送接收结果。节点重启只补交已经持久化的账务请求，具体可恢复的状态见[持久化与故障汇总](DESIGN.md#8-持久化与故障边界汇总)。
