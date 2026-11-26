@@ -223,14 +223,14 @@ Bind 超时可能已经生效，access 不自动重发，只尝试清理候选 L
 
 Node 为 `mole`。access Call 固定 [Entry](../nodes/mole/moleentryservice.go) 和 [MoleService](../nodes/mole/moleservice.go)，共享常量见 [Entry 契约](../common/rpc/moleentry/commands.gen.go)与 [Mole 契约](../common/rpc/mole/commands.gen.go)。`G=逻辑组标识 string`，沿用快照字段 `attack_name`，不是动态 ServiceName。
 
-| Service / Command | 方式 | 顺序参数 | 成功结果 |
-| --- | --- | --- | --- |
-| `mole-entry / 1` Enter | Call | `U, L, N, A` | 地鼠快照 map，附 `silver`；Entry 协调身份核对、缺失余额查询与完整入座 |
-| `mole / 2` Hit | Call | `U, L, G, actionID string, spawnSeq uint64, hole int64` | Hit 字段 map；accepted 附 `balance/available int64, revision uint64`；已拒绝原记录可无余额 |
-| `mole / 3` Snapshot | Call | `U, L, G` | 与 C/S Snapshot 对应的快照 map |
-| `mole / 4` Leave | Call | `U, L` | true；成员不存在也幂等成功，旧登录返回 stale_login；不取消已接纳账务 |
+| Service | Command 常量 | CommandID | 顺序参数 | 成功结果 |
+| --- | --- | ---: | --- | --- |
+| `mole-entry` | `MoleEnterCommand` | 1 | `U, L, N, A` | 地鼠快照 map，附 `silver`。Entry 协调身份核对、缺失余额查询与完整入座 |
+| `mole` | `MoleHitCommand` | 2 | `U, L, G, actionID string, spawnSeq uint64, hole int64` | Hit 字段 map。accepted 附 `balance/available int64, revision uint64`，已拒绝原记录可无余额 |
+| `mole` | `MoleSnapshotCommand` | 3 | `U, L, G` | 与 C/S Snapshot 对应的快照 map |
+| `mole` | `MoleLeaveCommand` | 4 | `U, L` | 成员不存在也幂等返回 true，旧登录返回 stale_login。已接纳的账务继续处理 |
 
-access 核对 Snapshot 回包的 `attack_name` 与当前逻辑组一致；成功 Leave 后清理组标识。断线即使未收到组名，也按当前 UserID、LoginID 向固定 `mole / 4` 尽力 Leave。非法回包处理见[失败与断线](DESIGN.md#33-失败替换与断线)。
+access 核对 Snapshot 回包的 `attack_name` 与当前逻辑组一致，成功 Leave 后清理组标识。断线时按当前 UserID、LoginID 尽力调用 `mole.MoleLeaveCommand`，组名可以缺失。非法回包处理见[失败与断线](DESIGN.md#33-失败替换与断线)。
 
 内部余额视图字段为 `balance/confirmed_balance/available int64`、`version/revision uint64`；access 在 C/S 边界把 confirmed_balance/version 转成 ConfirmedSilver。只有 MoleService 明确返回 `mole.balance_required`，Entry 才调用 `settlementread.GetBalanceCommand`；已有内存账不接受查询结果覆盖。
 
@@ -342,8 +342,8 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 | 来源 / Command | 顺序参数 | 接收行为 | 对应 C/S 消息 |
 | --- | --- | --- | --- |
-| mole / 100 SnapshotPush | `L, snapshot map` | 核对当前组，推送本人快照 | 1061 |
-| mole / 102 BalanceCorrection | `L, balance map` | 当前登录且仍在地鼠中才推送绝对余额 | 1062 |
+| mole / `MoleSnapshotPushCommand`（CommandID 100） | `L, snapshot map` | 核对当前组，推送本人快照 | 1061 |
+| mole / `MoleBalanceCorrectionPushCommand`（CommandID 102） | `L, balance map` | 当前登录且仍在地鼠中才推送绝对余额 | 1062 |
 | landlord / 111 SeatPush | `L, event map` | 核对当前桌，转发坐下、准备取消或离座 | 1191 |
 | landlord / 112 ReadyPush | `L, event map` | 转发准备事件 | 1192 |
 | landlord / 113 DealPush | `L, event map` | 转发本人的发牌 | 1193 |
@@ -392,18 +392,18 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 节点内协作使用本地 Call 或 Send。地鼠的 Entry、MoleService 和 Submission 通过消息协作，组与内存账之间直接调用普通函数。
 
-| 调用方 → Service / Command | 方式 | 顺序参数 | 结果与来源限制 |
-| --- | --- | --- | --- |
-| Entry → `mole / 1` Enter | Call | `U, L, N, A, seed map`；seed 可为 nil，否则为 `amount int64, version uint64` | 完整快照及 silver；缺账户且无 seed 返回 balance_required，不改状态；仅非零本地来源 |
-| Pulse → `mole / 5` Tick | Send | 无 | 先归批，再推进一批到期刷新；仅非零本地来源 |
-| MoleService → `自身 ServiceID / 12` Refresh | Send | 无 | 分批刷新剩余到期组；仅接受自身来源，最多一条续批在途；预算与失败边界见[刷新调度](DESIGN.md#54-检查点与故障边界) |
-| Submission → `mole / 6` InitAccounting | Send | `pool molePool, sequence uint64` | 初始化恢复统计；仅非零本地来源 |
-| Submission → `mole / 7` SettlementReceipt | Send | `receipt batchReceipt` 独立快照 | 应用回执与余额校正；仅非零本地来源 |
-| Submission / Pulse → `mole / 8` Pause | Send | 无 | 暂停新记账；仅非零本地来源 |
-| MoleService → `mole-submission / 1` Submit | Send | `batch moleBatch` 独立快照 | 接纳原批次，不代表完成结算 |
-| Pulse → `mole-submission / 2` Tick | Send | 无 | 恢复、结算重试及回执交付 |
+| 调用方 → 目标 Service | 本地 Command 常量 | CommandID | 方式 | 顺序参数 | 结果与来源限制 |
+| --- | --- | ---: | --- | --- | --- |
+| Entry → `mole` | `moleJoinCommand` | 1 | Call | `U, L, N, A, seed map`，seed 可为 nil，否则含 `amount int64, version uint64` | 完整快照及 silver。缺账户且无 seed 返回 balance_required，无状态变更。仅非零本地来源 |
+| Pulse → `mole` | `moleTickCommand` | 5 | Send | 无 | 先归批，再推进一批到期刷新。仅非零本地来源 |
+| MoleService → 自身 ServiceID | `moleRefreshCommand` | 12 | Send | 无 | 分批刷新剩余到期组，仅接受自身来源，最多一条续批在途。预算与失败边界见[刷新调度](DESIGN.md#54-检查点与故障边界) |
+| Submission → `mole` | `moleInitAccountingCommand` | 6 | Send | `pool molePool, sequence uint64` | 初始化恢复统计。仅非零本地来源 |
+| Submission → `mole` | `moleSettlementReceiptCommand` | 7 | Send | `receipt batchReceipt` 独立快照 | 应用回执与余额校正。仅非零本地来源 |
+| Submission / Pulse → `mole` | `molePauseCommand` | 8 | Send | 无 | 暂停新记账。仅非零本地来源 |
+| MoleService → `mole-submission` | `submissionBatchCommand` | 1 | Send | `batch moleBatch` 独立快照 | 接纳原批次，结算完成后另行交付回执 |
+| Pulse → `mole-submission` | `submissionTickCommand` | 2 | Send | 无 | 恢复、结算重试及回执交付 |
 
-内部验收入口为 `mole / 9` Balance（`U` → 余额视图）、`mole / 10` Pool（无参数 → 确认统计）、`mole / 11` OperationStatus（`U, hitID string` → 状态 map 或 nil）及 `mole-submission / 3` State。它们未接入客户端 MsgID，也不形成网络访问隔离。
+内部验收入口包括 `mole` 的 `moleBalanceCommand`（9，`U` → 余额视图）、`molePoolCommand`（10，无参数 → 确认统计）、`moleOperationStatusCommand`（11，`U, hitID string` → 状态 map 或 nil），以及 `mole-submission` 的 `submissionStateCommand`（3）。它们未接入客户端 MsgID，也不形成网络访问隔离。
 
 以下斗地主调用从 AttackService 发往本节点目录；牌桌 Tick 由本地 Pulse Send，继续拒绝远程来源。
 
@@ -480,29 +480,30 @@ Respond 动作编号为 1 右吃、2 中吃、3 左吃、4 直杠、5 碰、6 �
 ### 3.2 地鼠进入与一次命中
 
 ```text
-1011 Enter
-  → Agent Call mole/mole-entry/1
-  → Entry Call online/online/2
-  → 本地 Call mole/1 Enter
-  → 缺余额时 Call settlementread.GetBalanceCommand，再本地 Call mole/1
-  ← 1012：一次内存回调完成选组、入座、账户初始化并返回快照和 silver
+C2S_ENTER（1011）
+  → Agent Call moleentry.MoleEnterCommand
+  → Entry Call online.LookupCommand 核对当前登录
+  → Entry 本地 Call moleJoinCommand
+  → 缺余额时 Call settlementread.GetBalanceCommand，带确认余额重试 moleJoinCommand
+  ← S2C_ENTER（1012），返回完成选组、入座和账户初始化后的快照及 silver
 
-1021 Hit
-  → Agent Call mole/mole/2，携逻辑组标识
+C2S_HIT（1021）
+  → Agent Call mole.MoleHitCommand，传入逻辑组标识和本次命中参数
   → 私有组校验目标、固定 HitID 与扣返，普通函数调用内存账
-  ← 1022：首次接纳返回 HitID 和内存余额，客户端可继续
+  ← S2C_HIT（1022），首次接纳返回 HitID 和内存余额，客户端可继续
 ```
 
 ### 3.3 地鼠后台入账与差异校正
 
 ```text
-MoleService/accounting.flush 本地 Send 原批次给 Submission
+MoleService 归批后，向 Submission 本地 Send submissionBatchCommand（原批次）
   → Submission 保存 Redis 原批次
   → Call settlementwrite.SettleBatchCommand（原 BatchID 和内容）
   → 池成员提交 MySQL，直接返回完整回执或错误
   → Submission 校验回执，完成 Redis 统计和检查点；失败保留原请求/已收到的回执
-  → 本地 Send 完整回执给 MoleService/accounting.applyReceipt，应用确认余额并释放待扣
-  → 仅显示余额有差异时：Send 当前 Agent/102 → C/S 1062
+  → 本地 Send moleSettlementReceiptCommand（完整回执），MoleService 应用确认余额并释放待扣
+  → 显示余额有差异时 Send accessagent.MoleBalanceCorrectionPushCommand 给当前 Agent
+  → Agent 下发 S2C_BALANCE_PUSH（1062）
 ```
 
 ### 3.4 斗地主一局与三人结算
