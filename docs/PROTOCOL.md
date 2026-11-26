@@ -232,7 +232,7 @@ Node 为 `mole`。access Call 固定 [Entry](../nodes/mole/moleentryservice.go) 
 
 access 核对 Snapshot 回包的 `attack_name` 与当前逻辑组一致；成功 Leave 后清理组标识。断线即使未收到组名，也按当前 UserID、LoginID 向固定 `mole / 4` 尽力 Leave。非法回包处理见[失败与断线](DESIGN.md#33-失败替换与断线)。
 
-内部余额视图字段为 `balance/confirmed_balance/available int64`、`version/revision uint64`；access 在 C/S 边界把 confirmed_balance/version 转成 ConfirmedSilver。只有 MoleService 明确返回 `mole.balance_required` 才查询 `settlement-read / 4`，已有内存账不接受查询结果覆盖。
+内部余额视图字段为 `balance/confirmed_balance/available int64`、`version/revision uint64`；access 在 C/S 边界把 confirmed_balance/version 转成 ConfirmedSilver。只有 MoleService 明确返回 `mole.balance_required`，Entry 才调用 `settlementread.GetBalanceCommand`；已有内存账不接受查询结果覆盖。
 
 同 LoginID/ActionID 的相同目标请求在记录保留期间返回原结果，冲突拒绝；服务端生成 HitID 并固定抽样，OperationID 沿用 HitID。客户端结果未知不换 ID 重抽，不经 Entry 查询原 HitID。组、成员和内存账的同步规则及恢复边界见[地鼠设计](DESIGN.md#5-地鼠即时玩法与后台入账)。
 
@@ -261,18 +261,29 @@ Join 失败仍可能伴随旧成员回收的更新推送；该推送不代表本
 
 ### 2.6 通用银子结算接口
 
-mole、landlord 通过 `settlement_node` 指定目标（默认 `settlement`），dhmj 固定调用 `settlement`。入口见[Call 写入池](../nodes/settlement/settlementwriteservice.go)与[Call 读取池](../nodes/settlement/settlementreadservice.go)。
+mole、landlord 通过 `settlement_node` 指定目标（默认 `settlement`），dhmj 固定调用 `settlement`。调用方给 `Call` 传生成包里的 `ServiceName`、Command 常量和顺序参数。`CommandID` 是对应 Service 内的命令编号。
 
-| Service / Command | 调用方式 | 顺序参数 | 完成结果 |
-| --- | --- | --- | --- |
-| `settlement-write / 1` SettleBatch | Call，地鼠使用 | Batch 请求 map | 完整回执或错误；各笔单人操作分别判定 |
-| `settlement-write / 6` SettleSingle | Call | Single 请求 map | 完整回执或错误；一笔单人操作 |
-| `settlement-write / 7` SettleEqualGroup | Call，斗地主使用 | EqualGroup 请求 map | 输方各自封顶、赢家均分；返回每人的实际扣返和余额 |
-| `settlement-write / 8` SettleTransferGroup | Call | TransferGroup 请求 map | 按付款明细比例封顶；返回实际付款明细、每人实际扣返和余额 |
-| `settlement-write / 9` SettleTransferGroupWithFees | Call，定海麻将使用 | TransferGroupWithFees 请求 map | 同一事务先扣全员手续费，再按付款明细封顶；回执单列实扣手续费 |
-| `settlement-read / 2` GetBatch | 受控 Call | `batchID string` | 原回执，缺失为 nil；不是提交前置查询 |
-| `settlement-read / 3` GetOperation | 受控 Call | `U, operationID string` | OperationResult；不存在或 U 不是参与用户时为 nil |
-| `settlement-read / 4` GetBalance | 游戏准入/初始化或受控 Call | `U` | map：`user_id uint64, amount int64, version uint64`；钱包缺失报错 |
+#### 写池 `settlement-write`
+
+调用方引用 [`settlementwrite`](../common/rpc/settlementwrite/commands.gen.go)，服务端入口见[写池 Handler](../nodes/settlement/settlementwriteservice.go)。每个写命令接收一个 `map[string]any` 请求，字段见下方的写请求结构。
+
+| Command 常量 | CommandID | 调用场景 | 顺序参数 | 完成结果 |
+| --- | ---: | --- | --- | --- |
+| `SettleBatchCommand` | 1 | 地鼠归批入账 | Batch 请求 | 完整回执或错误，各笔单人操作分别判定 |
+| `SettleSingleCommand` | 6 | 单笔单人入账 | Single 请求 | 完整回执或错误，包含一笔单人操作的结果 |
+| `SettleEqualGroupCommand` | 7 | 斗地主终局 | EqualGroup 请求 | 输方各自封顶、赢家均分，返回每人的实际扣返和余额 |
+| `SettleTransferGroupCommand` | 8 | 按付款明细结算 | TransferGroup 请求 | 按付款明细比例封顶，返回实际付款、每人实际扣返和余额 |
+| `SettleTransferGroupWithFeesCommand` | 9 | 定海麻将终局 | TransferGroupWithFees 请求 | 同一事务先扣全员手续费，再按付款明细封顶，回执单列实扣手续费 |
+
+#### 读池 `settlement-read`
+
+调用方引用 [`settlementread`](../common/rpc/settlementread/commands.gen.go)，服务端入口见[读池 Handler](../nodes/settlement/settlementreadservice.go)。正常入账直接调用写池，批次和单笔操作查询用于受控验收与问题核对。
+
+| Command 常量 | CommandID | 调用场景 | 顺序参数 | 完成结果 |
+| --- | ---: | --- | --- | --- |
+| `GetBatchCommand` | 2 | 受控查询批次 | `batchID string` | 原回执，缺失时返回 `nil` |
+| `GetOperationCommand` | 3 | 受控查询单笔操作 | `userID uint64, operationID string` | OperationResult，操作不存在或该用户未参与时返回 `nil` |
+| `GetBalanceCommand` | 4 | 游戏准入、初始化或受控查询 | `userID uint64` | map 含 `user_id uint64`、`amount int64`、`version uint64`，钱包缺失时报错 |
 
 #### 写请求结构
 
@@ -291,12 +302,12 @@ mole、landlord 通过 `settlement_node` 指定目标（默认 `settlement`）�
 
 地鼠每锤一个单人 Operation，items 保留 `hammer_cost` 与 `hammer_reward` 两类，即使奖励为零也保留；斗地主每局一个 EqualGroup，三人的 changes 分类为 `game_win_loss`。settlement 不解释概率、牌型或业务输赢规则，detail 仅作归档。
 
-Group 接口的规则及限制：
+各 Group 命令按以下规则计算扣返。
 
-- **7 均分**：采用 EqualGroup 请求结构，每人一条 change；正 Debit 表示输家且 Credit 必须为 0，Debit 为 0 的条目表示赢家（理论 Credit 可为 0，非参与者不应列入）。至少一输一赢，理论总扣款等于总返还；赢家理论 Credit 按理论奖池均分，余数按赢家 UserID 从大到小分配。每个输家按事务内余额独立封顶，实际扣款合计重新均分赢家，余数采用相同顺序；余额不足不由其他输家补足。
-- **8 明细**：`transfers` 为 1～512 条，不同付款人与收款人均为非零 UserID，amount 为正，每对付款人/收款人最多一条，全部参与者为 2～64 人。每位付款人按事务开始时的钱包余额独立封顶，实付款按原应付比例向下取整，余数按收款 UserID 从大到小分配；同组收入不能提前用于付款。请求明细顺序不影响身份，实际明细按付款、收款 UserID 升序返回。
-- **9 明细加手续费**：每人实扣手续费为应收手续费与事务内锁定余额的较小值。扣费后的剩余余额用于接口 8 的付款分配，同组入账不能抵付手续费或本组付款。付款双方都必须列在 `fees` 中，仅收手续费时可传空 `transfers`。费用按 UserID 升序返回。
-- 牌局实际付款合计等于返还合计。接口 9 的总实扣等于牌局实付与手续费之和。所有人实际扣返均为零时仍返回 committed，钱包余额和版本不变。每个发生实际扣款或返还的钱包版本增加一次。余额、版本或请求金额溢出返回错误并回滚，不保存财务终态。
+- `SettleEqualGroupCommand` 每人接收一条 change。正 Debit 表示输家且 Credit 必须为 0，Debit 为 0 的条目表示赢家（理论 Credit 可为 0，非参与者不应列入）。至少一输一赢，理论总扣款等于总返还。赢家理论 Credit 按理论奖池均分，余数按赢家 UserID 从大到小分配。每个输家按事务内余额独立封顶，实际扣款合计重新均分赢家，余数采用相同顺序。余额不足不由其他输家补足。
+- `SettleTransferGroupCommand` 接收 1～512 条 `transfers`，不同付款人与收款人均为非零 UserID，amount 为正，每对付款人和收款人最多一条，全部参与者为 2～64 人。每位付款人按事务开始时的钱包余额独立封顶，实付款按原应付比例向下取整，余数按收款 UserID 从大到小分配。同组收入不能提前用于付款。请求明细顺序不影响身份，实际明细按付款、收款 UserID 升序返回。
+- `SettleTransferGroupWithFeesCommand` 按应收手续费与事务内锁定余额的较小值扣费，再用剩余余额按上一条规则分配。同组入账不能抵付手续费或本组付款。付款双方都必须列在 `fees` 中，仅收手续费时可传空 `transfers`。费用按 UserID 升序返回。
+- 牌局实际付款合计等于返还合计。带手续费结算的总实扣等于牌局实付与手续费之和。所有人实际扣返均为零时仍返回 committed，钱包余额和版本不变。每个发生实际扣款或返还的钱包版本增加一次。余额、版本或请求金额溢出返回错误并回滚，不保存财务终态。
 
 | 校验项 | 约束 |
 | --- | --- |
@@ -312,12 +323,12 @@ Group 接口的规则及限制：
 | --- | --- | --- |
 | Receipt | `batch_id string, results list, balances list` | Single/Group 同样返回此结构，results 只有一项 |
 | OperationResult | `operation_id/status/reason/origin_batch string` | status 为 committed/rejected；origin_batch 为首次保存该操作的批次 |
-| Group 的 OperationResult | 基础字段 + `actual_changes list`。8/9 增加 `actual_transfers list`，9 增加 `actual_fees list` | `actual_changes` 每项为 `user_id uint64, debit/credit int64`；实际付款和费用沿用请求字段，amount 可以为 0。接口 9 的 debit 含手续费，减去该用户的 `actual_fees.amount` 即为牌局实付 |
+| Group 的 OperationResult | 基础字段 + `actual_changes list`。按付款明细结算增加 `actual_transfers list`，带手续费结算再增加 `actual_fees list` | `actual_changes` 每项为 `user_id uint64, debit/credit int64`。实际付款和费用沿用请求字段，amount 可以为 0。带手续费结算的 debit 含手续费，减去该用户的 `actual_fees.amount` 即为牌局实付 |
 | balances 项 | `user_id uint64, amount int64, version uint64` | 本次提交后的余额；原批次重提返回原历史回执，不能覆盖调用方较新的版本 |
 
-Call 成功返回回执后，财务结果仍看每项 status。1/6 的 rejected reason 为 insufficient_silver、balance_overflow 或 version_overflow；committed 时为空。7～9 对余额不足采用封顶，成功结果为 committed；其余额/版本溢出返回错误，不写入 rejected。接口 3 仅返回基本 OperationResult。
+Call 成功返回回执后，财务结果仍看每项 status。`SettleBatchCommand` 和 `SettleSingleCommand` 的 rejected reason 为 insufficient_silver、balance_overflow 或 version_overflow，committed 时为空。三种 Group 命令对余额不足采用封顶，成功结果为 committed，其余额或版本溢出返回错误，不写入 rejected。`GetOperationCommand` 仅返回基本 OperationResult。
 
-OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容复用原终态，不重复扣返；不同内容或切换接口策略报 identity_conflict。摘要由规范化内部结构的 JSON 作 SHA-256：单人及均分明细按 UserID/Reason/Debit/Credit 排序但不合并，批次操作顺序保持有意义。接口 8/9 的付款明细按付款、收款 UserID 排序，接口 9 的费用按 UserID 排序。Single、均分、付款明细、付款明细加手续费的内部 BatchID 分别使用 `single-`、`group-equal-`、`group-transfer-`、`group-transfer-fees-` 加 OperationID 的 SHA-256 十六进制。
+OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容复用原终态，不重复扣返；不同内容或切换接口策略报 identity_conflict。将规范化内部结构编码为 JSON，再计算 SHA-256 摘要。单人及均分明细按 UserID、Reason、Debit、Credit 排序但不合并，批次操作保留原顺序。付款明细按付款、收款 UserID 排序，费用按 UserID 排序。Single、均分、付款明细、付款明细加手续费的内部 BatchID 分别使用 `single-`、`group-equal-`、`group-transfer-`、`group-transfer-fees-` 加 OperationID 的 SHA-256 十六进制。
 
 斗地主由本桌直接 Call 写池，校验原 OperationID、终态和三名参与者余额后推送各自的结算事件，再清理待记录。结果未知保留原请求，确认后不再调用结算；等待预算、重试及恢复边界见[斗地主恢复设计](DESIGN.md#63-重试清理与恢复)。
 
@@ -473,7 +484,7 @@ Respond 动作编号为 1 右吃、2 中吃、3 左吃、4 直杠、5 碰、6 �
   → Agent Call mole/mole-entry/1
   → Entry Call online/online/2
   → 本地 Call mole/1 Enter
-  → 仅缺余额：Call settlement-read/4，再本地 Call mole/1
+  → 缺余额时 Call settlementread.GetBalanceCommand，再本地 Call mole/1
   ← 1012：一次内存回调完成选组、入座、账户初始化并返回快照和 silver
 
 1021 Hit
@@ -487,7 +498,7 @@ Respond 动作编号为 1 右吃、2 中吃、3 左吃、4 直杠、5 碰、6 �
 ```text
 MoleService/accounting.flush 本地 Send 原批次给 Submission
   → Submission 保存 Redis 原批次
-  → Call settlement-write/1（原 BatchID 和内容）
+  → Call settlementwrite.SettleBatchCommand（原 BatchID 和内容）
   → 池成员提交 MySQL，直接返回完整回执或错误
   → Submission 校验回执，完成 Redis 统计和检查点；失败保留原请求/已收到的回执
   → 本地 Send 完整回执给 MoleService/accounting.applyReceipt，应用确认余额并释放待扣
@@ -499,7 +510,7 @@ MoleService/accounting.flush 本地 Send 原批次给 Submission
 ```text
 1101 Enter → Call landlord/landlord/1 → Call RoomName/1 Join
   → 桌核对 Online 与本地成员实例 → 返回 1102 本人快照
-1111 Ready → Call RoomName/2 → Call settlement-read/4 准入
+1111 Ready → Call RoomName/2 → Call settlementread.GetBalanceCommand 准入
   → 广播准备，全员就绪时发牌 → 返回 1005 ActionAck
 1171 Call / 1181 Rob / 1121 Play → 桌 / 6、7、3（携带当前 Turn）
   → 桌更新状态、Send 事件给三名玩家
@@ -507,7 +518,7 @@ MoleService/accounting.flush 本地 Send 原批次给 Submission
   ← 1005 ActionAck：操作已执行
 
 局末尝试结算（最后一手发起，待确认时由 Pulse 推进）
-  → 保存 Redis 待请求后 Call settlement-write/7
+  → 保存 Redis 待请求后 Call settlementwrite.SettleEqualGroupCommand
     ├─ 有效回执 → applyReceipt → Send 当前 Agent/116 → C/S 1196 个人结算结果
     │  → 删除 Redis 待记录，删除失败只重试删除
     └─ 结果未知 → 保留同一 OperationID 和金额，按原请求重试
@@ -520,7 +531,7 @@ MoleService/accounting.flush 本地 Send 原批次给 Submission
 
 ```text
 牌桌结束 → Pulse 唤醒牌桌 → 从规则计算理论付款
-  → 保存本局请求到 Redis → Call settlement-write/9
+  → 保存本局请求到 Redis → Call settlementwrite.SettleTransferGroupWithFeesCommand
   → 校验完整回执 → 本人快照可读实扣费用、扣返与余额
   → 清理 Redis 待记录，失败时重试删除
   → Send 通知目录 → Send access Agent/119 → 推送本人结算 1396
