@@ -196,12 +196,12 @@ Access 支持推送 `1396 DhmjSettlementPush`，字段为 `table_name` 和本人
 
 Node 为 `login`，入口见 [AuthService](../nodes/login/authservice.go)、[TokenService](../nodes/login/tokenservice.go)，共享命令分别见 [Auth 契约](../common/rpc/auth/commands.gen.go)、[Token 契约](../common/rpc/token/commands.gen.go)。
 
-| Service / Command | 正常调用方与方式 | 顺序参数 | 成功结果 |
-| --- | --- | --- | --- |
-| `auth / 1` PasswordAuth | Agent，Cluster Call | `username string, password string` | map：`user_id uint64, access_token string, expires_at_ms int64` |
-| `token / 1` Issue | Auth，本地 Call；受信任签发入口 | `user_id uint64` | 同上，每次签发新凭据 |
-| `token / 2` Verify | Agent，Cluster Call | `access_token string` | `user_id uint64` |
-| `token / 3` Revoke | 受信任管理调用，Call | `access_token string` | bool；删除为 true，缺失为 false |
+| Service | Command 常量 | CommandID | 调用方与方式 | 顺序参数 | 成功结果 |
+| --- | --- | ---: | --- | --- | --- |
+| `auth` | `AuthenticateCommand` | 1 | Agent，Cluster Call | `username string, password string` | map 含 `user_id uint64`、`access_token string`、`expires_at_ms int64` |
+| `token` | `IssueCommand` | 1 | 受信任的签发入口，Auth 本地 Call 使用 `issueCommand` | `userID uint64` | 同上，每次签发新凭据 |
+| `token` | `VerifyCommand` | 2 | Agent，Cluster Call | `access_token string` | `user_id uint64` |
+| `token` | `RevokeCommand` | 3 | 受信任的管理调用，Call | `access_token string` | 删除时返回 true，缺失时返回 false |
 
 Verify 不续期，Revoke 不踢已登录连接。账号不存在和密码错误统一拒绝；接口不负责创建账号或钱包。Token 的 Redis 格式、TTL 和重启边界归[认证设计](DESIGN.md#32-密码认证与-token-登录)，不在协议文档重复展开。
 
@@ -209,11 +209,11 @@ Verify 不续期，Revoke 不踢已登录连接。账号不存在和密码错误
 
 Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice.go)，共享命令见 [生成契约](../common/rpc/online/commands.gen.go)。
 
-| Command | 调用方与方式 | 顺序参数 | 成功结果与边界 |
-| --- | --- | --- | --- |
-| 1 Bind | Agent，Call | `U, L, N, A` | 被替换的位置 map；首次绑定或当前同地址重复提交返回 nil |
-| 2 Lookup | 游戏进入协调，Call | `U` | 当前 map；无记录为 nil |
-| 3 Unbind | Agent，Call；未确认登录的清理可 Send | `U, L` | bool；仅删除匹配的当前 LoginID |
+| Command 常量 | CommandID | 调用方与方式 | 顺序参数 | 成功结果与边界 |
+| --- | ---: | --- | --- | --- |
+| `BindCommand` | 1 | Agent，Call | `U, L, N, A` | 被替换的位置 map，首次绑定或当前同地址重复提交返回 nil |
+| `LookupCommand` | 2 | 游戏进入协调，Call | `U` | 当前位置 map，无记录时返回 nil |
+| `UnbindCommand` | 3 | Agent 通常用 Call，清理未确认登录时用 Send | `U, L` | 仅在 LoginID 匹配时删除当前位置并返回 true |
 
 位置 map 含 `login_id/access_node/agent_name string`。不同 LoginID 按目录实际处理顺序替换；当前 LoginID 绑定不同地址报冲突，不修改状态。已被替换或解绑的旧 LoginID 不得再次 Bind；有限的当前重复提交规则不是永久幂等。
 
@@ -340,29 +340,29 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 目标均为对应玩家的 `AccessNode / AgentName`，以 Cluster.Send 调用。业务命令同属动态 Agent Service，共享常量见 [Agent 契约](../common/rpc/accessagent/commands.gen.go)，不包含固定 ServiceName。Agent 先核对当前 LoginID，游戏组件另核对自身路由。
 
-| 来源 / Command | 顺序参数 | 接收行为 | 对应 C/S 消息 |
-| --- | --- | --- | --- |
-| mole / `MoleSnapshotPushCommand`（CommandID 100） | `L, snapshot map` | 核对当前组，推送本人快照 | 1061 |
-| mole / `MoleBalanceCorrectionPushCommand`（CommandID 102） | `L, balance map` | 当前登录且仍在地鼠中才推送绝对余额 | 1062 |
-| landlord / `LandlordSeatPushCommand`（CommandID 111） | `L, event map` | 核对当前桌，转发坐下、准备取消或离座 | 1191 |
-| landlord / `LandlordReadyPushCommand`（CommandID 112） | `L, event map` | 转发准备事件 | 1192 |
-| landlord / `LandlordDealPushCommand`（CommandID 113） | `L, event map` | 转发本人的发牌 | 1193 |
-| landlord / `LandlordBidPushCommand`（CommandID 114） | `L, event map` | 转发叫抢事件 | 1194 |
-| landlord / `LandlordPlayPushCommand`（CommandID 115） | `L, event map` | 转发出牌事件 | 1195 |
-| landlord / `LandlordSettlementPushCommand`（CommandID 116） | `L, event map` | 转发本人的结算回执 | 1196 |
-| landlord / `LandlordTrusteePushCommand`（CommandID 117） | `L, event map` | 转发托管状态和操作时间 | 1197 |
-| landlord / `LandlordTurnPushCommand`（CommandID 118） | `L, event map` | 转发动画结束后的轮次开放 | 1198 |
-| dhmj / `DhmjSettlementPushCommand`（CommandID 119） | `L, payload map`，含 `table_name string, settlement map` | 核对当前登录、牌桌和回执 UserID，再转发 committed 回执 | 1396 |
-| dhmj / `DhmjDiscardPushCommand`（CommandID 120） | `L, payload map`，含 `table_name, revision, seat, turn, tile` | 核对当前登录和牌桌，校验出牌字段并转发 | 1392 |
-| dhmj / `DhmjDrawPushCommand`（CommandID 121） | `L, payload map`，字段同 C/S | 核对当前登录和牌桌，按接收座位控制 `tile` | 1393 |
-| dhmj / `DhmjFlowerPushCommand`（CommandID 122） | `L, payload map`，字段同 C/S | 核对当前登录和牌桌，按接收座位控制 `replacements` | 1394 |
-| dhmj / `DhmjDealPushCommand`（CommandID 123） | `L, payload map`，字段同 C/S | 核对当前登录、牌桌、接收座位和名单中的本人身份，再转发本人起手牌 | 1395 |
-| dhmj / `DhmjTurnPushCommand`（CommandID 124） | `L, payload map`，字段同 C/S | 核对当前登录、牌桌和接收座位，拒绝阶段或本人选项不一致的消息 | 1397 |
-| dhmj / `DhmjMeldPushCommand`（CommandID 125） | `L, payload map`，字段同 C/S | 核对当前登录和牌桌，转发生效的副露 | 1398 |
-| dhmj / `DhmjRoundEndPushCommand`（CommandID 126） | `L, payload map`，字段同 C/S | 核对当前登录和牌桌，转发完整终局裁决 | 1399 |
-| dhmj / `DhmjSeatPushCommand`（CommandID 127） | `L, payload map`，字段同 C/S | 核对当前登录和牌桌，转发进桌、准备或离桌变化 | 1401 |
-| dhmj / `DhmjTrusteePushCommand`（CommandID 128） | `L, payload map`，字段同 C/S | 核对当前登录和牌桌，转发变更座位的托管状态 | 1402 |
-| 新登录 Agent / 101 Replaced | `oldLoginID string` | 仅匹配旧登录时清理游戏、条件 Unbind 并退出 | 关闭旧连接，无专用业务响应 |
+| 来源 | Command 常量 | CommandID | 顺序参数 | 接收行为 | C/S MsgID |
+| --- | --- | ---: | --- | --- | --- |
+| mole | `MoleSnapshotPushCommand` | 100 | `L, snapshot map` | 核对当前组，推送本人快照 | 1061 |
+| mole | `MoleBalanceCorrectionPushCommand` | 102 | `L, balance map` | 当前登录且仍在地鼠中才推送绝对余额 | 1062 |
+| landlord | `LandlordSeatPushCommand` | 111 | `L, event map` | 核对当前桌，转发坐下、准备取消或离座 | 1191 |
+| landlord | `LandlordReadyPushCommand` | 112 | `L, event map` | 转发准备事件 | 1192 |
+| landlord | `LandlordDealPushCommand` | 113 | `L, event map` | 转发本人的发牌 | 1193 |
+| landlord | `LandlordBidPushCommand` | 114 | `L, event map` | 转发叫抢事件 | 1194 |
+| landlord | `LandlordPlayPushCommand` | 115 | `L, event map` | 转发出牌事件 | 1195 |
+| landlord | `LandlordSettlementPushCommand` | 116 | `L, event map` | 转发本人的结算回执 | 1196 |
+| landlord | `LandlordTrusteePushCommand` | 117 | `L, event map` | 转发托管状态和操作时间 | 1197 |
+| landlord | `LandlordTurnPushCommand` | 118 | `L, event map` | 转发动画结束后的轮次开放 | 1198 |
+| dhmj | `DhmjSettlementPushCommand` | 119 | `L, payload map`，含 `table_name string, settlement map` | 核对当前登录、牌桌和回执 UserID，再转发 committed 回执 | 1396 |
+| dhmj | `DhmjDiscardPushCommand` | 120 | `L, payload map`，含 `table_name, revision, seat, turn, tile` | 核对当前登录和牌桌，校验出牌字段并转发 | 1392 |
+| dhmj | `DhmjDrawPushCommand` | 121 | `L, payload map`，字段同 C/S | 核对当前登录和牌桌，按接收座位控制 `tile` | 1393 |
+| dhmj | `DhmjFlowerPushCommand` | 122 | `L, payload map`，字段同 C/S | 核对当前登录和牌桌，按接收座位控制 `replacements` | 1394 |
+| dhmj | `DhmjDealPushCommand` | 123 | `L, payload map`，字段同 C/S | 核对当前登录、牌桌、接收座位和名单中的本人身份，再转发本人起手牌 | 1395 |
+| dhmj | `DhmjTurnPushCommand` | 124 | `L, payload map`，字段同 C/S | 核对当前登录、牌桌和接收座位，拒绝阶段或本人选项不一致的消息 | 1397 |
+| dhmj | `DhmjMeldPushCommand` | 125 | `L, payload map`，字段同 C/S | 核对当前登录和牌桌，转发生效的副露 | 1398 |
+| dhmj | `DhmjRoundEndPushCommand` | 126 | `L, payload map`，字段同 C/S | 核对当前登录和牌桌，转发完整终局裁决 | 1399 |
+| dhmj | `DhmjSeatPushCommand` | 127 | `L, payload map`，字段同 C/S | 核对当前登录和牌桌，转发进桌、准备或离桌变化 | 1401 |
+| dhmj | `DhmjTrusteePushCommand` | 128 | `L, payload map`，字段同 C/S | 核对当前登录和牌桌，转发变更座位的托管状态 | 1402 |
+| 新登录 Agent | `ReplacedCommand` | 101 | `oldLoginID string` | 旧 Agent 仅在 LoginID 匹配时清理游戏、条件解绑并退出 | 关闭旧连接，无专用业务响应 |
 
 推送 Send 接纳不等于客户端送达，不以玩家确认收包作为结算幂等或 Redis 清理条件。结算 Call 的回执由游戏处理，再按各自协议返回或推送客户端结果。
 
@@ -464,18 +464,19 @@ Respond 动作编号为 1 右吃、2 中吃、3 左吃、4 直杠、5 碰、6 �
 ### 3.1 认证、登录与旧连接替换
 
 ```text
-客户端 PasswordAuth 1003
-  → Agent Call login/auth/1
-  → Auth 验证 MySQL 密码，本地 Call token/1
-  ← 1004：平台 Token（尚未登录）
+C2S_PASSWORD_AUTH（1003）
+  → Agent Call auth.AuthenticateCommand
+  → Auth 校验 MySQL 中的账号凭据，本地 Call issueCommand 签发 Token
+  ← S2C_PASSWORD_AUTH（1004），返回平台 Token（尚未登录）
 
-客户端 Login 1001
-  → Agent Call login/token/2
-  → Agent Call online/online/1 Bind
-  → 若有旧位置：Send 旧 AccessNode/AgentName/101（不等待清理）
-  ← 1002：登录成功
+C2S_LOGIN（1001）
+  → Agent Call token.VerifyCommand，取得 UserID 并生成本次 LoginID
+  → Agent Call online.BindCommand，绑定当前连接地址
+  → 若有旧位置，向旧 AccessNode / AgentName Send replacedCommand，参数为旧 LoginID
+  ← S2C_LOGIN（1002），返回已登录的 UserID
 
-旧 Agent 独立处理 101：尽力离开游戏、条件 Unbind、退出
+旧 Agent 收到 replacedCommand 且 LoginID 匹配
+  → 尽力离开游戏 → Call online.UnbindCommand 条件解绑 → 退出
 ```
 
 ### 3.2 地鼠进入与一次命中
