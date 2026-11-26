@@ -238,22 +238,22 @@ access 核对 Snapshot 回包的 `attack_name` 与当前逻辑组一致，成功
 
 ### 2.5 landlord：凑桌与牌桌操作
 
-Node 为 `landlord`，正常调用者为 access Agent。入口见[目录](../nodes/landlord/landlordservice.go)与[牌桌](../nodes/landlord/attackservice.go)。
+Node 为 `landlord`，表中的跨节点请求由 access Agent 使用 Call 发起。入口见[目录](../nodes/landlord/landlordservice.go)与[牌桌](../nodes/landlord/attackservice.go)。
 
-共享命令分别见 [目录契约](../common/rpc/landlord/commands.gen.go)、[AttackService 契约](../common/rpc/landlordattack/commands.gen.go)。目录含固定 ServiceName，牌桌只生成命令；共享编号不改变各 Handler 的实际调用边界。
+共享命令分别见[目录契约](../common/rpc/landlord/commands.gen.go)和[AttackService 契约](../common/rpc/landlordattack/commands.gen.go)。目录使用固定 ServiceName `landlord`，牌桌使用目录返回的 `RoomName`。各 Handler 的来源限制仍按实际接线执行。
 
-| Service / Command | 方式 | 顺序参数 | 成功结果 |
-| --- | --- | --- | --- |
-| `landlord / 1` Resolve | Call | `U, L` | map：`room_name/membership string`，本次预留有效 30 秒；重试会生成新 Membership 并更新期限 |
-| `RoomName / 1` Join | Call | `U, L, N, A, M` | 本人桌快照 map。核对 Online、目录成员实例及预留期限，过期返回 stale_login。重登原座时解除托管 |
-| `RoomName / 2` Ready | Call | `U, L` | true；钱包至少 20，未冻结资金；失败保持原桌状态，发牌后再 Ready 返回 busy |
-| `RoomName / 6` Call | Call | `U, L, turn uint64, yes bool` | true；叫/不叫 |
-| `RoomName / 7` Rob | Call | `U, L, turn uint64, yes bool` | true；抢/不抢 |
-| `RoomName / 3` Play | Call | `U, L, turn uint64, cards list`，元素为 int64 | true；空列表表示不出 |
-| `RoomName / 9` Trustee | Call | `U, L, enabled bool` | true 表示已达到请求的托管状态；状态变化时广播 Trustee |
-| `RoomName / 4` Snapshot | Call | `U, L` | 本人桌快照 |
-| `RoomName / 5` Leave | Call | `U, L` | 本桌接纳离开或已无该用户时返回 true。局中离开会开启托管并保留座位。同一用户在桌但 LoginID 不匹配时返回 stale_login。收到 true 或原牌桌明确不存在时，Agent 清路由并返回 C/S `ActionAck`。回收边界见[设计](DESIGN.md#63-重试清理与恢复) |
-| `landlord / 5` Discard | Call | `roomName string` | 无业务结果；仅确认桌已消失时清理路由再重新 Resolve |
+| Service | Command 常量 | CommandID | 顺序参数 | 成功结果 |
+| --- | --- | ---: | --- | --- |
+| `landlord` | `ResolveCommand` | 1 | `U, L` | map 含 `room_name`、`membership`（均为 string），预留有效 30 秒。重试生成新 Membership 并更新期限 |
+| `landlord` | `DiscardCommand` | 5 | `roomName string` | 确认桌已消失后清理路由，Agent 再重新 Resolve。无业务结果 |
+| `RoomName` | `RoomJoinCommand` | 1 | `U, L, N, A, M` | 本人桌快照 map。核对 Online、目录成员实例及预留期限，过期返回 stale_login。重登原座时解除托管 |
+| `RoomName` | `RoomReadyCommand` | 2 | `U, L` | true。准入余额至少 20，无资金冻结。失败保持原桌状态，发牌后再 Ready 返回 busy |
+| `RoomName` | `RoomBidCommand` | 6 | `U, L, turn uint64, yes bool` | true，已接纳叫或不叫 |
+| `RoomName` | `RoomRobCommand` | 7 | `U, L, turn uint64, yes bool` | true，已接纳抢或不抢 |
+| `RoomName` | `RoomPlayCommand` | 3 | `U, L, turn uint64, cards list`，元素为 int64 | true，已接纳出牌。空列表表示不出 |
+| `RoomName` | `RoomTrusteeCommand` | 9 | `U, L, enabled bool` | true 表示已达到请求的托管状态。状态变化时广播 Trustee |
+| `RoomName` | `RoomSnapshotCommand` | 4 | `U, L` | 本人桌快照 |
+| `RoomName` | `RoomLeaveCommand` | 5 | `U, L` | 本桌接纳离开或已无该用户时返回 true。局中离开会开启托管并保留座位。同一用户在桌但 LoginID 不匹配时返回 stale_login。收到 true 或原牌桌明确不存在时，Agent 清路由并返回 C/S `ActionAck`。回收边界见[设计](DESIGN.md#63-重试清理与恢复) |
 
 快照 map 与 C/S LandlordSnapshot 字段对应。access 核对 Join、Snapshot 回包的 `room_name`，并将 Ready、Call、Rob、Play、Trustee、Leave 的 `true` 转为 `ActionAck`。异常回包走[非法回包流程](DESIGN.md#33-失败替换与断线)。Join 超时可能已加入，只有明确目标不存在、已关闭或已崩溃才走 Discard 并重新选桌。目录和牌桌之间的本地消息见[节点内协作](#29-节点内协作)。
 
@@ -344,14 +344,14 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 | --- | --- | --- | --- |
 | mole / `MoleSnapshotPushCommand`（CommandID 100） | `L, snapshot map` | 核对当前组，推送本人快照 | 1061 |
 | mole / `MoleBalanceCorrectionPushCommand`（CommandID 102） | `L, balance map` | 当前登录且仍在地鼠中才推送绝对余额 | 1062 |
-| landlord / 111 SeatPush | `L, event map` | 核对当前桌，转发坐下、准备取消或离座 | 1191 |
-| landlord / 112 ReadyPush | `L, event map` | 转发准备事件 | 1192 |
-| landlord / 113 DealPush | `L, event map` | 转发本人的发牌 | 1193 |
-| landlord / 114 BidPush | `L, event map` | 转发叫抢事件 | 1194 |
-| landlord / 115 PlayPush | `L, event map` | 转发出牌事件 | 1195 |
-| landlord / 116 SettlementPush | `L, event map` | 转发本人的结算回执 | 1196 |
-| landlord / 117 TrusteePush | `L, event map` | 转发托管状态和操作时间 | 1197 |
-| landlord / 118 TurnPush | `L, event map` | 转发动画结束后的轮次开放 | 1198 |
+| landlord / `LandlordSeatPushCommand`（CommandID 111） | `L, event map` | 核对当前桌，转发坐下、准备取消或离座 | 1191 |
+| landlord / `LandlordReadyPushCommand`（CommandID 112） | `L, event map` | 转发准备事件 | 1192 |
+| landlord / `LandlordDealPushCommand`（CommandID 113） | `L, event map` | 转发本人的发牌 | 1193 |
+| landlord / `LandlordBidPushCommand`（CommandID 114） | `L, event map` | 转发叫抢事件 | 1194 |
+| landlord / `LandlordPlayPushCommand`（CommandID 115） | `L, event map` | 转发出牌事件 | 1195 |
+| landlord / `LandlordSettlementPushCommand`（CommandID 116） | `L, event map` | 转发本人的结算回执 | 1196 |
+| landlord / `LandlordTrusteePushCommand`（CommandID 117） | `L, event map` | 转发托管状态和操作时间 | 1197 |
+| landlord / `LandlordTurnPushCommand`（CommandID 118） | `L, event map` | 转发动画结束后的轮次开放 | 1198 |
 | dhmj / 119 DhmjSettlementPush | `L, payload map`，含 `table_name string, settlement map` | 核对当前登录、牌桌和回执 UserID，再转发 committed 回执 | 1396 |
 | dhmj / 120 DhmjDiscardPush | `L, payload map`，含 `table_name, revision, seat, turn, tile` | 核对当前登录和牌桌，校验出牌字段并转发 | 1392 |
 | dhmj / 121 DhmjDrawPush | `L, payload map`，字段同 C/S | 核对当前登录和牌桌，按接收座位控制 `tile` | 1393 |
@@ -405,17 +405,17 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 内部验收入口包括 `mole` 的 `moleBalanceCommand`（9，`U` → 余额视图）、`molePoolCommand`（10，无参数 → 确认统计）、`moleOperationStatusCommand`（11，`U, hitID string` → 状态 map 或 nil），以及 `mole-submission` 的 `submissionStateCommand`（3）。它们未接入客户端 MsgID，也不形成网络访问隔离。
 
-以下斗地主调用从 AttackService 发往本节点目录；牌桌 Tick 由本地 Pulse Send，继续拒绝远程来源。
+斗地主的 AttackService 通过本地消息访问目录。Pulse 通过本地 Send 唤醒对应牌桌。
 
-| Service / Command | 方式 | 顺序参数 | 结果 |
-| --- | --- | --- | --- |
-| `landlord / 3` CheckRoute | Call | `U, L, roomName string, M` | bool；当前预留身份匹配且尚未过期，或已解除期限 |
-| `landlord / 4` Seal | Send | `roomName string, sealed bool` | 封桌接纳，无业务回执 |
-| `landlord / 2` Release | Call | `U, L, roomName string, M, waiting bool` | false：同桌有新预留，保留原座位；true：旧成员可移除 |
-| `landlord / 6` ReconcileReservations | Call | `roomName string, members [3]landlordMember`；元素只含 UserID/LoginID/Membership，空位 UserID=0 | bool；true：目录仍占位，false：没有成员或有效预留；仅接收非零本地来源 |
-| Pulse → `RoomName / 8` Tick | Send | 无 | 推进超时、结算重试及清理；仅非零本地来源 |
+| 调用方 → 目标 Service | 本地 Command 常量 | CommandID | 方式 | 顺序参数 | 结果 |
+| --- | --- | ---: | --- | --- | --- |
+| AttackService → `landlord` | `checkRouteCommand` | 3 | Call | `U, L, roomName string, M` | 当前身份匹配且预留尚未过期或已解除期限时返回 true |
+| AttackService → `landlord` | `sealCommand` | 4 | Send | `roomName string, sealed bool` | 封桌接纳，无业务回执 |
+| AttackService → `landlord` | `releaseCommand` | 2 | Call | `U, L, roomName string, M, waiting bool` | 同桌有新预留时返回 false，保留原座位。true 表示可以移除旧成员 |
+| AttackService → `landlord` | `reconcileReservationsCommand` | 6 | Call | `roomName string, members [3]landlordMember`，元素只含 UserID、LoginID、Membership，空位 UserID=0 | 目录仍占位时返回 true，没有成员或有效预留时返回 false。仅接收非零本地来源 |
+| Pulse → 本桌 ServiceID | `roomTickCommand` | 8 | Send | 无 | 推进超时、结算重试及清理。仅接收非零本地来源 |
 
-6 号使用 Go 值类型身份快照，不传手牌、不做内部 Protobuf 编解码。入座确认、到期回收、重登保护和空桌退出见[斗地主设计](DESIGN.md#61-凑桌规则与可见性)及[恢复边界](DESIGN.md#63-重试清理与恢复)。完整注册就近见[地鼠 MainService](../nodes/mole/main_service.go)、[斗地主目录](../nodes/landlord/landlordservice.go)及各 Service 源码。
+`reconcileReservationsCommand` 传 Go 值类型身份快照。入座确认、到期回收、重登保护和空桌退出见[斗地主设计](DESIGN.md#61-凑桌规则与可见性)及[恢复边界](DESIGN.md#63-重试清理与恢复)。完整注册见[斗地主目录](../nodes/landlord/landlordservice.go)和[AttackService](../nodes/landlord/attackservice.go)。
 
 ### 2.10 dhmj：定海麻将凑桌与准备
 
@@ -509,18 +509,24 @@ MoleService 归批后，向 Submission 本地 Send submissionBatchCommand（原�
 ### 3.4 斗地主一局与三人结算
 
 ```text
-1101 Enter → Call landlord/landlord/1 → Call RoomName/1 Join
-  → 桌核对 Online 与本地成员实例 → 返回 1102 本人快照
-1111 Ready → Call RoomName/2 → Call settlementread.GetBalanceCommand 准入
-  → 广播准备，全员就绪时发牌 → 返回 1005 ActionAck
-1171 Call / 1181 Rob / 1121 Play → 桌 / 6、7、3（携带当前 Turn）
-  → 桌更新状态、Send 事件给三名玩家
+C2S_LANDLORD_ENTER（1101）→ Call landlord.ResolveCommand
+  → 对返回的 RoomName Call landlordattack.RoomJoinCommand
+  → 牌桌核对 Online 和本地成员实例 → S2C_LANDLORD_ENTER（1102）返回本人快照
+C2S_LANDLORD_READY（1111）→ Call landlordattack.RoomReadyCommand
+  → 牌桌 Call settlementread.GetBalanceCommand 做准入，广播准备，全员就绪时发牌
+  ← S2C_ACTION_ACK（1005）
+
+C2S_LANDLORD_CALL（1171）→ Call landlordattack.RoomBidCommand
+C2S_LANDLORD_ROB（1181）→ Call landlordattack.RoomRobCommand
+C2S_LANDLORD_PLAY（1121）→ Call landlordattack.RoomPlayCommand
+  → 牌桌核对当前 Turn，更新状态并向三人 Send 对应事件
   → 最后一手固定 OperationID 与三人金额，并在本次回调尝试结算
-  ← 1005 ActionAck：操作已执行
+  ← S2C_ACTION_ACK（1005），确认操作已执行
 
 局末尝试结算（最后一手发起，待确认时由 Pulse 推进）
   → 保存 Redis 待请求后 Call settlementwrite.SettleEqualGroupCommand
-    ├─ 有效回执 → applyReceipt → Send 当前 Agent/116 → C/S 1196 个人结算结果
+    ├─ 有效回执 → applyReceipt → 向在线玩家的 Agent Send accessagent.LandlordSettlementPushCommand
+    │  → Agent 下发 S2C_LANDLORD_SETTLEMENT_PUSH（1196）个人结算结果
     │  → 删除 Redis 待记录，删除失败只重试删除
     └─ 结果未知 → 保留同一 OperationID 和金额，按原请求重试
 ```
