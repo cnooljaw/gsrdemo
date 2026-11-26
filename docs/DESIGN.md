@@ -134,7 +134,7 @@ Entry 和 MoleService 为公开固定入口，契约分别生成到 `moleentry`�
 
 ### 5.2 进入与即时命中
 
-Agent Call 固定 `mole-entry`；Entry 核对 Online 当前绑定，再本地 Call `mole / 1` Enter。MoleService 先检查所有可拒绝条件，已有账户直接使用当前内存账；缺账户且无余额种子时返回 `mole.balance_required`，不建立组、成员或账户。Entry 仅对此错误查询 `settlement-read / 4`，再携确认余额重试一次 Enter；查询失败无需清理中间状态。
+Agent Call 固定 `mole-entry`。Entry 核对 Online 当前绑定，再本地 Call `moleJoinCommand`。MoleService 先检查所有可拒绝条件，已有账户直接使用当前内存账；缺账户且无余额种子时返回 `mole.balance_required`，不建立组、成员或账户。Entry 仅对此错误调用 `settlementread.GetBalanceCommand`，再携确认余额重试一次 Enter；查询失败无需清理中间状态。
 
 Enter 在同一回调内完成选组、入座、缺失账户初始化和快照生成，中途不等待消息、Redis 或 SQL。已有账户始终忽略外部余额种子，不能覆盖待确认扣返。MoleService 按实际人数维护一人组、两人组两个可补位集合，入场先补两人组、再补一人组，同人数任选；满组不参与选组。入座、离开时在同一回调更新这些派生索引，空组直接回收。每组最多三人；相同用户重进保留原组和座位，更新登录与接入位置。用户到组的索引与组内成员一起更新，只有实际成员占座。
 
@@ -169,10 +169,10 @@ sequenceDiagram
     participant A as MoleService
     participant S as Submission
     participant R as Redis
-    participant C as 结算节点
+    participant C as settlement-write
     A->>S: Send：原批次
     S->>R: savePendingBatch
-    S->>C: Call：settlement-write / 1
+    S->>C: Call SettleBatchCommand
     C-->>S: 返回完整回执或错误
     S->>R: completeBatch
     S-->>A: Send：完整回执
@@ -222,13 +222,13 @@ Ready 查询钱包通过后，在当前回调的局部 `attackGame` 值上更新
 
 牌桌按业务动作发送座位、准备、发牌、叫抢、出牌、托管、轮次开放与结算事件；操作本人和其他玩家使用相同的事件路径。发牌和结算按玩家生成私有字段。每桌维护事件序号，场景快照携带当前序号；场景和涉及计时的事件携带服务器采样时间及对应时间点，客户端在缺口或等待超时时查询场景，详细字段与恢复约定见[斗地主协议](PROTOCOL.md#14-斗地主协议)。
 
-准备时查询钱包，至少 20 银子才可准备；这是准入预判，不冻结账户。局末使用一个 SettleEqualGroup 原子结算：每位输家最多扣到 0，赢家均分实际扣款，余数按 UserID 从大到小分配；客户端显示回执中的实际扣返和确认余额。
+准备时调用 `settlementread.GetBalanceCommand` 查询钱包，至少 20 银子才可准备；这是准入预判，不冻结账户。局末提交一次三人结算。每位输家最多扣到 0，赢家均分实际扣款，余数按 UserID 从大到小分配。客户端显示回执中的实际扣返和确认余额。
 
 确定胜负的当前回调先广播出牌事件，再按以下顺序执行：
 
 ```text
 prepareOperation：固定本局 OperationID 与三人金额
-  → submit：保存 Redis 待请求，Call settlement-write / 7
+  → submit：保存 Redis 待请求，Call settlementwrite.SettleEqualGroupCommand
   → applyReceipt：校验返回的原 ID、实际扣返和三人余额，确认本桌财务终态
   → pushSettlement：向三人的当前连接发送各自结算事件
   → deletePendingSettlement：删除 Redis 待记录
@@ -256,20 +256,20 @@ prepareOperation：固定本局 OperationID 与三人金额
 
 | 入口 | 调用方式与用途 |
 | --- | --- |
-| `settlement-write` | Call 写入，直接返回回执或错误；地鼠按批次提交，斗地主每局提交一笔三人操作 |
+| `settlement-write` | Call 写入并直接返回回执或错误。地鼠提交批次，斗地主提交三人扣返，定海麻将提交手续费和付款明细 |
 | `settlement-read` | 独立读池；Call 查询钱包、批次或参与者操作；游戏准入及受控核查使用，不逐锤、逐局追加查账 |
 
 **池化的作用是让多个独立 Service 同时处理不同结算请求。** 每个 [settlementWriteService](../nodes/settlement/settlementwriteservice.go) 仍串行执行自己的邮箱；某个写或读成员等待慢 SQL 时，其他成员可以继续处理。调用方始终 Call 同一个池名，不需要自行分配执行者或接收异步回调。单个调用方连续同步 Call 仍是逐笔等待，不会因为目标池化就自动并发。
 
 默认写池 12 个成员、读池 2 个成员、共享最多 10 个 MySQL 连接、每成员邮箱容量 64，见 [settlement YAML](../configs/settlement-01.yaml)。成员共享宿主创建和关闭的 `sql.DB`，每次结算独立开启事务，不缓存钱包。[settlementReadService](../nodes/settlement/settlementreadservice.go) 同样由多个独立成员执行，慢查询不阻塞其他读成员；读写仍受共享连接池和数据库能力限制；增加成员数不保证更快。
 
-写、读成员分别只注册各自命令，池名由 MainService 统一注册。GSR 在对应池内轮询选择一次成员，选中邮箱满返回 `ErrMailboxFull`，不扫描其他成员。池不保证跨成员顺序；同一钱包由行锁和幂等记录保护，业务顺序由调用方维护。成员退出后不自动重建。mole、landlord 通过 `settlement_node` 选择结算节点；access 不直接调用结算，无此配置。多结算节点共用权威库，不自动发现或切换。
+写、读成员分别只注册各自命令，池名由 MainService 统一注册。GSR 在对应池内轮询选择一次成员，选中邮箱满返回 `ErrMailboxFull`，不扫描其他成员。池不保证跨成员顺序；同一钱包由行锁和幂等记录保护，业务顺序由调用方维护。成员退出后不自动重建。mole、landlord 通过 `settlement_node` 选择结算节点，dhmj 固定调用 `settlement`。多结算节点共用权威库，不自动发现或切换。
 
 写、读命令分别在对应 Service 源文件维护并生成两份共享契约。调用方引用池的逻辑名称和命令，不感知池成员数量或 ID；契约维护规则见 [Service 命令与共享契约](GO-CODE-STYLE.md#331-service-命令与共享契约)。
 
 ### 7.2 调用与超时
 
-接口编号、参数和回执见 [PROTOCOL：通用银子结算接口](PROTOCOL.md#26-通用银子结算接口)。写入路径统一为：
+写入统一经过以下路径。命令、参数和回执见[通用银子结算接口](PROTOCOL.md#26-通用银子结算接口)。
 
 ```text
 Cluster.Call → GSR 选择池成员 → 邮箱排队
@@ -279,12 +279,12 @@ Cluster.Call → GSR 选择池成员 → 邮箱排队
 | 计时器 | 当前时长 | 计时范围 |
 | --- | --- | --- |
 | 地鼠 Submission 的结算 Call | 3 秒 | 从发起 Call 到收到结果，包含网络、结算邮箱排队、SQL 和回传 |
-| 斗地主本桌的结算 Call | 2 秒 | 同上；等待只占用本桌 |
+| 斗地主、定海麻将的结算 Call | 2 秒 | 同上，局末等待只占用当前牌桌 |
 | 结算服 SQL context | 2 秒 | Handler 校验后、进入事务前开始，覆盖获取数据库连接、SQL 与提交，不包含此前邮箱排队 |
 
-**SQL 耗时包含在 Call 总等待时间里，两个超时不相加。** 但 SQL 使用独立的 `context.Background()` 创建超时，不继承调用方剩余时间。例如先排队 1.5 秒、再执行 SQL 2 秒，地鼠调用方在第 3 秒超时，结算服仍可能继续并提交成功。斗地主 Call 与 SQL 都为 2 秒，也可能因排队、网络和回传耗时而先超时。
+**SQL 耗时包含在 Call 总等待时间里，两个超时不相加。** SQL 使用独立的 `context.Background()` 创建超时，不继承调用方剩余时间。例如先排队 1.5 秒、再执行 SQL 2 秒，地鼠调用方在第 3 秒超时，结算服仍可能继续并提交成功。斗地主、定海麻将的 Call 与 SQL 都为 2 秒，Call 也可能因排队、网络和回传耗时而先超时。
 
-Call 等待会占用当前调用方 Service：地鼠由独立 Submission 等待，MoleService 继续处理命中；斗地主由本桌等待，其他桌继续运行。结果未知时，游戏保留 Redis 待请求，按原 ID 和内容退避重试；拿到有效回执后完成交付与清理，不再调用结算。各游戏的具体处理见第 5、6 节。
+Call 等待会占用当前调用方 Service。地鼠由 Submission 等待，MoleService 继续处理命中。斗地主和定海麻将由本桌等待，其他桌继续运行。结果未知时，游戏保留 Redis 待请求，按原 ID 和内容退避重试。拿到有效回执后只完成交付与清理。各游戏的具体处理见[地鼠](#54-检查点与故障边界)、[斗地主](#63-重试清理与恢复)和[定海麻将](#10-定海麻将随机房与局末结算)。
 
 ### 7.3 事务与幂等
 
@@ -420,7 +420,7 @@ Redis 与 MySQL 之间没有跨库事务。恢复依赖 Redis 中已经保存的
 
 [分值表](../nodes/dhmj/scoring.go)按倍率档、点炮或自摸和台数取倍率，再乘底分。随机房默认倍率档 5、底分 100、每人手续费 50，准入余额 3000。流局由庄家分别向三家支付一个底分，四人均计手续费。
 
-[结算流程](../nodes/dhmj/roundsettlement.go)由牌桌收到终局后的首次 Pulse 启动。牌桌固定生成一次 OperationID、四人手续费及理论付款，先写入 Redis，再用普通 Call 提交到结算写池。Call 最多等 2 秒，Redis 单次操作最多等 250ms。有效回执提供实扣费用、牌局扣返、余额与版本，[本人快照](PROTOCOL.md#210-dhmj定海麻将凑桌与准备)可读到该结果。确认后删除 Redis 待记录，删除失败只重试清理。
+[结算流程](../nodes/dhmj/roundsettlement.go)由牌桌收到终局后的首次 Pulse 启动。牌桌固定生成一次 OperationID、四人手续费及理论付款，先写入 Redis，再调用 `settlementwrite.SettleTransferGroupWithFeesCommand`。Redis 单次操作最多等 250ms，结算 Call 的等待范围见[调用与超时](#72-调用与超时)。有效回执提供实扣费用、牌局扣返、余额与版本，[本人快照](PROTOCOL.md#210-dhmj定海麻将凑桌与准备)可读到该结果。确认后删除 Redis 待记录，删除失败只重试清理。
 
 Call 超时、临时故障或回执不完整时，牌桌间隔至少 1 秒重提同一份请求。确定性契约或账务错误暂停自动重试并保留记录。节点启动后，MainService 用 GSR After 逐笔补交已保存请求，确认后清理；牌桌和手牌留在原进程的内存中。故障边界见[持久化汇总](#8-持久化与故障边界汇总)。
 
