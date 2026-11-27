@@ -13,7 +13,7 @@ import {
 
 function sceneSnapshot() {
   return create(DhmjSnapshotSchema, {
-    tableName: "table", phase: "playing", seat: 0n, revision: 5n, hand: [1n, 2n],
+    tableId: "table", phase: "playing", seat: 0n, revision: 5n, hand: [1n, 2n],
     players: [{ userId: 7n, seat: 0n }], discards: [{}, {}, {}, {}], seatTiles: [{}, {}, {}, {}],
     handCounts: [2n, 13n, 13n, 13n],
   });
@@ -22,11 +22,11 @@ function sceneSnapshot() {
 test("麻将等待区按序应用进桌、准备和离桌，发牌沿用同一序号", () => {
   const scene = new DhmjScene(() => {});
   const pushSeat = (revision: bigint, joined: boolean, ready: boolean) => scene.accept({
-    kind: "seat", value: create(DhmjSeatPushSchema, { tableName: "table", revision, seat: 1n, userId: 8n, joined, ready }),
+    kind: "seat", value: create(DhmjSeatPushSchema, { tableId: "table", revision, seat: 1n, userId: 8n, joined, ready }),
   });
   pushSeat(2n, true, false);
   scene.restore(create(DhmjSnapshotSchema, {
-    tableName: "table", phase: "waiting", seat: 0n, revision: 1n, players: [{ userId: 7n, seat: 0n }],
+    tableId: "table", phase: "waiting", seat: 0n, revision: 1n, players: [{ userId: 7n, seat: 0n }],
   }));
   assert.deepEqual(scene.view?.players.map(p => p.userId), [7n, 8n]);
   pushSeat(3n, true, true);
@@ -35,7 +35,7 @@ test("麻将等待区按序应用进桌、准备和离桌，发牌沿用同一�
   pushSeat(3n, true, true);
   assert.deepEqual(scene.view?.players.map(p => p.userId), [7n]);
   scene.accept({ kind: "deal", value: create(DhmjDealPushSchema, {
-    tableName: "table", revision: 5n, seat: 0n, playerIds: [7n, 9n, 10n, 11n], hand: [1n, 2n],
+    tableId: "table", revision: 5n, seat: 0n, playerIds: [7n, 9n, 10n, 11n], hand: [1n, 2n],
   }) });
   assert.equal(scene.view?.phase, "playing");
   assert.equal(scene.view?.revision, 5n);
@@ -50,7 +50,7 @@ test("麻将托管只更新变化的座位，本人开启时清除待响应选�
     ...sceneSnapshot(), operationPhase: "respond", offers: [6n], trustees: [false, false, false, false],
   }));
   const pushTrustee = (revision: bigint, seat: bigint, enabled: boolean) => scene.accept({
-    kind: "trustee", value: create(DhmjTrusteePushSchema, { tableName: "table", revision, seat, enabled }),
+    kind: "trustee", value: create(DhmjTrusteePushSchema, { tableId: "table", revision, seat, enabled }),
   });
   pushTrustee(6n, 1n, true);
   assert.deepEqual(scene.view?.trustees, [false, true, false, false]);
@@ -65,8 +65,8 @@ test("麻将托管只更新变化的座位，本人开启时清除待响应选�
 test("麻将缺号时恢复快照并接续较新的摸牌和轮次", () => {
   const scene = new DhmjScene(() => {});
   scene.restore(sceneSnapshot());
-  scene.accept({ kind: "draw", value: create(DhmjDrawPushSchema, { tableName: "table", revision: 7n, seat: 0n, tile: 3n, remaining: 40n }) });
-  scene.accept({ kind: "turn", value: create(DhmjTurnPushSchema, { tableName: "table", revision: 8n, seat: 0n, phase: "discard", canDiscard: true, turn: 4n }) });
+  scene.accept({ kind: "draw", value: create(DhmjDrawPushSchema, { tableId: "table", revision: 7n, seat: 0n, tile: 3n, remaining: 40n }) });
+  scene.accept({ kind: "turn", value: create(DhmjTurnPushSchema, { tableId: "table", revision: 8n, seat: 0n, phase: "discard", canDiscard: true, turn: 4n }) });
   assert.equal(scene.needsSync, true);
   assert.deepEqual(scene.view?.hand, [1n, 2n]);
   scene.restore(create(DhmjSnapshotSchema, { ...sceneSnapshot(), revision: 6n, hand: [2n], handCounts: [1n, 13n, 13n, 13n], dealerSeat: 0n, remaining: 41n }));
@@ -85,7 +85,7 @@ test("麻将轮次事件更新抢杠窗口，并替换重连快照中的自选�
     ...sceneSnapshot(), operationPhase: "self", selfAction: true, concealedKongs: [3n], addedKongs: [5n],
   }));
   scene.accept({ kind: "turn", value: create(DhmjTurnPushSchema, {
-    tableName: "table", revision: 6n, seat: 0n, phase: "respond", windowId: 4n, windowTile: 5n, robKong: true, offers: [6n],
+    tableId: "table", revision: 6n, seat: 0n, phase: "respond", windowId: 4n, windowTile: 5n, robKong: true, offers: [6n],
   }) });
   assert.equal(scene.view?.windowId, 4n);
   assert.equal(scene.view?.windowTile, 5n);
@@ -94,7 +94,7 @@ test("麻将轮次事件更新抢杠窗口，并替换重连快照中的自选�
   assert.deepEqual(scene.view?.concealedKongs, []);
   assert.deepEqual(scene.view?.addedKongs, []);
   scene.accept({ kind: "turn", value: create(DhmjTurnPushSchema, {
-    tableName: "table", revision: 7n, seat: 0n, phase: "self", concealedKongs: [8n], addedKongs: [9n],
+    tableId: "table", revision: 7n, seat: 0n, phase: "self", concealedKongs: [8n], addedKongs: [9n],
   }) });
   assert.equal(scene.view?.windowId, 0n);
   assert.equal(scene.view?.windowTile, 0n);
@@ -104,7 +104,7 @@ test("麻将轮次事件更新抢杠窗口，并替换重连快照中的自选�
   assert.deepEqual(scene.view?.addedKongs, [9n]);
   assert.equal(scene.view?.selfAction, true);
   scene.accept({ kind: "trustee", value: create(DhmjTrusteePushSchema, {
-    tableName: "table", revision: 8n, seat: 0n, enabled: true,
+    tableId: "table", revision: 8n, seat: 0n, enabled: true,
   }) });
   assert.equal(scene.view?.selfAction, false);
   assert.deepEqual(scene.view?.concealedKongs, []);
@@ -115,14 +115,14 @@ test("麻将补花更新各座位的公开花牌，替换牌只更新本人暗�
   const scene = new DhmjScene(() => {});
   scene.restore(create(DhmjSnapshotSchema, { ...sceneSnapshot(), hand: [1n, 0x41n] }));
   scene.accept({ kind: "flower", value: create(DhmjFlowerPushSchema, {
-    tableName: "table", revision: 6n, seat: 0n, flowers: [0x41n, 0x42n], replacements: [0x42n, 5n], remaining: 26n, handCount: 2n,
+    tableId: "table", revision: 6n, seat: 0n, flowers: [0x41n, 0x42n], replacements: [0x42n, 5n], remaining: 26n, handCount: 2n,
   }) });
-  scene.accept({ kind: "discard", value: create(DhmjDiscardPushSchema, { tableName: "table", revision: 7n, seat: 1n, tile: 1n }) });
+  scene.accept({ kind: "discard", value: create(DhmjDiscardPushSchema, { tableId: "table", revision: 7n, seat: 1n, tile: 1n }) });
   scene.accept({ kind: "flower", value: create(DhmjFlowerPushSchema, {
-    tableName: "table", revision: 8n, seat: 2n, flowers: [0x43n], fromDraw: true, remaining: 24n, handCount: 13n,
+    tableId: "table", revision: 8n, seat: 2n, flowers: [0x43n], fromDraw: true, remaining: 24n, handCount: 13n,
   }) });
   scene.accept({ kind: "draw", value: create(DhmjDrawPushSchema, {
-    tableName: "table", revision: 9n, seat: 2n, remaining: 24n,
+    tableId: "table", revision: 9n, seat: 2n, remaining: 24n,
   }) });
   assert.deepEqual(scene.view?.hand, [1n, 5n]);
   assert.deepEqual(scene.view?.seatTiles.map(seat => seat.flowers), [[0x41n, 0x42n], [], [0x43n], []]);
@@ -135,7 +135,7 @@ test("麻将起手花未补回时，其他座位也能更新公开张数", () =>
   const scene = new DhmjScene(() => {});
   scene.restore(sceneSnapshot());
   scene.accept({ kind: "flower", value: create(DhmjFlowerPushSchema, {
-    tableName: "table", revision: 6n, seat: 2n, flowers: [0x41n], handCount: 12n,
+    tableId: "table", revision: 6n, seat: 2n, flowers: [0x41n], handCount: 12n,
   }) });
   assert.deepEqual(scene.view?.handCounts, [2n, 13n, 12n, 13n]);
   assert.deepEqual(scene.view?.hand, [1n, 2n]);
@@ -152,7 +152,7 @@ test("麻将补杠替换原碰位置，非本人副露保留本人的暗手", ()
   scene.restore(snapshot);
   for (const [revision, meldIndex, meld] of [[6n, 0n, pong], [7n, 1n, eat], [8n, 0n, kong]] as const) {
     scene.accept({ kind: "meld", value: create(DhmjMeldPushSchema, {
-      tableName: "table", revision, seat: 1n, meldIndex, meld,
+      tableId: "table", revision, seat: 1n, meldIndex, meld,
     }) });
   }
   assert.deepEqual(scene.view?.seatTiles[1]?.melds, [kong, eat]);
@@ -174,7 +174,7 @@ test("麻将抢杠胡保留原碰并移除本人用于补杠的牌", () => {
   snapshot.robKong = true;
   scene.restore(snapshot);
   scene.accept({ kind: "round_end", value: create(DhmjRoundEndPushSchema, {
-    tableName: "table", revision: 6n, roundEnd: {
+    tableId: "table", revision: 6n, roundEnd: {
       kind: "discard_hu", sourceSeat: 0n, tile: 5n, robKong: true, winners: [{ seat: 1n, point: 1n }],
     },
   }) });
@@ -200,10 +200,10 @@ for (const nextWindowFirst of [false, true]) {
     const finish = () => {
       observed = { offers: [...snapshot.offers], windowId: snapshot.windowId, deadlineMs: snapshot.deadlineMs };
       push?.({ kind: "round_end", value: create(DhmjRoundEndPushSchema, {
-        tableName: "table", revision: nextWindowFirst ? 7n : 6n, roundEnd: { kind: "draw" },
+        tableId: "table", revision: nextWindowFirst ? 7n : 6n, roundEnd: { kind: "draw" },
       }) });
       push?.({ kind: "settlement", value: create(DhmjSettlementPushSchema, {
-        tableName: "table", settlement: { userId: 7n, status: "committed", balance: 50n },
+        tableId: "table", settlement: { userId: 7n, status: "committed", balance: 50n },
       }) });
     };
     const client = {
@@ -216,7 +216,7 @@ for (const nextWindowFirst of [false, true]) {
           if (windows.length === 1) {
             if (nextWindowFirst) {
               push?.({ kind: "turn", value: create(DhmjTurnPushSchema, {
-                tableName: "table", revision: 6n, phase: "respond", windowId: 5n, windowTile: 6n, offers: [6n],
+                tableId: "table", revision: 6n, phase: "respond", windowId: 5n, windowTile: 6n, offers: [6n],
                 serverMs: 200n, deadlineMs: 10_200n,
               }) });
             }
@@ -253,9 +253,9 @@ test("麻将出牌结果未知时恢复同一轮次也只提交一次", async ()
       if (id === MsgId.C2S_DHMJ_SNAPSHOT) {
         setImmediate(() => {
           push?.({ kind: "settlement", value: create(DhmjSettlementPushSchema, {
-            tableName: "table", settlement: { userId: 7n, status: "committed", balance: 50n },
+            tableId: "table", settlement: { userId: 7n, status: "committed", balance: 50n },
           }) });
-          push?.({ kind: "round_end", value: create(DhmjRoundEndPushSchema, { tableName: "table", revision: 6n, roundEnd: { kind: "draw" } }) });
+          push?.({ kind: "round_end", value: create(DhmjRoundEndPushSchema, { tableId: "table", revision: 6n, roundEnd: { kind: "draw" } }) });
         });
         return { snapshot };
       }

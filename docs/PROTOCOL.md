@@ -127,15 +127,15 @@ Enter 返回当前余额基线；即时 Hit 的 silver 可不含 confirmed。acc
 
 `DhmjSnapshot` 使用[麻将目录快照](#210-dhmj定海麻将凑桌与准备)的字段，`discards` 按座位组织，每座的牌放在 `tiles` 中。`hand` 只含本人暗手，`settlement` 也只带本人的资金结果。重登后通过 Enter 恢复原座，再使用 Snapshot 补场景。
 
-等待区变化使用 `1401 DhmjSeatPush`，字段为 `table_name string, revision/user_id uint64, seat int64, joined/ready bool`，`request_id` 为 0。`seat` 是发生变化的座位，`joined=false` 表示离座且 `ready=false`。进桌者收到含本人座位的快照，其他在线玩家收到座位事件。首次准备的事件也发给本人，离桌事件发给仍在桌上的在线玩家。恢复原座或重复准备时沿用当前座位状态。
+等待区变化使用 `1401 DhmjSeatPush`，字段为 `table_id string, revision/user_id uint64, seat int64, joined/ready bool`，`request_id` 为 0。`seat` 是发生变化的座位，`joined=false` 表示离座且 `ready=false`。进桌者收到含本人座位的快照，其他在线玩家收到座位事件。首次准备的事件也发给本人，离桌事件发给仍在桌上的在线玩家。恢复原座或重复准备时沿用当前座位状态。
 
 Access 取当前连接的 UserID 和 LoginID，牌桌按服务器轮次、响应窗口和可选动作裁决。Respond 的动作编号见[麻将目录 RPC](#210-dhmj定海麻将凑桌与准备)。`ActionAck` 只确认当前请求，不附牌面或结算数据。收到 Respond 的成功回执后，客户端可清空原 `window_id` 的本人选项，窗口和截止时间由后续推送更新。若已进入新窗口，保留新窗口选项。请求超时后，可用 Snapshot 确认当前状态。
 
-Access 支持推送 `1396 DhmjSettlementPush`，字段为 `table_name` 和本人 `settlement`，`request_id` 为 0。麻将目录在结算确认后向各在线玩家发送本人回执。漏收时，可在原牌桌和本人座位仍保留期间读取快照。座位回收与节点重启的边界见[麻将设计](DESIGN.md#10-定海麻将随机房与局末结算)和[持久化与故障汇总](DESIGN.md#8-持久化与故障边界汇总)。
+Access 支持推送 `1396 DhmjSettlementPush`，字段为 `table_id` 和本人 `settlement`，`request_id` 为 0。麻将目录在结算确认后向各在线玩家发送本人回执。漏收时，可在原牌桌和本人座位仍保留期间读取快照。座位回收与节点重启的边界见[麻将设计](DESIGN.md#10-定海麻将随机房与局末结算)和[持久化与故障汇总](DESIGN.md#8-持久化与故障边界汇总)。
 
-`1392 DhmjDiscardPush` 发给同桌在线玩家，`request_id` 为 0。字段为 `table_name string, revision/turn uint64, seat/tile int64`，`turn` 是本次出牌使用的轮次。等待区和开局后的牌局事件共用一条递增序号，第一位玩家进桌从 1 开始。快照始终返回当前 `revision`，客户端可忽略快照已包含的事件，发现缺口时可重新请求快照。
+`1392 DhmjDiscardPush` 发给同桌在线玩家，`request_id` 为 0。字段为 `table_id string, revision/turn uint64, seat/tile int64`，`turn` 是本次出牌使用的轮次。等待区和开局后的牌局事件共用一条递增序号，第一位玩家进桌从 1 开始。快照始终返回当前 `revision`，客户端可忽略快照已包含的事件，发现缺口时可重新请求快照。
 
-摸牌和补花推送发给同桌在线玩家。两条消息都带 `table_name string, revision uint64, seat/remaining int64`，`remaining` 是当前牌墙余量，`request_id` 为 0。
+摸牌和补花推送发给同桌在线玩家。两条消息都带 `table_id string, revision uint64, seat/remaining int64`，`remaining` 是当前牌墙余量，`request_id` 为 0。
 
 | 推送 | 公开字段 | 本人字段 |
 | --- | --- | --- |
@@ -144,20 +144,20 @@ Access 支持推送 `1396 DhmjSettlementPush`，字段为 `table_name` 和本人
 
 来自摸牌的补花链用 Flower 展示，用 Draw 将最终普通牌加入暗手并增加一张。Flower 的张数已包含起手花未补回的扣减，后续 Draw 的牌另计。起手花替换按 Flower 更新本人暗手。
 
-四人准备后发送 `1395 DhmjDealPush`，字段为 `table_name string, revision uint64, seat/dealer_seat/remaining int64, player_ids uint64[], hand int64[]`，`request_id` 为 0。`player_ids` 按 0～3 号座位排列，`seat` 表示接收者，`hand` 为本人 13 张起手牌。发牌是牌桌首条事件，先于补花和首摸。
+四人准备后发送 `1395 DhmjDealPush`，字段为 `table_id string, revision uint64, seat/dealer_seat/remaining int64, player_ids uint64[], hand int64[]`，`request_id` 为 0。`player_ids` 按 0～3 号座位排列，`seat` 表示接收者，`hand` 为本人 13 张起手牌。发牌是牌桌首条事件，先于补花和首摸。
 
 `1397 DhmjTurnPush` 在操作阶段、活动座位、窗口、截止时间或活动座位的操作权变化时发给同桌在线玩家，`request_id` 为 0。牌桌在一次推进的其他事件发出后发送最终生效的阶段。快照的 `operation_phase` 与此处的 `phase` 对应。
 
 | 字段 | 含义 |
 | --- | --- |
-| `table_name/phase string, revision/turn uint64, seat/active_seat int64` | 同桌事件序号，接收者座位和当前活动座位。阶段为 `discard`（出牌）、`self`（自选）、`respond`（响应）或 `finished`（终局） |
+| `table_id/phase string, revision/turn uint64, seat/active_seat int64` | 同桌事件序号，接收者座位和当前活动座位。阶段为 `discard`（出牌）、`self`（自选）、`respond`（响应）或 `finished`（终局） |
 | `server_ms/deadline_ms int64` | 服务端当前时间与截止时间。终局截止时间为 0 |
 | `window_id uint64, window_tile int64, rob_kong bool` | 响应窗口编号、牌值及是否抢杠。窗口外为 0 或 false |
 | `offers/concealed_kongs/added_kongs int64[], can_self_win/can_discard bool` | 发给接收者本人的操作选项。响应用 `offers`，自摸和自杠候选仅在本人自选阶段提供 |
 
-`1402 DhmjTrusteePush` 向同桌在线玩家广播变化的托管状态，字段为 `table_name string, revision uint64, seat int64, enabled bool`，`request_id` 为 0。`seat` 是状态变化的座位。手动开启、取消和超时自动开启均使用此事件，重复设置相同状态沿用原序号。若自动开启伴随自动出牌，先发托管变化，再发出牌。操作权和截止时间仍由轮次事件或快照提供。
+`1402 DhmjTrusteePush` 向同桌在线玩家广播变化的托管状态，字段为 `table_id string, revision uint64, seat int64, enabled bool`，`request_id` 为 0。`seat` 是状态变化的座位。手动开启、取消和超时自动开启均使用此事件，重复设置相同状态沿用原序号。若自动开启伴随自动出牌，先发托管变化，再发出牌。操作权和截止时间仍由轮次事件或快照提供。
 
-同桌在线玩家收到以下裁决推送。两条消息都带 `table_name string, revision uint64`，`request_id` 为 0。
+同桌在线玩家收到以下裁决推送。两条消息都带 `table_id string, revision uint64`，`request_id` 为 0。
 
 | 推送 | 业务字段 |
 | --- | --- |
@@ -352,8 +352,8 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 | landlord | `LandlordSettlementPushCommand` | 116 | `L, event map` | 转发本人的结算回执 | 1196 |
 | landlord | `LandlordTrusteePushCommand` | 117 | `L, event map` | 转发托管状态和操作时间 | 1197 |
 | landlord | `LandlordTurnPushCommand` | 118 | `L, event map` | 转发动画结束后的轮次开放 | 1198 |
-| dhmj | `DhmjSettlementPushCommand` | 119 | `L, payload map`，含 `table_name string, settlement map` | 核对当前登录、牌桌和回执 UserID，再转发 committed 回执 | 1396 |
-| dhmj | `DhmjDiscardPushCommand` | 120 | `L, payload map`，含 `table_name, revision, seat, turn, tile` | 核对当前登录和牌桌，校验出牌字段并转发 | 1392 |
+| dhmj | `DhmjSettlementPushCommand` | 119 | `L, payload map`，含 `table_id string, settlement map` | 核对当前登录、牌桌和回执 UserID，再转发 committed 回执 | 1396 |
+| dhmj | `DhmjDiscardPushCommand` | 120 | `L, payload map`，含 `table_id, revision, seat, turn, tile` | 核对当前登录和牌桌，校验出牌字段并转发 | 1392 |
 | dhmj | `DhmjDrawPushCommand` | 121 | `L, payload map`，字段同 C/S | 核对当前登录和牌桌，按接收座位控制 `tile` | 1393 |
 | dhmj | `DhmjFlowerPushCommand` | 122 | `L, payload map`，字段同 C/S | 核对当前登录和牌桌，按接收座位控制 `replacements` | 1394 |
 | dhmj | `DhmjDealPushCommand` | 123 | `L, payload map`，字段同 C/S | 核对当前登录、牌桌、接收座位和名单中的本人身份，再转发本人起手牌 | 1395 |
@@ -419,7 +419,7 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 ### 2.10 dhmj：定海麻将凑桌与准备
 
-Node 和 Service 均为 `dhmj`。目录持有座位、准备和登录路由，开局后通过本地 Call 访问牌桌。下表请求均由 [comDhmj](../nodes/access/comdhmj.go) 使用 Call 发往目录，命令定义见[共享命令](../common/rpc/dhmj/commands.gen.go)。
+Node 和 Service 均为 `dhmj`。目录持有座位、准备和登录路由，开局后按当前登录定位座位，用本地 ServiceID 调用牌桌。目录分配的 `table_id` 随快照和事件返回，用于校验归属并恢复同桌状态。下表请求均由 [comDhmj](../nodes/access/comdhmj.go) 使用 Call 发往目录，命令定义见[共享命令](../common/rpc/dhmj/commands.gen.go)。
 
 | Command 常量 | CommandID | 顺序参数 | 成功结果 |
 | --- | ---: | --- | --- |
@@ -441,8 +441,8 @@ Respond 动作编号为 1 右吃、2 中吃、3 左吃、4 直杠、5 碰、6 �
 | 调用方 → 目标 | 本地 Command 常量 | CommandID | 方式 | 顺序参数 | 行为 |
 | --- | --- | ---: | --- | --- | --- |
 | 牌桌 Pulse → 牌桌 | `tableTickCommand` | 8 | Send | 无 | 推进对局截止时间、终局结算与待记录清理 |
-| 牌桌 → 目录 | `tableEventCommand` | 13 | Send | `tableName string, event roundEvent` | 目录核对来源，转发发牌、出牌、摸牌、补花、托管、轮次和裁决。私有牌面和选项只随本人消息发送 |
-| 牌桌 → 目录 | `tableSettledCommand` | 11 | Send | `tableName, operationID string, receipt [4]roundSilver` | 按发送者 ServiceID 核对牌桌，转发在线玩家的本人回执并开始计算离线座位的重登窗口 |
+| 牌桌 → 目录 | `tableEventCommand` | 13 | Send | `tableID table.ID, event roundEvent` | 目录核对来源，转发发牌、出牌、摸牌、补花、托管、轮次和裁决。私有牌面和选项只随本人消息发送 |
+| 牌桌 → 目录 | `tableSettledCommand` | 11 | Send | `tableID table.ID, operationID string, receipt [4]roundSilver` | 按发送者 ServiceID 核对牌桌，转发在线玩家的本人回执并开始计算离线座位的重登窗口 |
 | 目录 → 牌桌 | `tableOfflineCommand` | 10 | Send | `seat int` | 局中离线时开启托管，终局后直接完成 |
 | 目录 → 牌桌 | `tableRejoinCommand` | 11 | Call | `seat int` | 解除局中托管并在同次回调返回本人快照，终局后直接返回结算场景 |
 | 目录 Pulse → 目录 | `sweepTablesCommand` | 12 | Send | 无 | 补发未接纳的离线托管，回收到期离线座位，重试关闭已空牌桌 |
@@ -450,7 +450,7 @@ Respond 动作编号为 1 右吃、2 中吃、3 左吃、4 直杠、5 碰、6 �
 
 | 本人快照 | 字段 |
 | --- | --- |
-| 等待、进行中及结束 | `table_name string, seat int64, phase string, revision uint64, players list`。`players` 元素含 `user_id uint64, seat int64, ready bool` |
+| 等待、进行中及结束 | `table_id string, seat int64, phase string, revision uint64, players list`。`players` 元素含 `user_id uint64, seat int64, ready bool` |
 | 开局后公开状态 | `dealer_seat/remaining int64` 为庄家座位与牌墙余量，0 分别表示 0 号座位和牌墙耗尽。当前轮次用 `active_seat int64, turn/window_id uint64, window_tile/server_ms/deadline_ms int64`，无对应窗口或截止时为 0。`discards/hand_counts/trustees` 按座位返回弃牌、暗手数量和托管标志。`operation_phase string, rob_kong bool` 与轮次推送的阶段和抢杠标记一致 |
 | 开局后公开副露与花牌 | `seat_tiles list` 按 0～3 号座位排列，每项含 `flowers list`、`melds list`。副露项含 `kind string, source_seat int64, tiles list`，种类为 `eat`、`pong`、`direct_kong`、`concealed_kong`、`added_kong`。暗杠牌值公开，来源为本人座位；补杠保留原碰的来源。牌值为 int64 |
 | 开局后本人状态 | `hand` 为本人暗手。`offers` 为本人尚未提交的窗口可选动作编号，有选项时也可过。`self_action/can_self_win/can_discard bool` 表示本人能否自选、自摸或出牌。`concealed_kongs/added_kongs` 为暗杠、补杠候选牌值。牌值和动作编号均为 int64 |

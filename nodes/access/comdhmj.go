@@ -7,6 +7,7 @@ import (
 	"github.com/cnooljaw/gsr/protocol"
 	"github.com/cnooljaw/gsr/runtime"
 	dhmjrpc "github.com/cnooljaw/gsrdemo/common/rpc/dhmj"
+	"github.com/cnooljaw/gsrdemo/common/table"
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 )
 
@@ -15,7 +16,7 @@ const dhmjNode = "dhmj"
 // comDhmj 属于当前 Agent，目录继续持有实际座位和登录路由。
 type comDhmj struct {
 	deps        componentDependencies
-	table       string
+	tableID     table.ID
 	seat        int64
 	cleanupJoin bool // Join 可能已执行，但没有取得可用快照。
 }
@@ -28,7 +29,7 @@ func newComDhmj(deps componentDependencies) *comDhmj {
 
 func (*comDhmj) Name() string { return dhmjNode }
 
-func (game *comDhmj) Entered() bool { return game.table != "" }
+func (game *comDhmj) Entered() bool { return game.tableID != "" }
 
 func (game *comDhmj) ProtocolHandlers() map[uint32]any {
 	return map[uint32]any{
@@ -71,7 +72,7 @@ func (game *comDhmj) handleTrusteePush(_ gsr.CommandContext, login string, paylo
 		return errInvalidBackendReply
 	}
 	return game.deps.Push(uint32(demopb.MsgId_S2C_DHMJ_TRUSTEE_PUSH), &demopb.DhmjTrusteePush{
-		TableName: game.table, Revision: revision, Seat: seat, Enabled: enabled,
+		TableId: string(game.tableID), Revision: revision, Seat: seat, Enabled: enabled,
 	})
 }
 
@@ -89,7 +90,7 @@ func (game *comDhmj) handleSeatPush(_ gsr.CommandContext, login string, payload 
 		return errInvalidBackendReply
 	}
 	return game.deps.Push(uint32(demopb.MsgId_S2C_DHMJ_SEAT_PUSH), &demopb.DhmjSeatPush{
-		TableName: game.table, Revision: revision, Seat: seat, UserId: uid, Joined: joined, Ready: ready,
+		TableId: string(game.tableID), Revision: revision, Seat: seat, UserId: uid, Joined: joined, Ready: ready,
 	})
 }
 
@@ -98,11 +99,11 @@ func (game *comDhmj) matchesEvent(login string, payload map[string]any) (bool, e
 	if identity.UserID == 0 || identity.LoginID != login || !game.Entered() {
 		return false, nil
 	}
-	table, ok := payload["table_name"].(string)
-	if !ok || table == "" {
+	id, ok := payload["table_id"].(string)
+	if !ok || id == "" {
 		return false, errInvalidBackendReply
 	}
-	return table == game.table, nil
+	return table.ID(id) == game.tableID, nil
 }
 
 func (game *comDhmj) handleDiscardPush(_ gsr.CommandContext, login string, payload map[string]any) error {
@@ -118,7 +119,7 @@ func (game *comDhmj) handleDiscardPush(_ gsr.CommandContext, login string, paylo
 		return errInvalidBackendReply
 	}
 	return game.deps.Push(uint32(demopb.MsgId_S2C_DHMJ_DISCARD_PUSH), &demopb.DhmjDiscardPush{
-		TableName: game.table, Revision: revision, Seat: seat, Turn: turn, Tile: tile,
+		TableId: string(game.tableID), Revision: revision, Seat: seat, Turn: turn, Tile: tile,
 	})
 }
 
@@ -170,7 +171,7 @@ func (game *comDhmj) onEnter(self gsr.CommandContext, reply protocol.Context, _ 
 	if err != nil {
 		return err
 	}
-	game.table, game.seat, game.cleanupJoin = snapshot.TableName, snapshot.Seat, false
+	game.tableID, game.seat, game.cleanupJoin = table.ID(snapshot.TableId), snapshot.Seat, false
 	return reply.Response(uint32(demopb.MsgId_S2C_DHMJ_ENTER), &demopb.DhmjEnterResponse{Snapshot: snapshot})
 }
 
@@ -204,12 +205,12 @@ func (game *comDhmj) onTrustee(self gsr.CommandContext, reply protocol.Context, 
 
 func (game *comDhmj) onSnapshot(self gsr.CommandContext, reply protocol.Context, _ *demopb.DhmjSnapshotRequest) error {
 	identity := game.deps.Identity()
-	value, err := game.callTable(self, identity, dhmjrpc.SnapshotCommand)
+	value, err := game.callDirectory(self, identity, dhmjrpc.SnapshotCommand)
 	if err != nil {
 		return err
 	}
 	snapshot, err := dhmjSnapshot(value, identity.UserID)
-	if err != nil || snapshot.TableName != game.table || snapshot.Seat != game.seat {
+	if err != nil || table.ID(snapshot.TableId) != game.tableID || snapshot.Seat != game.seat {
 		return errInvalidBackendReply
 	}
 	return reply.Response(uint32(demopb.MsgId_S2C_DHMJ_SNAPSHOT), &demopb.DhmjSnapshotResponse{Snapshot: snapshot})
@@ -219,7 +220,7 @@ func (game *comDhmj) onLeave(self gsr.CommandContext, reply protocol.Context, _ 
 	if err := game.callAction(self, dhmjrpc.LeaveCommand); err != nil {
 		return err
 	}
-	game.table = ""
+	game.tableID = ""
 	return reply.Response(uint32(demopb.MsgId_S2C_ACTION_ACK), &demopb.ActionAck{})
 }
 
@@ -231,7 +232,7 @@ func (game *comDhmj) replyAction(self gsr.CommandContext, reply protocol.Context
 }
 
 func (game *comDhmj) callAction(self gsr.CommandContext, cmd runtime.CommandID, args ...any) error {
-	value, err := game.callTable(self, game.deps.Identity(), cmd, args...)
+	value, err := game.callDirectory(self, game.deps.Identity(), cmd, args...)
 	if err != nil {
 		return err
 	}
@@ -241,7 +242,7 @@ func (game *comDhmj) callAction(self gsr.CommandContext, cmd runtime.CommandID, 
 	return nil
 }
 
-func (game *comDhmj) callTable(self gsr.CommandContext, identity agentIdentity, cmd runtime.CommandID, args ...any) (any, error) {
+func (game *comDhmj) callDirectory(self gsr.CommandContext, identity agentIdentity, cmd runtime.CommandID, args ...any) (any, error) {
 	if err := identity.RequireLogin(); err != nil {
 		return nil, err
 	}
@@ -255,7 +256,7 @@ func (game *comDhmj) Disconnect(self gsr.ServiceContext) error {
 	if !game.Entered() && !game.cleanupJoin {
 		return nil
 	}
-	game.table, game.cleanupJoin = "", false
+	game.tableID, game.cleanupJoin = "", false
 	identity := game.deps.Identity()
 	_, err := game.deps.Call(self, dhmjNode, dhmjrpc.ServiceName, dhmjrpc.LeaveCommand, identity.UserID, identity.LoginID)
 	return err
@@ -293,7 +294,7 @@ func dhmjSnapshot(value any, userID uint64) (*demopb.DhmjSnapshot, error) {
 	default:
 		return nil, errInvalidBackendReply
 	}
-	if snapshot.TableName == "" {
+	if snapshot.TableId == "" {
 		return nil, errInvalidBackendReply
 	}
 	if snapshot.RoundEnd != nil && (snapshot.Phase != "finished" || !validDhmjRoundEnd(snapshot.RoundEnd)) {

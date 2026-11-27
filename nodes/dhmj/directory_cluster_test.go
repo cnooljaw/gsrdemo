@@ -163,12 +163,12 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 			}
 			return nil
 		}
-		var tableName string
+		var tableID string
 		var revision uint64
 		checkSeats := func(uid uint64, joined, ready bool, recipients int) error {
 			revision++
 			want := map[string]any{
-				"table_name": tableName, "revision": revision, "seat": int64(uid - 1),
+				"table_id": tableID, "revision": revision, "seat": int64(uid - 1),
 				"user_id": uid, "joined": joined, "ready": ready,
 			}
 			for received := range recipients {
@@ -193,12 +193,12 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 			}
 			scene := result.(map[string]any)
 			if uid == 1 {
-				tableName = scene["table_name"].(string)
+				tableID = scene["table_id"].(string)
 			}
 			if err := checkSeats(uid, true, false, int(uid-1)); err != nil {
 				return err
 			}
-			if scene["table_name"] != tableName || scene["seat"] != int64(uid-1) || scene["phase"] != "waiting" ||
+			if scene["table_id"] != tableID || scene["seat"] != int64(uid-1) || scene["phase"] != "waiting" ||
 				scene["revision"] != revision {
 				return errors.New("四人未依序入同一张等待桌")
 			}
@@ -241,7 +241,7 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 			}
 			hand, _ := deal["hand"].([]any)
 			wantUsers := []any{uint64(1), uint64(2), uint64(3), uint64(4)}
-			if deal["table_name"] != tableName || deal["seat"] != int64(seat) || deal["revision"] != revision+1 ||
+			if deal["table_id"] != tableID || deal["seat"] != int64(seat) || deal["revision"] != revision+1 ||
 				deal["dealer_seat"] != int64(0) || deal["remaining"] != int64(92) ||
 				len(hand) != openingHandSize || !reflect.DeepEqual(deal["player_ids"], wantUsers) {
 				return fmt.Errorf("错误的开局发牌：%v", deal)
@@ -281,7 +281,7 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 			return errors.New("重登的快照仍为托管")
 		}
 		hand, ok := scene["hand"].([]any)
-		if scene["table_name"] != tableName || scene["seat"] != int64(0) || scene["phase"] != "playing" || !ok || len(hand) != 14 {
+		if scene["table_id"] != tableID || scene["seat"] != int64(0) || scene["phase"] != "playing" || !ok || len(hand) != 14 {
 			return errors.New("重连未恢复原牌桌和本人暗手")
 		}
 		flowers := scene["seat_tiles"].([]any)[0].(map[string]any)["flowers"].([]any)
@@ -315,7 +315,7 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 			return fmt.Errorf("当前座位出牌未执行：%v %w", value, err)
 		}
 		discardRevision := scene["revision"].(uint64) + 1
-		event := map[string]any{"table_name": tableName, "revision": discardRevision, "seat": int64(0), "turn": turn, "tile": tile}
+		event := map[string]any{"table_id": tableID, "revision": discardRevision, "seat": int64(0), "turn": turn, "tile": tile}
 		for received, login := range []string{"new-login", "login", "login", "login"} {
 			select {
 			case args := <-pushes:

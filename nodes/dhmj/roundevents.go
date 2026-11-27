@@ -6,6 +6,7 @@ import (
 
 	"github.com/cnooljaw/gsr/runtime"
 	"github.com/cnooljaw/gsrdemo/common/rpc/accessagent"
+	gametable "github.com/cnooljaw/gsrdemo/common/table"
 )
 
 type roundEventKind uint8
@@ -122,8 +123,8 @@ func (g *round) recordFlowers(seat int, flowers []flowerReplacement, fromDraw bo
 	g.recordEvent(roundEvent{kind: flowerEvent, seat: seat, flowers: flowers, fromDraw: fromDraw, handCount: count})
 }
 
-func (event roundEvent) wire(tableName string, recipient int) (runtime.CommandID, map[string]any) {
-	payload := map[string]any{"table_name": tableName, "revision": event.revision, "seat": int64(event.seat)}
+func (event roundEvent) wire(tableID gametable.ID, recipient int) (runtime.CommandID, map[string]any) {
+	payload := map[string]any{"table_id": string(tableID), "revision": event.revision, "seat": int64(event.seat)}
 	switch event.kind {
 	case trusteeEvent:
 		payload["enabled"] = event.trustee

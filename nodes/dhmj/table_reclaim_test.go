@@ -30,7 +30,7 @@ func (f *reclaimFixture) Handle(self gsr.CommandContext, cmd runtime.CommandID, 
 	if cmd == testStartReclaimTableCommand {
 		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 		defer cancel()
-		f.attack.name, f.attack.directory = f.table.name, self.Self()
+		f.attack.tableID, f.attack.directory = f.table.id, self.Self()
 		id, err := self.CreateService(ctx, f.attack)
 		f.table.service = id
 		return nil, err
@@ -112,7 +112,7 @@ func TestAllOfflineTableContinuesToRoundEnd(t *testing.T) {
 			return err
 		}
 		scene := result.(map[string]any)
-		if scene["table_name"] != original.name || scene["phase"] != "finished" || len(scene["players"].([]any)) != seatCount {
+		if scene["table_id"] != string(original.id) || scene["phase"] != "finished" || len(scene["players"].([]any)) != seatCount {
 			return fmt.Errorf("全员离线后丢失原桌成员：%v", scene)
 		}
 		verified = true
@@ -175,7 +175,7 @@ func TestSettledTableClosesAfterRejoinAndLeave(t *testing.T) {
 	}
 	attack.settlement = &roundSettlement{operation: op, receipt: &receipt, cleared: true}
 	f := &reclaimFixture{directory: d, table: oldTable, attack: attack, settled: make(chan struct{})}
-	oldName := oldTable.name
+	oldID := oldTable.id
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var verified bool
@@ -195,7 +195,7 @@ func TestSettledTableClosesAfterRejoinAndLeave(t *testing.T) {
 			}
 			for _, seat := range []int{0, seatCount - 1} {
 				want := []any{fmt.Sprintf("current-%d", users[seat]), map[string]any{
-					"table_name": oldName, "revision": uint64(1), "round_end": end.wire(),
+					"table_id": string(oldID), "revision": uint64(1), "round_end": end.wire(),
 				}}
 				select {
 				case got := <-pushes:
@@ -208,7 +208,7 @@ func TestSettledTableClosesAfterRejoinAndLeave(t *testing.T) {
 			}
 			for _, seat := range []int{0, seatCount - 1} {
 				want := []any{fmt.Sprintf("current-%d", users[seat]), map[string]any{
-					"table_name": oldName,
+					"table_id":   string(oldID),
 					"settlement": receipt[seat].wire(op.ID),
 				}}
 				select {
@@ -227,7 +227,7 @@ func TestSettledTableClosesAfterRejoinAndLeave(t *testing.T) {
 				}
 				snapshot := value.(map[string]any)
 				silver, _ := snapshot["settlement"].(map[string]any)
-				if snapshot["table_name"] != oldName || silver["status"] != "committed" || silver["user_id"] != uid {
+				if snapshot["table_id"] != string(oldID) || silver["status"] != "committed" || silver["user_id"] != uid {
 					return fmt.Errorf("重登未返回原桌的本人结算：%v", snapshot)
 				}
 				if !reflect.DeepEqual(snapshot["round_end"], end.wire()) {
@@ -255,7 +255,7 @@ func TestSettledTableClosesAfterRejoinAndLeave(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if snapshot := value.(map[string]any); snapshot["table_name"] == oldName || snapshot["phase"] != "waiting" {
+			if snapshot := value.(map[string]any); snapshot["table_id"] == string(oldID) || snapshot["phase"] != "waiting" {
 				return fmt.Errorf("释放后未分配新桌：%v", snapshot)
 			}
 			verified = true

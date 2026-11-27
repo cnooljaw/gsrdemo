@@ -12,6 +12,7 @@ import (
 	"github.com/cnooljaw/gsrdemo/common/rpc/accessagent"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 	"github.com/cnooljaw/gsrdemo/common/rpc/settlementread"
+	gametable "github.com/cnooljaw/gsrdemo/common/table"
 )
 
 //rpc:service dhmj public name=directoryName
@@ -62,7 +63,7 @@ type tablePlayer struct {
 }
 
 type table struct {
-	name      string
+	id        gametable.ID
 	players   [seatCount]tablePlayer
 	revision  uint64 // 等待区序号，开局后由牌桌继续递增。
 	service   runtime.ServiceID
@@ -70,7 +71,7 @@ type table struct {
 }
 
 type directory struct {
-	tables     map[string]*table
+	tables     map[gametable.ID]*table
 	routes     map[uint64]*table
 	nextTable  uint64
 	dispatcher *gsr.Dispatcher
@@ -82,7 +83,7 @@ type directory struct {
 var _ gsr.Service = (*directory)(nil)
 
 func newDirectory(rules roomRules, journal settlementJournal) *directory {
-	d := &directory{tables: make(map[string]*table), routes: make(map[uint64]*table), rules: rules, journal: journal}
+	d := &directory{tables: make(map[gametable.ID]*table), routes: make(map[uint64]*table), rules: rules, journal: journal}
 	d.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		joinCommand: d.handleJoin, readyCommand: d.handleReady,
 		snapshotCommand: d.handleSnapshot, leaveCommand: d.handleLeave,
@@ -178,9 +179,9 @@ func (d *directory) seatPlayer(uid uint64, login string) (*table, int, bool, err
 		return nil, -1, false, errTableBusy
 	}
 	d.nextTable++
-	table := &table{name: fmt.Sprintf("dhmj-%d", d.nextTable)}
+	table := &table{id: gametable.ID(fmt.Sprintf("dhmj-%d", d.nextTable))}
 	table.players[0] = tablePlayer{uid: uid, login: login, connected: true}
-	d.tables[table.name], d.routes[uid] = table, table
+	d.tables[table.id], d.routes[uid] = table, table
 	return table, 0, true, nil
 }
 
@@ -237,7 +238,7 @@ func (d *directory) handleReady(self gsr.CommandContext, uid uint64, login strin
 		return false, err
 	}
 	service.rules, service.journal = d.rules, d.journal
-	service.name, service.directory = table.name, self.Self()
+	service.tableID, service.directory = table.id, self.Self()
 	// 预留最后一位玩家的准备事件，创建成功后才发布。
 	service.game.revision = table.revision + 1
 	for i, player := range table.players {
@@ -291,7 +292,7 @@ func (table *table) snapshot(seat int, view *tableView) map[string]any {
 			members = append(members, map[string]any{"user_id": player.uid, "seat": int64(i), "ready": player.ready})
 		}
 	}
-	reply := map[string]any{"table_name": table.name, "seat": int64(seat), "players": members}
+	reply := map[string]any{"table_id": string(table.id), "seat": int64(seat), "players": members}
 	if view == nil {
 		reply["phase"] = "waiting"
 		reply["revision"] = table.revision
@@ -395,14 +396,14 @@ func (table *table) sendOfflineTrustee(self gsr.CommandContext, seat int) {
 	err := self.Send(table.service, tableOfflineCommand, seat)
 	table.players[seat].offlineTrusteePending = errors.Is(err, runtime.ErrMailboxFull)
 	if err != nil && !table.players[seat].offlineTrusteePending {
-		_ = self.Logger().Error("定海麻将离线托管未接纳", "table_name", table.name, "seat", seat, "error", err.Error())
+		_ = self.Logger().Error("定海麻将离线托管未接纳", "table_id", table.id, "seat", seat, "error", err.Error())
 	}
 }
 
 func (table *table) pushSeat(self gsr.CommandContext, seat int, uid uint64, joined, ready bool, skipUID uint64) {
 	table.revision++
 	payload := map[string]any{
-		"table_name": table.name, "revision": table.revision, "seat": int64(seat),
+		"table_id": string(table.id), "revision": table.revision, "seat": int64(seat),
 		"user_id": uid, "joined": joined, "ready": ready,
 	}
 	for _, player := range table.players {
@@ -410,13 +411,13 @@ func (table *table) pushSeat(self gsr.CommandContext, seat int, uid uint64, join
 			continue
 		}
 		if err := self.Cluster().Send(player.access, player.agent, accessagent.DhmjSeatPushCommand, player.login, payload); err != nil {
-			_ = self.Logger().Error("定海麻将座位推送未接纳", "table_name", table.name, "revision", table.revision, "user_id", player.uid, "error", err.Error())
+			_ = self.Logger().Error("定海麻将座位推送未接纳", "table_id", table.id, "revision", table.revision, "user_id", player.uid, "error", err.Error())
 		}
 	}
 }
 
-func (d *directory) handleTableEvent(self gsr.CommandContext, name string, event roundEvent) error {
-	table := d.tables[name]
+func (d *directory) handleTableEvent(self gsr.CommandContext, tableID gametable.ID, event roundEvent) error {
+	table := d.tables[tableID]
 	if table == nil || table.service == 0 || table.service != self.Source() {
 		return runtime.ErrUnknownCommand
 	}
@@ -431,19 +432,19 @@ func (d *directory) handleTableEvent(self gsr.CommandContext, name string, event
 		if !player.connected || player.access == "" || player.agent == "" {
 			continue
 		}
-		command, payload := event.wire(name, seat)
+		command, payload := event.wire(tableID, seat)
 		if playerIDs != nil {
 			payload["player_ids"] = playerIDs
 		}
 		if err := self.Cluster().Send(player.access, player.agent, command, player.login, payload); err != nil {
-			_ = self.Logger().Error("定海麻将牌桌推送未接纳", "table_name", name, "revision", event.revision, "user_id", player.uid, "error", err.Error())
+			_ = self.Logger().Error("定海麻将牌桌推送未接纳", "table_id", tableID, "revision", event.revision, "user_id", player.uid, "error", err.Error())
 		}
 	}
 	return nil
 }
 
-func (d *directory) handleTableSettled(self gsr.CommandContext, name, operationID string, receipt [seatCount]roundSilver) error {
-	table := d.tables[name]
+func (d *directory) handleTableSettled(self gsr.CommandContext, tableID gametable.ID, operationID string, receipt [seatCount]roundSilver) error {
+	table := d.tables[tableID]
 	if table == nil || table.service == 0 || table.service != self.Source() {
 		return runtime.ErrUnknownCommand
 	}
@@ -455,7 +456,7 @@ func (d *directory) handleTableSettled(self gsr.CommandContext, name, operationI
 		if !player.connected || player.access == "" || player.agent == "" || receipt[seat].UserID != player.uid {
 			continue
 		}
-		payload := map[string]any{"table_name": name, "settlement": receipt[seat].wire(operationID)}
+		payload := map[string]any{"table_id": string(tableID), "settlement": receipt[seat].wire(operationID)}
 		if err := self.Cluster().Send(player.access, player.agent, accessagent.DhmjSettlementPushCommand, player.login, payload); err != nil {
 			_ = self.Logger().Error("定海麻将结算推送未接纳", "operation_id", operationID, "user_id", player.uid, "error", err.Error())
 		}
@@ -509,10 +510,10 @@ func (d *directory) closeEmptyTable(self gsr.CommandContext, table *table) {
 		if err != nil && !errors.Is(err, runtime.ErrServiceNotFound) && !errors.Is(err, runtime.ErrServiceClosed) &&
 			!errors.Is(err, runtime.ErrServiceStopping) {
 			if !errors.Is(err, runtime.ErrMailboxFull) {
-				_ = self.Logger().Error("定海麻将牌桌关闭未接纳", "table_name", table.name, "error", err.Error())
+				_ = self.Logger().Error("定海麻将牌桌关闭未接纳", "table_id", table.id, "error", err.Error())
 			}
 			return
 		}
 	}
-	delete(d.tables, table.name)
+	delete(d.tables, table.id)
 }

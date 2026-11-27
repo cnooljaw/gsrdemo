@@ -7,6 +7,7 @@ import (
 
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/runtime"
+	gametable "github.com/cnooljaw/gsrdemo/common/table"
 )
 
 // 牌桌命令只供本节点使用。目录核对登录并派发。
@@ -38,7 +39,7 @@ type attackService struct {
 	settlement  *roundSettlement
 	scoreFailed bool
 	lastTurn    turnState
-	name        string
+	tableID     gametable.ID
 	directory   runtime.ServiceID
 	notified    bool
 	closing     bool
@@ -167,8 +168,8 @@ func (service *attackService) sendEvents(self gsr.ServiceContext) {
 		if service.directory == 0 {
 			break
 		}
-		if err := self.Send(service.directory, tableEventCommand, service.name, event); err != nil {
-			_ = self.Logger().Error("定海麻将牌桌事件未接纳", "table_name", service.name, "revision", event.revision, "error", err.Error())
+		if err := self.Send(service.directory, tableEventCommand, service.tableID, event); err != nil {
+			_ = self.Logger().Error("定海麻将牌桌事件未接纳", "table_id", service.tableID, "revision", event.revision, "error", err.Error())
 		}
 	}
 	clear(service.game.events)
@@ -252,7 +253,7 @@ func (service *attackService) handleTick(self gsr.CommandContext) error {
 		return nil
 	}
 	if !service.notified && service.directory != 0 && service.settlement.receipt != nil {
-		if err := self.Send(service.directory, tableSettledCommand, service.name, service.settlement.operation.ID, *service.settlement.receipt); err != nil {
+		if err := self.Send(service.directory, tableSettledCommand, service.tableID, service.settlement.operation.ID, *service.settlement.receipt); err != nil {
 			return err // 邮箱满时保留未通知状态，下一次 Pulse 重试。
 		}
 		service.notified = true

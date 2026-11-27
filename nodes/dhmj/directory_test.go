@@ -91,7 +91,7 @@ func TestDirectoryKeepsSeatOnRejoin(t *testing.T) {
 	}
 	table.players[1].ready = true
 	view, err := d.joinPlayer(nil, 2, "new", "access", "agent")
-	if err != nil || view["table_name"] != table.name || view["seat"] != int64(1) || !table.players[1].ready {
+	if err != nil || view["table_id"] != string(table.id) || view["seat"] != int64(1) || !table.players[1].ready {
 		t.Fatal("重登改变了座位或准备状态")
 	}
 	if _, _, err := d.currentSeat(2, "login"); err == nil {
@@ -113,7 +113,7 @@ func TestWaitingLeaveReleasesSeat(t *testing.T) {
 		t.Fatal("旧登录删除了当前座位")
 	}
 	if left, err := d.handleLeave(nil, 1, "new"); !left || err != nil || len(d.tables) != 0 || len(d.routes) != 0 {
-		t.Fatalf("空桌未释放：%s %v", table.name, err)
+		t.Fatalf("空桌未释放：%s %v", table.id, err)
 	}
 }
 
@@ -141,7 +141,7 @@ func TestSettledTableKeepsDisconnectedSeatsUntilDeadline(t *testing.T) {
 	if d.routes[1] != table {
 		t.Fatal("重复离开缩短了重登窗口")
 	}
-	if view, err := d.joinPlayer(&directoryTrusteeContext{}, 1, "new", "access", "agent"); err != nil || view["table_name"] != table.name {
+	if view, err := d.joinPlayer(&directoryTrusteeContext{}, 1, "new", "access", "agent"); err != nil || view["table_id"] != string(table.id) {
 		t.Fatalf("窗口内未回到原桌：%v", err)
 	}
 	if _, err := d.handleLeave(nil, 1, "old"); err == nil {

@@ -205,7 +205,7 @@ func TestAccessDhmjReconnectAndLeave(t *testing.T) {
 	response := accessRequest(t, current, demopb.MsgId_C2S_DHMJ_ENTER, &demopb.DhmjEnterRequest{})
 	var joined demopb.DhmjEnterResponse
 	if err := proto.Unmarshal(response.Payload, &joined); err != nil || response.MsgId != uint32(demopb.MsgId_S2C_DHMJ_ENTER) ||
-		joined.GetSnapshot().GetTableName() != "dhmj-1" || len(joined.GetSnapshot().GetHand()) != 2 {
+		joined.GetSnapshot().GetTableId() != "dhmj-1" || len(joined.GetSnapshot().GetHand()) != 2 {
 		t.Fatalf("重登未恢复本人快照：%v %v", response, err)
 	}
 	select {
@@ -297,7 +297,7 @@ func TestAccessDhmjSettlementPushFiltersRecipient(t *testing.T) {
 	push := func(target any, table string, uid uint64, operationID string, fees any) {
 		t.Helper()
 		accessFixtureRPC(t, backend, 98, uint64(dhmjSettlementPushCommand), target, map[string]any{
-			"table_name": table,
+			"table_id": table,
 			"settlement": map[string]any{
 				"operation_id": operationID, "status": "committed", "user_id": uid,
 				"fee": fees, "paid": int64(10), "received": int64(0), "balance": balance, "version": version,
@@ -316,7 +316,7 @@ func TestAccessDhmjSettlementPushFiltersRecipient(t *testing.T) {
 		t.Fatalf("没有收到麻将结算推送：%v %v", response, err)
 	}
 	silver := body.GetSettlement()
-	if body.GetTableName() != "dhmj-1" || silver.GetOperationId() != "round-1" || silver.GetUserId() != 7 ||
+	if body.GetTableId() != "dhmj-1" || silver.GetOperationId() != "round-1" || silver.GetUserId() != 7 ||
 		silver.GetFee() != 50 || silver.GetPaid() != 10 || silver.GetBalance() != balance || silver.GetVersion() != version {
 		t.Fatalf("收到错误的麻将回执：%v", &body)
 	}
@@ -340,7 +340,7 @@ func TestAccessDhmjDiscardPush(t *testing.T) {
 	push := func(target any, table string, revision uint64, seat int64) {
 		t.Helper()
 		accessFixtureRPC(t, backend, 98, uint64(accessagent.DhmjDiscardPushCommand), target, map[string]any{
-			"table_name": table, "revision": revision, "seat": seat, "turn": uint64(7), "tile": int64(0x25),
+			"table_id": table, "revision": revision, "seat": seat, "turn": uint64(7), "tile": int64(0x25),
 		})
 	}
 	push("old-login", "dhmj-1", 9, 0)
@@ -354,7 +354,7 @@ func TestAccessDhmjDiscardPush(t *testing.T) {
 	if err := proto.Unmarshal(response.Payload, &discard); err != nil || response.MsgId != uint32(demopb.MsgId_S2C_DHMJ_DISCARD_PUSH) || response.RequestId != 0 {
 		t.Fatalf("未收到麻将出牌推送：%v %v", response, err)
 	}
-	if discard.GetTableName() != "dhmj-1" || discard.GetRevision() != 9 || discard.GetSeat() != 3 ||
+	if discard.GetTableId() != "dhmj-1" || discard.GetRevision() != 9 || discard.GetSeat() != 3 ||
 		discard.GetTurn() != 7 || discard.GetTile() != 0x25 {
 		t.Fatalf("出牌推送错误：%v", &discard)
 	}
@@ -374,7 +374,7 @@ func TestAccessDhmjTilePushHidesOtherSeats(t *testing.T) {
 	for i, seat := range []int64{2, 0} {
 		revision := uint64(9 + i*2)
 		accessFixtureRPC(t, backend, 98, uint64(accessagent.DhmjFlowerPushCommand), login, map[string]any{
-			"table_name": "dhmj-1", "revision": revision, "seat": seat, "remaining": int64(13), "from_draw": true, "hand_count": int64(13),
+			"table_id": "dhmj-1", "revision": revision, "seat": seat, "remaining": int64(13), "from_draw": true, "hand_count": int64(13),
 			"flowers": []any{int64(0x41), int64(0x42)}, "replacements": []any{int64(0x42), int64(5)},
 		})
 		got := readAccessEnvelope(t, client)
@@ -393,7 +393,7 @@ func TestAccessDhmjTilePushHidesOtherSeats(t *testing.T) {
 		}
 
 		accessFixtureRPC(t, backend, 98, uint64(accessagent.DhmjDrawPushCommand), login, map[string]any{
-			"table_name": "dhmj-1", "revision": revision + 1, "seat": seat, "remaining": int64(13), "turn": uint64(7), "tile": int64(5),
+			"table_id": "dhmj-1", "revision": revision + 1, "seat": seat, "remaining": int64(13), "turn": uint64(7), "tile": int64(5),
 		})
 		got = readAccessEnvelope(t, client)
 		var draw demopb.DhmjDrawPush
@@ -428,7 +428,7 @@ func TestAccessDhmjDealPush(t *testing.T) {
 			cards[i] = tile
 		}
 		accessFixtureRPC(t, backend, 98, uint64(accessagent.DhmjDealPushCommand), login, map[string]any{
-			"table_name": table, "revision": uint64(1), "seat": seat, "dealer_seat": int64(2),
+			"table_id": table, "revision": uint64(1), "seat": seat, "dealer_seat": int64(2),
 			"remaining": int64(92), "player_ids": ids, "hand": cards,
 		})
 	}
@@ -443,7 +443,7 @@ func TestAccessDhmjDealPush(t *testing.T) {
 	if err := proto.Unmarshal(got.Payload, &deal); err != nil || got.MsgId != uint32(demopb.MsgId_S2C_DHMJ_DEAL_PUSH) || got.RequestId != 0 {
 		t.Fatalf("未收到发牌推送：%v %v", got, err)
 	}
-	if deal.GetTableName() != "dhmj-1" || deal.GetRevision() != 1 || deal.GetSeat() != 0 ||
+	if deal.GetTableId() != "dhmj-1" || deal.GetRevision() != 1 || deal.GetSeat() != 0 ||
 		deal.GetDealerSeat() != 2 || deal.GetRemaining() != 92 ||
 		!reflect.DeepEqual(deal.GetPlayerIds(), []uint64{7, 8, 9, 10}) || !reflect.DeepEqual(deal.GetHand(), hand) {
 		t.Fatalf("错误发牌信息：%v", &deal)
@@ -463,7 +463,7 @@ func TestAccessDhmjTurnPush(t *testing.T) {
 	}
 	push := func(seat int64, revision uint64, phase string, fields map[string]any) {
 		t.Helper()
-		payload := map[string]any{"table_name": "dhmj-1", "revision": revision, "seat": seat,
+		payload := map[string]any{"table_id": "dhmj-1", "revision": revision, "seat": seat,
 			"phase": phase, "active_seat": int64(2), "turn": uint64(3), "server_ms": int64(100), "deadline_ms": int64(200)}
 		for key, value := range fields {
 			payload[key] = value
@@ -517,7 +517,7 @@ func TestAccessDhmjRulingPushes(t *testing.T) {
 	pushMeld := func(table string, tiles []any) {
 		t.Helper()
 		accessFixtureRPC(t, backend, 98, uint64(accessagent.DhmjMeldPushCommand), login, map[string]any{
-			"table_name": table, "revision": uint64(10), "seat": int64(1), "meld_index": int64(0),
+			"table_id": table, "revision": uint64(10), "seat": int64(1), "meld_index": int64(0),
 			"meld": map[string]any{"kind": "added_kong", "source_seat": int64(2), "tiles": tiles},
 		})
 	}
@@ -528,7 +528,7 @@ func TestAccessDhmjRulingPushes(t *testing.T) {
 	got := readAccessEnvelope(t, client)
 	var meld demopb.DhmjMeldPush
 	if err := proto.Unmarshal(got.Payload, &meld); err != nil || got.MsgId != uint32(demopb.MsgId_S2C_DHMJ_MELD_PUSH) ||
-		got.RequestId != 0 || meld.GetTableName() != "dhmj-1" || meld.GetRevision() != 10 || meld.GetSeat() != 1 ||
+		got.RequestId != 0 || meld.GetTableId() != "dhmj-1" || meld.GetRevision() != 10 || meld.GetSeat() != 1 ||
 		meld.GetMeldIndex() != 0 || meld.GetMeld().GetKind() != "added_kong" || meld.GetMeld().GetSourceSeat() != 2 ||
 		!reflect.DeepEqual(meld.GetMeld().GetTiles(), []int64{5, 5, 5, 5}) {
 		t.Fatalf("副露裁决推送错误：%v %v", got, err)
@@ -537,7 +537,7 @@ func TestAccessDhmjRulingPushes(t *testing.T) {
 	pushEnd := func(revision uint64, secondSeat int64) {
 		t.Helper()
 		accessFixtureRPC(t, backend, 98, uint64(accessagent.DhmjRoundEndPushCommand), login, map[string]any{
-			"table_name": "dhmj-1", "revision": revision, "round_end": map[string]any{
+			"table_id": "dhmj-1", "revision": revision, "round_end": map[string]any{
 				"kind": "discard_hu", "source_seat": int64(1), "tile": int64(7), "rob_kong": true,
 				"winners": []any{map[string]any{"seat": int64(0), "point": int64(3)}, map[string]any{"seat": secondSeat, "point": int64(2)}},
 			},
@@ -574,7 +574,7 @@ func TestAccessDhmjSeatAndTrusteePush(t *testing.T) {
 	push := func(target any, table string, revision uint64, joined, ready bool) {
 		t.Helper()
 		accessFixtureRPC(t, backend, 98, uint64(accessagent.DhmjSeatPushCommand), target, map[string]any{
-			"table_name": table, "revision": revision, "seat": int64(3), "user_id": uid, "joined": joined, "ready": ready,
+			"table_id": table, "revision": revision, "seat": int64(3), "user_id": uid, "joined": joined, "ready": ready,
 		})
 	}
 	push("old-login", "dhmj-1", 9, true, true)
@@ -590,7 +590,7 @@ func TestAccessDhmjSeatAndTrusteePush(t *testing.T) {
 		var event demopb.DhmjSeatPush
 		err := proto.Unmarshal(envelope.Payload, &event)
 		if err != nil || envelope.MsgId != uint32(demopb.MsgId_S2C_DHMJ_SEAT_PUSH) || envelope.RequestId != 0 ||
-			event.GetTableName() != "dhmj-1" || event.GetRevision() != expected.revision || event.GetSeat() != 3 ||
+			event.GetTableId() != "dhmj-1" || event.GetRevision() != expected.revision || event.GetSeat() != 3 ||
 			event.GetUserId() != uid || event.GetJoined() != expected.joined || event.GetReady() != expected.joined {
 			t.Fatalf("错误的麻将座位推送：%v %v", &event, err)
 		}
@@ -598,13 +598,13 @@ func TestAccessDhmjSeatAndTrusteePush(t *testing.T) {
 	for i, enabled := range []bool{true, false} {
 		revision := uint64(12 + i)
 		accessFixtureRPC(t, backend, 98, uint64(accessagent.DhmjTrusteePushCommand), login, map[string]any{
-			"table_name": "dhmj-1", "revision": revision, "seat": int64(3), "enabled": enabled,
+			"table_id": "dhmj-1", "revision": revision, "seat": int64(3), "enabled": enabled,
 		})
 		envelope := readAccessEnvelope(t, client)
 		var event demopb.DhmjTrusteePush
 		err := proto.Unmarshal(envelope.Payload, &event)
 		if err != nil || envelope.MsgId != uint32(demopb.MsgId_S2C_DHMJ_TRUSTEE_PUSH) || envelope.RequestId != 0 ||
-			event.GetTableName() != "dhmj-1" || event.GetRevision() != revision || event.GetSeat() != 3 || event.GetEnabled() != enabled {
+			event.GetTableId() != "dhmj-1" || event.GetRevision() != revision || event.GetSeat() != 3 || event.GetEnabled() != enabled {
 			t.Fatalf("错误的麻将托管推送：%v %v", &event, err)
 		}
 	}

@@ -211,19 +211,19 @@ export class DhmjScene {
   }
 
   restore(view: DhmjSnapshot): void {
-    if (this.view && this.view.tableName !== view.tableName) throw new Error("恢复到了另一张麻将桌");
+    if (this.view && this.view.tableId !== view.tableId) throw new Error("恢复到了另一张麻将桌");
     if (this.view && view.revision < this.view.revision) return;
     this.view = view;
     this.sampledAt = performance.now();
     for (const [revision, event] of this.buffer) {
-      if (revision <= view.revision || event.value.tableName !== view.tableName) this.buffer.delete(revision);
+      if (revision <= view.revision || event.value.tableId !== view.tableId) this.buffer.delete(revision);
     }
     this.drain();
   }
 
   accept(event: DhmjEvent): void {
     const view = this.view;
-    if (view && event.value.tableName !== view.tableName) return;
+    if (view && event.value.tableId !== view.tableId) return;
     if (event.kind === "settlement") {
       this.settlement = event.value;
     } else if (event.value.revision > (view?.revision ?? 0n)) {
@@ -257,7 +257,7 @@ export class DhmjScene {
       this.print(`dhmj_event_${event.kind}`, event.value);
     }
     const result = this.settlement?.settlement;
-    if (view.phase === "finished" && this.settlement?.tableName === view.tableName &&
+    if (view.phase === "finished" && this.settlement?.tableId === view.tableId &&
         result?.status === "committed" && result.userId === view.players.find(p => p.seat === view.seat)?.userId) {
       view.settlement = result;
     }

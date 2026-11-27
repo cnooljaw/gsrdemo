@@ -128,10 +128,10 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 	for i, player := range players {
 		client, view := joinDhmjProcessTable(t, gate, player)
 		if i == 0 {
-			table = view.GetTableName()
+			table = view.GetTableId()
 		}
 		seat := view.GetSeat()
-		if table == "" || view.GetTableName() != table || seat < 0 || seat >= int64(len(seats)) || seats[seat] != nil {
+		if table == "" || view.GetTableId() != table || seat < 0 || seat >= int64(len(seats)) || seats[seat] != nil {
 			t.Fatalf("四人未正确入桌：%v", view)
 		}
 		seats[seat] = client
@@ -195,7 +195,7 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 		}
 		rejoined, restored := joinDhmjProcessTable(t, gate, members[seat])
 		seats[seat] = rejoined
-		if restored.GetTableName() != table || restored.GetSeat() != seat || !proto.Equal(finished.GetRoundEnd(), restored.GetRoundEnd()) ||
+		if restored.GetTableId() != table || restored.GetSeat() != seat || !proto.Equal(finished.GetRoundEnd(), restored.GetRoundEnd()) ||
 			restored.GetSettlement().GetStatus() != "pending" || restored.GetSettlement().GetOperationId() != originalID {
 			t.Fatalf("重登没有恢复原局待结算：%v", restored)
 		}
@@ -219,7 +219,7 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 			rejoined, restored := joinDhmjProcessTable(t, gate, members[seat])
 			seats[seat] = rejoined
 			item := restored.GetSettlement()
-			if restored.GetTableName() != table || restored.GetSeat() != int64(seat) || restored.GetPhase() != "finished" ||
+			if restored.GetTableId() != table || restored.GetSeat() != int64(seat) || restored.GetPhase() != "finished" ||
 				restored.GetRoundEnd() == nil || item.GetOperationId() != originalID || item.GetStatus() != "committed" ||
 				item.GetUserId() != members[seat].id {
 				t.Fatalf("全员离线入账后未恢复原桌和本人结果：%v", restored)
@@ -240,7 +240,7 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 				t.Fatal(err)
 			}
 			item := push.GetSettlement()
-			if push.GetTableName() != table || item.GetOperationId() != originalID || item.GetStatus() != "committed" || item.GetUserId() != members[seat].id {
+			if push.GetTableId() != table || item.GetOperationId() != originalID || item.GetStatus() != "committed" || item.GetUserId() != members[seat].id {
 				t.Fatalf("回执错桌、换身份或重复：%v", &push)
 			}
 			receipts[item.GetUserId()] = item
