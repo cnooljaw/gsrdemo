@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"testing"
+
+	"github.com/cnooljaw/gsrdemo/common/table"
 )
 
 func readyMole() *moleService {
@@ -20,34 +22,34 @@ func enterMemory(t *testing.T, service *moleService, uid uint64, login string) m
 	return view
 }
 
-// TestMoleEnterCommitsTogether 保护缺余额和非法余额不留下组、成员或账户，成功后一次返回入座与余额。
+// TestMoleEnterCommitsTogether 保护缺余额和非法余额不留下桌、成员或账户，成功后一次返回入座与余额。
 func TestMoleEnterCommitsTogether(t *testing.T) {
 	service := readyMole()
 	for _, seed := range []map[string]any{nil, {"amount": int64(-1), "version": uint64(1)}} {
 		if _, err := service.enter(1, "login", "access-01", "agent", seed); err == nil {
 			t.Fatal("无有效余额却入座")
 		}
-		if len(service.groups) != 0 || len(service.users) != 0 || len(service.accounting.accounts) != 0 {
+		if len(service.tables) != 0 || len(service.users) != 0 || len(service.accounting.accounts) != 0 {
 			t.Fatal("失败留下中间状态")
 		}
 	}
 	view := enterMemory(t, service, 1, "login")
-	if len(service.groups) != 1 || len(service.users) != 1 || len(service.accounting.accounts) != 1 || view["silver"] == nil {
+	if len(service.tables) != 1 || len(service.users) != 1 || len(service.accounting.accounts) != 1 || view["silver"] == nil {
 		t.Fatal("入场与余额没有一起完成")
 	}
 }
 
-// TestMoleGroupsFillAndLeaveAtomically 保护按三人补组、离开直接释放座位和闲置余额，空组直接回收。
-func TestMoleGroupsFillAndLeaveAtomically(t *testing.T) {
+// TestMoleTablesFillAndLeaveAtomically 保护按三人补桌、离开直接释放座位和闲置余额，空桌直接回收。
+func TestMoleTablesFillAndLeaveAtomically(t *testing.T) {
 	service := readyMole()
 	first := enterMemory(t, service, 1, "one")
 	for _, uid := range []uint64{2, 3} {
-		if enterMemory(t, service, uid, "other")["attack_name"] != first["attack_name"] {
-			t.Fatal("未补满原组")
+		if enterMemory(t, service, uid, "other")["table_id"] != first["table_id"] {
+			t.Fatal("未补满原桌")
 		}
 	}
 	fourth := enterMemory(t, service, 4, "four")
-	if fourth["attack_name"] == first["attack_name"] {
+	if fourth["table_id"] == first["table_id"] {
 		t.Fatal("超过三人")
 	}
 	if _, err := service.leave(1, "one"); err != nil {
@@ -56,18 +58,18 @@ func TestMoleGroupsFillAndLeaveAtomically(t *testing.T) {
 	if service.accounting.accounts[1] != nil || service.users[1] != "" {
 		t.Fatal("离开未直接回收")
 	}
-	if enterMemory(t, service, 5, "five")["attack_name"] != first["attack_name"] {
+	if enterMemory(t, service, 5, "five")["table_id"] != first["table_id"] {
 		t.Fatal("未补空位")
 	}
 	if _, err := service.leave(4, "four"); err != nil {
 		t.Fatal(err)
 	}
-	if service.groups[fourth["attack_name"].(string)] != nil {
-		t.Fatal("空组未回收")
+	if service.tables[table.ID(fourth["table_id"].(string))] != nil {
+		t.Fatal("空桌未回收")
 	}
 }
 
-// TestMoleReenterKeepsSeatAndCurrentLedger 保护重进保留原组座位、不用查询快照覆盖待扣，旧登录无法离开新身份。
+// TestMoleReenterKeepsSeatAndCurrentLedger 保护重进保留原桌座位、不用查询快照覆盖待扣，旧登录无法离开新身份。
 func TestMoleReenterKeepsSeatAndCurrentLedger(t *testing.T) {
 	service := readyMole()
 	first := enterMemory(t, service, 7, "old")
@@ -75,7 +77,7 @@ func TestMoleReenterKeepsSeatAndCurrentLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	again, err := service.enter(7, "new", "access-02", "agent", silverBalance{Amount: 99999, Version: 9}.snapshot())
-	if err != nil || again["attack_name"] != first["attack_name"] || again["seat"] != first["seat"] {
+	if err != nil || again["table_id"] != first["table_id"] || again["seat"] != first["seat"] {
 		t.Fatal("重进改变组或座位", err)
 	}
 	if again["silver"].(map[string]any)["available"] != int64(9900) {
@@ -97,8 +99,8 @@ func TestMoleReenterKeepsSeatAndCurrentLedger(t *testing.T) {
 	}
 }
 
-// TestMoleLeaveWithoutGroupIsIdempotent 保护固定入口按用户和登录身份离开，无需 access 已知组名。
-func TestMoleLeaveWithoutGroupIsIdempotent(t *testing.T) {
+// TestMoleLeaveWithoutTableIsIdempotent 保护固定入口按用户和登录身份离开，无需 access 已知桌 ID。
+func TestMoleLeaveWithoutTableIsIdempotent(t *testing.T) {
 	service := readyMole()
 	if _, err := service.leave(7, "login"); err != nil {
 		t.Fatal(err)
@@ -109,13 +111,13 @@ func TestMoleLeaveWithoutGroupIsIdempotent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(service.users) != 0 || len(service.groups) != 0 {
+	if len(service.users) != 0 || len(service.tables) != 0 {
 		t.Fatal("离开残留状态")
 	}
 }
 
-// TestMoleFillsMostOccupiedGroup 保护优先补两人组，其次补一人组；补满和清空的组不会继续被选中。
-func TestMoleFillsMostOccupiedGroup(t *testing.T) {
+// TestMoleFillsMostOccupiedTable 保护优先补两人桌，其次补一人桌；补满和清空的桌不会继续被选中。
+func TestMoleFillsMostOccupiedTable(t *testing.T) {
 	service := readyMole()
 	first := enterMemory(t, service, 1, "login")
 	enterMemory(t, service, 2, "login")
@@ -135,23 +137,23 @@ func TestMoleFillsMostOccupiedGroup(t *testing.T) {
 	if _, err := service.leave(2, "login"); !errors.Is(err, errMoleStaleLogin) {
 		t.Fatal("旧身份离开未拒绝", err)
 	}
-	if enterMemory(t, service, 7, "login")["attack_name"] != first["attack_name"] {
-		t.Fatal("未优先补两人组")
+	if enterMemory(t, service, 7, "login")["table_id"] != first["table_id"] {
+		t.Fatal("未优先补两人桌")
 	}
 	for _, uid := range []uint64{8, 9} {
-		if enterMemory(t, service, uid, "login")["attack_name"] != second["attack_name"] {
-			t.Fatal("一人组未连续补满")
+		if enterMemory(t, service, uid, "login")["table_id"] != second["table_id"] {
+			t.Fatal("一人桌未连续补满")
 		}
 	}
 	third := enterMemory(t, service, 10, "login")
-	if third["attack_name"] == first["attack_name"] || third["attack_name"] == second["attack_name"] {
-		t.Fatal("满组仍被选中")
+	if third["table_id"] == first["table_id"] || third["table_id"] == second["table_id"] {
+		t.Fatal("满桌仍被选中")
 	}
 	if _, err := service.leave(10, "login"); err != nil {
 		t.Fatal(err)
 	}
 	fourth := enterMemory(t, service, 11, "login")
-	if fourth["attack_name"] == third["attack_name"] {
-		t.Fatal("空组已回收却仍被选中")
+	if fourth["table_id"] == third["table_id"] {
+		t.Fatal("空桌已回收却仍被选中")
 	}
 }

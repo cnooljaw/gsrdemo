@@ -50,7 +50,7 @@ test("交错响应与余额推送保持修订顺序及 64 位精度", async () =
   const maxUint64 = 18_446_744_073_709_551_615n;
   const client = await DemoClient.connect("ws://fixture", 1000);
   try {
-    client.enter(create(SnapshotSchema, { attackName: "attack" }), create(BalanceSchema, { balance: amount, confirmed: { amount, version: maxUint64 }, revision: maxUint64 - 2n }));
+    client.enter(create(SnapshotSchema, { tableId: "attack" }), create(BalanceSchema, { balance: amount, confirmed: { amount, version: maxUint64 }, revision: maxUint64 - 2n }));
     const pending = client.request(MsgId.C2S_LOGIN, new Uint8Array(), MsgId.S2C_LOGIN, LoginResponseSchema);
     const wire = FakeSocket.last;
     wire.envelope(MsgId.S2C_BALANCE_PUSH, 0, toBinary(BalancePushSchema, create(BalancePushSchema, { silver: { balance: amount - 100n, revision: maxUint64 } })));

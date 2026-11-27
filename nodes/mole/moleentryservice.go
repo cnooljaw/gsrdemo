@@ -53,7 +53,7 @@ func (service *moleEntryService) handleEnter(self gsr.CommandContext, userID uin
 	var seed map[string]any
 	for attempt := 0; attempt < 2; attempt++ {
 		ctx, cancel = context.WithTimeout(context.Background(), moleCallTimeout)
-		value, callErr := self.CallName(ctx, moleServiceName, moleJoinCommand, userID, loginID, accessNode, agentName, seed)
+		value, callErr := self.CallName(ctx, moleServiceName, moleJoinTableCommand, userID, loginID, accessNode, agentName, seed)
 		cancel()
 		if callErr == nil {
 			snapshot, ok := value.(map[string]any)
@@ -68,7 +68,7 @@ func (service *moleEntryService) handleEnter(self gsr.CommandContext, userID uin
 			}
 			return nil, callErr
 		}
-		// 首次 Enter 缺余额时没有修改任何成员、组或账户；查询失败无需回滚。
+		// 首次 Enter 缺余额时没有修改任何成员、桌或账户；查询失败无需回滚。
 		ctx, cancel = context.WithTimeout(context.Background(), moleCallTimeout)
 		value, err = self.Cluster().Call(ctx, service.settlementNode, settlementread.ServiceName, settlementread.GetBalanceCommand, userID)
 		cancel()

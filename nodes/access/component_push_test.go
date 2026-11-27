@@ -20,7 +20,7 @@ func TestGamePushCommands(t *testing.T) {
 		routeKey string
 		payload  map[string]any
 	}{
-		{name: "mole snapshot", command: accessagent.MoleSnapshotPushCommand, response: demopb.MsgId_S2C_SNAPSHOT_PUSH, routeKey: "attack_name", payload: map[string]any{"attack_name": "mole-room"}},
+		{name: "mole snapshot", command: accessagent.MoleSnapshotPushCommand, response: demopb.MsgId_S2C_SNAPSHOT_PUSH, routeKey: "table_id", payload: map[string]any{"table_id": "mole-room"}},
 		{name: "mole balance correction", command: accessagent.MoleBalanceCorrectionPushCommand, response: demopb.MsgId_S2C_BALANCE_PUSH, payload: map[string]any{"balance": int64(900), "available": int64(900), "revision": uint64(2)}},
 		{name: "landlord play", command: accessagent.LandlordPlayPushCommand, response: demopb.MsgId_S2C_LANDLORD_PLAY_PUSH, routeKey: "room_name", payload: map[string]any{"room_name": "landlord-room", "revision": uint64(1), "user_id": uint64(7)}},
 		{name: "landlord seat", command: accessagent.LandlordSeatPushCommand, response: demopb.MsgId_S2C_LANDLORD_SEAT_PUSH, routeKey: "room_name", payload: map[string]any{"room_name": "landlord-room", "revision": uint64(1), "user_id": uint64(7)}},
@@ -42,7 +42,7 @@ func TestGamePushCommands(t *testing.T) {
 				return nil
 			}}
 			mole, landlord := newComMole(deps), newComLandlord(deps)
-			mole.groupID, landlord.room = "mole-room", "landlord-room"
+			mole.tableID, landlord.room = "mole-room", "landlord-room"
 			var component gameComponent = mole
 			if test.routeKey == "room_name" {
 				component = landlord
@@ -59,11 +59,11 @@ func TestGamePushCommands(t *testing.T) {
 				t.Fatal(err)
 			}
 			identity.UserID = 7
-			mole.groupID, landlord.room = "", ""
+			mole.tableID, landlord.room = "", ""
 			if err := handler(nil, identity.LoginID, nil); err != nil {
 				t.Fatal(err)
 			}
-			mole.groupID, landlord.room = "mole-room", "landlord-room"
+			mole.tableID, landlord.room = "mole-room", "landlord-room"
 			if test.routeKey != "" {
 				if err := handler(nil, identity.LoginID, map[string]any{test.routeKey: "previous-room", "revision": uint64(1)}); err != nil {
 					t.Fatal(err)

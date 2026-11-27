@@ -5,6 +5,8 @@ import (
 	"math"
 	"math/rand/v2"
 	"time"
+
+	"github.com/cnooljaw/gsrdemo/common/table"
 )
 
 const (
@@ -21,17 +23,17 @@ type moleTarget struct {
 	Claim    string
 }
 
-// hitEvent 只保存记账事实和组来源，不携带登录身份或连接地址。
+// hitEvent 只保存记账事实和桌来源，不携带登录身份或连接地址。
 type hitEvent struct {
-	HitID      string
-	UserID     uint64
-	ActionID   string
-	AttackName string
-	Sequence   uint64
-	Hole       int64
-	Debit      int64
-	Credit     int64
-	Rule       string
+	HitID    string
+	UserID   uint64
+	ActionID string
+	TableID  table.ID
+	Sequence uint64
+	Hole     int64
+	Debit    int64
+	Credit   int64
+	Rule     string
 }
 
 type hitRequest struct {
@@ -46,17 +48,17 @@ type hitRecord struct {
 	Deadline time.Time
 }
 
-// attackGame 是 MoleService 组对象私有的规则状态；不访问数据库、网络或钱包。
+// attackGame 是 MoleService 桌对象私有的规则状态；不访问数据库、网络或钱包。
 type attackGame struct {
-	name       string
+	tableID    table.ID
 	sequence   uint64
 	hitCounter uint64
 	targets    [attackHoles]moleTarget
 	requests   map[hitRequest]*hitRecord
 }
 
-func newAttackGame(name string) attackGame {
-	return attackGame{name: name, requests: make(map[hitRequest]*hitRecord)}
+func newAttackGame(tableID table.ID) attackGame {
+	return attackGame{tableID: tableID, requests: make(map[hitRequest]*hitRecord)}
 }
 
 func (game *attackGame) spawn(now time.Time) {
@@ -93,8 +95,8 @@ func (game *attackGame) hit(now time.Time, userID uint64, loginID, action string
 	}
 	game.hitCounter++
 	event := hitEvent{
-		HitID: fmt.Sprintf("%s-%d", game.name, game.hitCounter), UserID: userID,
-		ActionID: action, AttackName: game.name,
+		HitID: fmt.Sprintf("%s-%d", game.tableID, game.hitCounter), UserID: userID,
+		ActionID: action, TableID: game.tableID,
 		Sequence: sequence, Hole: hole, Debit: hammerCost, Rule: moleRuleVersion,
 	}
 	if rand.IntN(2) == 1 {
@@ -106,7 +108,7 @@ func (game *attackGame) hit(now time.Time, userID uint64, loginID, action string
 	return record, false, nil
 }
 
-// finish 只处理本组已取得的记录，不再按 HitID 反查全部请求。
+// finish 只处理本桌已取得的记录，不再按 HitID 反查全部请求。
 func (game *attackGame) finish(record *hitRecord, status string, now time.Time) {
 	if record.Status != "pending" {
 		return
@@ -144,7 +146,7 @@ func (game *attackGame) view(now time.Time, userID uint64) map[string]any {
 			hits = append(hits, record.Result.Event.snapshot(record.Status))
 		}
 	}
-	return map[string]any{"attack_id": game.name, "attack_name": game.name, "server_ms": now.UnixMilli(), "targets": targets, "hits": hits}
+	return map[string]any{"table_id": string(game.tableID), "server_ms": now.UnixMilli(), "targets": targets, "hits": hits}
 }
 
 func (event hitEvent) snapshot(status string) map[string]any {

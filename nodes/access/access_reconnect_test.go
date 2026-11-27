@@ -69,13 +69,13 @@ func accessLoginAndEnter(t *testing.T, address string, player *accessDemoPlayer)
 	}
 	var enter demopb.EnterResponse
 	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER, demopb.MsgId_S2C_ENTER, &demopb.EnterRequest{}, &enter)
-	if enter.GetSnapshot().GetAttackName() == "" || enter.Silver == nil {
+	if enter.GetSnapshot().GetTableId() == "" || enter.Silver == nil {
 		t.Fatalf("重连缺少快照或初始余额: %v", &enter)
 	}
 	return client, enter.Snapshot
 }
 
-func accessNextSnapshot(t *testing.T, client *accessClient, attackName string) *demopb.Snapshot {
+func accessNextSnapshot(t *testing.T, client *accessClient, tableId string) *demopb.Snapshot {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -87,7 +87,7 @@ func accessNextSnapshot(t *testing.T, client *accessClient, attackName string) *
 		if err := proto.Unmarshal(envelope.Payload, &push); err != nil {
 			t.Fatal(err)
 		}
-		if push.GetSnapshot().GetAttackName() != attackName {
+		if push.GetSnapshot().GetTableId() != tableId {
 			t.Fatalf("收到其它组推送: %v", &push)
 		}
 		return push.Snapshot
@@ -166,7 +166,7 @@ func accessHitTargetResponse(t *testing.T, client *accessClient, snapshot *demop
 			}
 		}
 		if target == nil {
-			snapshot = accessNextSnapshot(t, client, snapshot.AttackName)
+			snapshot = accessNextSnapshot(t, client, snapshot.TableId)
 		}
 	}
 	if target == nil {
@@ -224,7 +224,7 @@ func verifyAccessReconnect(t *testing.T, ctx context.Context, routes map[string]
 	if removed := accessOnlineRPC(t, routes["online"], onlinerpc.UnbindCommand, player.id, previous["login_id"]); removed != false {
 		t.Fatalf("旧 LoginID 清理了新绑定: %v", removed)
 	}
-	accessNextSnapshot(t, current, snapshot.AttackName)
+	accessNextSnapshot(t, current, snapshot.TableId)
 	accessWaitCommitted(t, ctx, db, hit.HitId)
 
 	// 客户端直接断开，再从第一接入登录；不增加自动重连或未知命中重试逻辑。
@@ -237,7 +237,7 @@ func verifyAccessReconnect(t *testing.T, ctx context.Context, routes map[string]
 	if rebuilt["access_node"] != "access-01" || rebuilt["login_id"] == location["login_id"] {
 		t.Fatalf("重连绑定错误: %v", rebuilt)
 	}
-	accessNextSnapshot(t, reconnected, snapshot.AttackName)
+	accessNextSnapshot(t, reconnected, snapshot.TableId)
 	accessWaitCommitted(t, ctx, db, hit.HitId)
 	var amount int64
 	var version uint64
@@ -272,7 +272,7 @@ func verifyAccessProcessCrash(t *testing.T, ctx context.Context, routes map[stri
 		}
 	}
 	crashed, snapshot := accessLoginAndEnter(t, gates[0], &players[0])
-	originalAttack, originalSeat := snapshot.AttackName, snapshot.Seat
+	originalAttack, originalSeat := snapshot.TableId, snapshot.Seat
 	previous := accessOnlineRPC(t, routes["online"], onlinerpc.LookupCommand, players[0].id).(map[string]any)
 	peer, _ := accessLoginAndEnter(t, gates[1], &players[1])
 	// 先完成内存命中响应，随后直接 SIGKILL，跳过 Agent 的 Leave/Unbind 清理。
@@ -295,7 +295,7 @@ func verifyAccessProcessCrash(t *testing.T, ctx context.Context, routes map[stri
 	accessWaitCommitted(t, ctx, db, healthyHit.HitId)
 
 	recovered, snapshot := accessLoginAndEnter(t, gates[1], &players[0])
-	if snapshot.AttackName != originalAttack || snapshot.Seat != originalSeat {
+	if snapshot.TableId != originalAttack || snapshot.Seat != originalSeat {
 		t.Fatalf("跨接入恢复未沿用原组和座位: attack=%s seat=%d snapshot=%v", originalAttack, originalSeat, snapshot)
 	}
 	location := accessOnlineRPC(t, routes["online"], onlinerpc.LookupCommand, players[0].id).(map[string]any)
@@ -314,7 +314,7 @@ func verifyAccessProcessCrash(t *testing.T, ctx context.Context, routes map[stri
 	if memberCount != 1 {
 		t.Fatalf("骤停后重入重复占座: %v", snapshot)
 	}
-	accessNextSnapshot(t, recovered, snapshot.AttackName)
+	accessNextSnapshot(t, recovered, snapshot.TableId)
 	accessWaitCommitted(t, ctx, db, crashHit.HitId, oldHitID)
 
 	// 恢复账号在原 Mole 组真正再敲一锤，验证新 LoginID 已可操作。

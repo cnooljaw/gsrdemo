@@ -20,6 +20,7 @@ import (
 	"github.com/cnooljaw/gsr/logging"
 	gsrruntime "github.com/cnooljaw/gsr/runtime"
 	"github.com/cnooljaw/gsrdemo/common/rpc/accessagent"
+	"github.com/cnooljaw/gsrdemo/common/table"
 )
 
 const (
@@ -44,7 +45,7 @@ type moleLoadReport struct {
 	GoVersion            string            `json:"go_version"`
 	GOMAXPROCS           int               `json:"gomaxprocs"`
 	Members              int               `json:"members"`
-	Groups               int               `json:"groups"`
+	Tables               int               `json:"tables"`
 	Refresh              string            `json:"refresh"`
 	Seconds              float64           `json:"seconds"`
 	RPCPerSecond         float64           `json:"rpc_per_second"`
@@ -56,8 +57,8 @@ type moleLoadReport struct {
 	ScheduledView        moleLoadLatency   `json:"scheduled_snapshot"`
 	RefreshWork          moleLoadLatency   `json:"refresh_work"`
 	Refreshes            uint64            `json:"target_refreshes"`
-	RefreshMin           uint64            `json:"refreshes_per_group_min"`
-	RefreshMax           uint64            `json:"refreshes_per_group_max"`
+	RefreshMin           uint64            `json:"refreshes_per_table_min"`
+	RefreshMax           uint64            `json:"refreshes_per_table_max"`
 	RefreshLag           float64           `json:"oldest_refresh_lag_ms"`
 	AcceptedHits         int               `json:"accepted_hits"`
 	Unavailable          int               `json:"target_unavailable"`
@@ -139,33 +140,33 @@ func (owner *moleLoadOwner) Handle(self gsr.CommandContext, command gsrruntime.C
 		owner.begin = time.Now().Add(500 * time.Millisecond)
 		owner.end = owner.begin.Add(moleLoadDuration)
 		index := 0
-		ordered := make([]*moleGroup, 0, len(owner.groups))
-		for _, group := range owner.groups {
-			group.game.spawn(owner.begin)
+		ordered := make([]*moleTable, 0, len(owner.tables))
+		for _, currentTable := range owner.tables {
+			currentTable.game.spawn(owner.begin)
 			offset := spawnPeriod
 			if owner.refresh == "staggered" {
 				offset = time.Duration(index%10+1) * accountingPeriod
 			}
-			group.nextSpawnAt = owner.begin.Add(offset)
-			ordered = append(ordered, group)
+			currentTable.nextSpawnAt = owner.begin.Add(offset)
+			ordered = append(ordered, currentTable)
 			index++
 		}
 		// 只有夹具会批量改截止时间，按新时间重建真实刷新队列；不改变生产调度规则。
-		slices.SortFunc(ordered, func(a, b *moleGroup) int { return a.nextSpawnAt.Compare(b.nextSpawnAt) })
+		slices.SortFunc(ordered, func(a, b *moleTable) int { return a.nextSpawnAt.Compare(b.nextSpawnAt) })
 		owner.spawnOrder.Init()
-		for _, group := range ordered {
-			group.spawnElement = owner.spawnOrder.PushBack(group)
+		for _, currentTable := range ordered {
+			currentTable.spawnElement = owner.spawnOrder.PushBack(currentTable)
 		}
 		return owner.begin.UnixNano(), nil
 	case moleLoadStopCommand:
 		// 调用方已停止发请求，之后的 Tick 不再产生新广播；先排空之前已接纳的出站消息。
 		owner.end = time.Time{}
 		owner.refreshMin = ^uint64(0)
-		for _, group := range owner.groups {
-			count := group.game.sequence - 2 // 建组和预装各生成一次，均不属于计时刷新。
+		for _, currentTable := range owner.tables {
+			count := currentTable.game.sequence - 2 // 建桌和预装各生成一次，均不属于计时刷新。
 			owner.refreshes += count
 			owner.refreshMin, owner.refreshMax = min(owner.refreshMin, count), max(owner.refreshMax, count)
-			owner.refreshLag = max(owner.refreshLag, time.Since(group.nextSpawnAt))
+			owner.refreshLag = max(owner.refreshLag, time.Since(currentTable.nextSpawnAt))
 		}
 		var received uint64
 		for node := range moleLoadPushNodes {
@@ -192,7 +193,7 @@ func (owner *moleLoadOwner) Handle(self gsr.CommandContext, command gsrruntime.C
 			return nil, errors.New("load changed membership or lost accepted accounting")
 		}
 		for uid, name := range owner.users {
-			if owner.groups[name] == nil || owner.groups[name].members[uid].UserID != uid {
+			if owner.tables[table.ID(name)] == nil || owner.tables[table.ID(name)].members[uid].UserID != uid {
 				return nil, errors.New("load left an invalid member index")
 			}
 			for id := range owner.accounting.accounts[uid].Pending {
@@ -201,16 +202,16 @@ func (owner *moleLoadOwner) Handle(self gsr.CommandContext, command gsrruntime.C
 				}
 			}
 		}
-		if owner.spawnOrder.Len() != len(owner.groups) {
-			return nil, errors.New("load lost a group in the refresh order")
+		if owner.spawnOrder.Len() != len(owner.tables) {
+			return nil, errors.New("load lost a table in the refresh order")
 		}
 		var previous time.Time
 		for element := owner.spawnOrder.Front(); element != nil; element = element.Next() {
-			group := element.Value.(*moleGroup)
-			if group.spawnElement != element || group.nextSpawnAt.Before(previous) {
+			currentTable := element.Value.(*moleTable)
+			if currentTable.spawnElement != element || currentTable.nextSpawnAt.Before(previous) {
 				return nil, errors.New("load broke the refresh deadline order")
 			}
-			previous = group.nextSpawnAt
+			previous = currentTable.nextSpawnAt
 		}
 		return received, nil
 	}
@@ -246,7 +247,7 @@ func (sink *moleLoadSink) Handle(_ gsr.CommandContext, command gsrruntime.Comman
 		return nil, gsrruntime.ErrUnknownCommand
 	}
 	payload, ok := args[1].(map[string]any)
-	name, _ := payload["attack_name"].(string)
+	name, _ := payload["table_id"].(string)
 	if !ok || args[0] != "load" || name == "" {
 		sink.invalid++
 		return nil, errInvalidMoleInput
@@ -321,16 +322,16 @@ func measureMoleOwner(t *testing.T, members int, refresh string) moleLoadReport 
 	now := time.Now()
 	for index := 0; index < members; index++ {
 		uid := uint64(index + 1)
-		name := fmt.Sprintf("load-group-%d", index/attackSeats)
-		group := owner.groups[name]
-		if group == nil {
-			group = newMoleGroup(name, now)
-			owner.addGroup(group)
+		name := fmt.Sprintf("load-table-%d", index/attackSeats)
+		currentTable := owner.tables[table.ID(name)]
+		if currentTable == nil {
+			currentTable = newMoleTable(table.ID(name), now)
+			owner.addTable(currentTable)
 		}
-		oldSize := len(group.members)
-		group.members[uid] = moleMember{UserID: uid, LoginID: "load", AccessNode: string(moleLoadNode(index % moleLoadPushNodes)), AgentName: "load-agent", Seat: int64(index % attackSeats)}
-		owner.updateAvailableGroup(group, oldSize)
-		owner.users[uid] = name
+		oldSize := len(currentTable.members)
+		currentTable.members[uid] = moleMember{UserID: uid, LoginID: "load", AccessNode: string(moleLoadNode(index % moleLoadPushNodes)), AgentName: "load-agent", Seat: int64(index % attackSeats)}
+		owner.updateAvailableTable(currentTable, oldSize)
+		owner.users[uid] = table.ID(name)
 		owner.accounting.updateBalance(uid, silverBalance{Amount: 1000000, Version: 1})
 	}
 	codec, err := cluster.NewValueCodec(cluster.ValueCodecConfig{})
@@ -359,7 +360,7 @@ func measureMoleOwner(t *testing.T, members int, refresh string) moleLoadReport 
 	}
 	callers.Wait()
 	close(results)
-	report := moleLoadReport{PushReceiversPerNode: 1, GoVersion: runtime.Version(), GOMAXPROCS: runtime.GOMAXPROCS(0), Members: members, Groups: (members + attackSeats - 1) / attackSeats, Refresh: refresh}
+	report := moleLoadReport{PushReceiversPerNode: 1, GoVersion: runtime.Version(), GOMAXPROCS: runtime.GOMAXPROCS(0), Members: members, Tables: (members + attackSeats - 1) / attackSeats, Refresh: refresh}
 	var hits, snapshots, scheduledHits, scheduledViews []time.Duration
 	var elapsed, lag time.Duration
 	for result := range results {
@@ -466,8 +467,8 @@ func runMoleLoadCaller(routes map[cluster.NodeID]string, members, peer int, begi
 				break // 不补发超过窗口的负载；最大迟到与实际完成率明确报告这种背压。
 			}
 			result.lag = max(result.lag, time.Since(due))
-			group := (index*moleLoadCallers + peer) % ((members + attackSeats - 1) / attackSeats)
-			uid, name := uint64(group*attackSeats+1), fmt.Sprintf("load-group-%d", group)
+			currentTable := (index*moleLoadCallers + peer) % ((members + attackSeats - 1) / attackSeats)
+			uid, name := uint64(currentTable*attackSeats+1), fmt.Sprintf("load-table-%d", currentTable)
 			before := time.Now()
 			value, err := self.Cluster().Call(ctx, "mole", moleServiceName, moleSnapshotCommand, uid, "load", name)
 			result.snapshot = append(result.snapshot, time.Since(before))
@@ -476,7 +477,7 @@ func runMoleLoadCaller(routes map[cluster.NodeID]string, members, peer int, begi
 				return err
 			}
 			view, ok := value.(map[string]any)
-			if !ok || view["attack_name"] != name {
+			if !ok || view["table_id"] != name {
 				return errInvalidMoleInput
 			}
 			targets, ok := view["targets"].([]any)

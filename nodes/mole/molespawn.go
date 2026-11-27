@@ -7,19 +7,19 @@ import (
 )
 
 const (
-	maxMoleRefreshGroups = 128
+	maxMoleRefreshTables = 128
 	moleRefreshBudget    = 2 * time.Millisecond
 )
 
-func (service *moleService) addGroup(group *moleGroup) {
-	service.groups[group.game.name] = group
-	group.spawnElement = service.spawnOrder.PushBack(group)
+func (service *moleService) addTable(currentTable *moleTable) {
+	service.tables[currentTable.game.tableID] = currentTable
+	currentTable.spawnElement = service.spawnOrder.PushBack(currentTable)
 }
 
-func (service *moleService) removeGroup(group *moleGroup) {
-	service.spawnOrder.Remove(group.spawnElement)
-	group.spawnElement = nil
-	delete(service.groups, group.game.name)
+func (service *moleService) removeTable(currentTable *moleTable) {
+	service.spawnOrder.Remove(currentTable.spawnElement)
+	currentTable.spawnElement = nil
+	delete(service.tables, currentTable.game.tableID)
 }
 
 func (service *moleService) handleRefresh(self gsr.CommandContext) error {
@@ -30,33 +30,33 @@ func (service *moleService) handleRefresh(self gsr.CommandContext) error {
 		return nil
 	}
 	service.refreshQueued = false
-	service.refreshGroups(self)
+	service.refreshTables(self)
 	return nil
 }
 
-// refreshGroups 每批有组数上限和软时间预算；单组完成后让出邮箱，不把预算当作抢占或硬超时。
-func (service *moleService) refreshGroups(self gsr.ServiceContext) {
+// refreshTables 每批有桌数上限和软时间预算；单桌完成后让出邮箱，不把预算当作抢占或硬超时。
+func (service *moleService) refreshTables(self gsr.ServiceContext) {
 	deadline := time.Now().Add(moleRefreshBudget)
-	for range maxMoleRefreshGroups {
+	for range maxMoleRefreshTables {
 		first := service.spawnOrder.Front()
 		if first == nil {
 			return
 		}
-		group, now := first.Value.(*moleGroup), time.Now()
-		if now.Before(group.nextSpawnAt) {
+		currentTable, now := first.Value.(*moleTable), time.Now()
+		if now.Before(currentTable.nextSpawnAt) {
 			return
 		}
-		group.game.spawn(now)
-		group.nextSpawnAt = now.Add(spawnPeriod)
-		// 所有组的周期相同；新截止时间不早于尾部，移动到尾部即可保持到期顺序。
+		currentTable.game.spawn(now)
+		currentTable.nextSpawnAt = now.Add(spawnPeriod)
+		// 所有桌的周期相同；新截止时间不早于尾部，移动到尾部即可保持到期顺序。
 		service.spawnOrder.MoveToBack(first)
-		service.broadcast(self, group)
+		service.broadcast(self, currentTable)
 		if !time.Now().Before(deadline) {
 			break
 		}
 	}
 	first := service.spawnOrder.Front()
-	if first == nil || time.Now().Before(first.Value.(*moleGroup).nextSpawnAt) {
+	if first == nil || time.Now().Before(first.Value.(*moleTable).nextSpawnAt) {
 		return
 	}
 	if err := self.Send(self.Self(), moleRefreshCommand); err == nil {

@@ -245,7 +245,7 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 }
 
 func fixtureSnapshot() map[string]any {
-	return map[string]any{"attack_name": "attack", "seat": int64(0), "server_ms": time.Now().UnixMilli(), "targets": []any{map[string]any{"spawn_seq": uint64(9), "hole": int64(0), "deadline_ms": time.Now().Add(10 * time.Second).UnixMilli(), "claimed": false}}, "members": []any{}, "hits": []any{}}
+	return map[string]any{"table_id": "attack", "seat": int64(0), "server_ms": time.Now().UnixMilli(), "targets": []any{map[string]any{"spawn_seq": uint64(9), "hole": int64(0), "deadline_ms": time.Now().Add(10 * time.Second).UnixMilli(), "claimed": false}}, "members": []any{}, "hits": []any{}}
 }
 
 type accessFixtureMain struct {

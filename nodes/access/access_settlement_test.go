@@ -63,7 +63,7 @@ func verifyAccessSettlementRecovery(t *testing.T, ctx context.Context, gateAddre
 			var enter demopb.EnterResponse
 			accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER, demopb.MsgId_S2C_ENTER, &demopb.EnterRequest{}, &enter)
 			balance := enter.Silver
-			if enter.GetSnapshot().GetAttackName() == "" || balance == nil || balance.Confirmed == nil || memory.Silver == nil ||
+			if enter.GetSnapshot().GetTableId() == "" || balance == nil || balance.Confirmed == nil || memory.Silver == nil ||
 				balance.Balance != before-hit.Debit+hit.Credit || balance.Available != before-hit.Debit ||
 				balance.Confirmed.Amount != before || balance.Confirmed.Version != previousVersion ||
 				balance.Revision != memory.Silver.Revision {
@@ -182,15 +182,15 @@ type accessMoleCheckpoint struct {
 		Sequence uint64 `json:"sequence"`
 		// 持久化 hitEvent 使用 Go 字段名，不能按客户端协议的 hit_id 读取。
 		Events []struct {
-			HitID      string `json:"HitID"`
-			UserID     uint64
-			ActionID   string
-			AttackName string
-			Sequence   uint64
-			Hole       int64
-			Debit      int64
-			Credit     int64
-			Rule       string
+			HitID    string `json:"HitID"`
+			UserID   uint64
+			ActionID string
+			TableId  string
+			Sequence uint64
+			Hole     int64
+			Debit    int64
+			Credit   int64
+			Rule     string
 		} `json:"events"`
 	} `json:"pending"`
 }
@@ -203,7 +203,7 @@ func applyAccessPreparedBatch(t *testing.T, ctx context.Context, address string,
 	for _, event := range batch.Events {
 		operations = append(operations, map[string]any{
 			"operation_id": event.HitID, "business": "mole", "user_id": event.UserID,
-			"business_ref": fmt.Sprintf("%s/%d/%d", event.AttackName, event.Sequence, event.Hole),
+			"business_ref": fmt.Sprintf("%s/%d/%d", event.TableId, event.Sequence, event.Hole),
 			"items": []any{
 				map[string]any{"reason": "hammer_cost", "debit": event.Debit, "credit": int64(0)},
 				map[string]any{"reason": "hammer_reward", "debit": int64(0), "credit": event.Credit},

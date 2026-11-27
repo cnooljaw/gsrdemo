@@ -66,7 +66,7 @@ func TestMoleLeaveRequiresConfirmation(t *testing.T) {
 					return test.value, test.err
 				},
 			})
-			mole.groupID = "attack"
+			mole.tableID = "attack"
 			response, err := componentRequest(t, mole, demopb.MsgId_C2S_LEAVE)
 			if !errors.Is(err, test.want) || mole.Entered() != (test.want != nil) {
 				t.Fatalf("离开确认错误: entered=%v err=%v want=%v", mole.Entered(), err, test.want)
@@ -135,7 +135,7 @@ func TestGameSnapshotRepliesMatchCurrentRoute(t *testing.T) {
 				t.Run(route, func(t *testing.T) {
 					field := "room_name"
 					if request.id == demopb.MsgId_C2S_SNAPSHOT {
-						field = "attack_name"
+						field = "table_id"
 					}
 					deps := componentDependencies{
 						Identity: func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} },
@@ -154,7 +154,7 @@ func TestGameSnapshotRepliesMatchCurrentRoute(t *testing.T) {
 						},
 					}
 					mole, landlord := newComMole(deps), newComLandlord(deps)
-					mole.groupID, landlord.room = "current-room", "current-room"
+					mole.tableID, landlord.room = "current-room", "current-room"
 					var game gameComponent = landlord
 					if request.id == demopb.MsgId_C2S_SNAPSHOT {
 						game = mole
@@ -167,7 +167,7 @@ func TestGameSnapshotRepliesMatchCurrentRoute(t *testing.T) {
 					} else if err != nil || response.MsgId != uint32(request.response) || response.RequestId != 1 {
 						t.Fatalf("当前房间快照未正常返回: %v %v", response, err)
 					}
-					if mole.groupID != "current-room" || landlord.room != "current-room" {
+					if mole.tableID != "current-room" || landlord.room != "current-room" {
 						t.Fatal("回包替换了当前路由")
 					}
 				})
@@ -282,7 +282,7 @@ func TestGameReadsCurrentIdentity(t *testing.T) {
 				return nil, runtime.ErrCallTimeout
 			}}
 			mole, landlord := newComMole(deps), newComLandlord(deps)
-			mole.groupID, landlord.room = "mole-room", "landlord-room"
+			mole.tableID, landlord.room = "mole-room", "landlord-room"
 			snapshot := func() error { return mole.onSnapshot(nil, protocol.Context{}, &demopb.SnapshotRequest{}) }
 			if name == "landlord" {
 				snapshot = func() error { return landlord.onSnapshot(nil, protocol.Context{}, &demopb.LandlordSnapshotRequest{}) }
@@ -315,7 +315,7 @@ func TestGameDisconnectClearsRouteOnFailure(t *testing.T) {
 		return nil, runtime.ErrCallTimeout
 	}}
 	mole, landlord := newComMole(deps), newComLandlord(deps)
-	mole.groupID, landlord.room = "attack", "room"
+	mole.tableID, landlord.room = "attack", "room"
 	for _, game := range []gameComponent{mole, landlord} {
 		if !game.Entered() {
 			t.Fatal("缺少测试路由")

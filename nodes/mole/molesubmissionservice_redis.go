@@ -17,6 +17,8 @@ type moleCheckpoint struct {
 	key    string
 }
 
+const moleCheckpointVersion = 3
+
 type moleCheckpointState struct {
 	Version     int        `json:"version"`
 	Pool        molePool   `json:"pool"`
@@ -35,7 +37,7 @@ func (store moleCheckpoint) initialize(ctx context.Context, pool molePool) error
 	if pool.Hits < 0 || pool.Debit < 0 || pool.Credit < 0 {
 		return errInvalidMoleInput
 	}
-	encoded, err := json.Marshal(moleCheckpointState{Version: 2, Pool: pool})
+	encoded, err := json.Marshal(moleCheckpointState{Version: moleCheckpointVersion, Pool: pool})
 	if err != nil {
 		return err
 	}
@@ -58,7 +60,7 @@ func (store moleCheckpoint) read(ctx context.Context) (moleCheckpointState, stri
 	if err := json.Unmarshal([]byte(raw), &state); err != nil {
 		return state, "", fmt.Errorf("%w: decode checkpoint: %v", errInvalidMoleInput, err)
 	}
-	if state.Version != 2 || state.Pool.Hits < 0 || state.Pool.Debit < 0 || state.Pool.Credit < 0 ||
+	if state.Version != moleCheckpointVersion || state.Pool.Hits < 0 || state.Pool.Debit < 0 || state.Pool.Credit < 0 ||
 		(state.Sequence == 0 && state.LastBatchID != "") || (state.Sequence != 0 && !validMoleIdentifier(state.LastBatchID)) {
 		return state, "", fmt.Errorf("%w: invalid checkpoint", errInvalidMoleInput)
 	}

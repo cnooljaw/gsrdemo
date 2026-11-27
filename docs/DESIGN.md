@@ -11,7 +11,7 @@ Demo 包含多人打地鼠、三人随机房斗地主和定海麻将，使用示
 | access | MAC WebSocket 接入、每连接 Agent、Token 登录、游戏协议转发与推送 | 当前 UserID/LoginID、连接地址、各游戏路由；无权威钱包或玩法状态 |
 | login | 密码认证、平台 AccessToken 的签发/校验/撤销 | MySQL 账号；Redis Token 摘要、UserID 和过期时间 |
 | online | Bind/Lookup/Unbind 在线位置目录 | 内存 `UserID → LoginID / AccessNode / AgentName` |
-| mole | 分组、共享地鼠、即时内存记账、批量提交及余额校正 | 组状态和余额投影；Redis 源批次与确认统计 |
+| mole | 分桌、共享地鼠、即时内存记账、批量提交及余额校正 | 组状态和余额投影；Redis 源批次与确认统计 |
 | landlord | 凑桌、叫抢出牌、局末三人结算与待请求恢复 | 本桌内存状态；Redis 待结算请求 |
 | dhmj | 四人随机凑桌、回合裁决、局末结算与待请求恢复 | 目录与单桌内存状态；Redis 待结算请求 |
 | settlement | 通用银子变更、事务、幂等和查询 | MySQL 钱包、操作索引、批次明细与回执 |
@@ -28,7 +28,7 @@ Demo 包含多人打地鼠、三人随机房斗地主和定海麻将，使用示
 - 客户端使用 Protobuf Registry/Envelope，Cluster 使用 GSR 的规范 Go 参数。节点地址集中在 [nodes.yaml](../configs/nodes.yaml)，实例 YAML 通过 `nodes_file` 引用；相对路径基于配置文件目录。
 - GSR 接入依据为 v1.0.4 的[开发指南](https://github.com/cnooljaw/gsr/blob/v1.0.4/docs/guides/APPLICATION.md)、[Cluster 教程](https://github.com/cnooljaw/gsr/blob/v1.0.4/docs/guides/CLUSTER.md)及 ADR [0012](https://github.com/cnooljaw/gsr/blob/v1.0.4/docs/adr/0012-node-capabilities-and-service-logging.md)、[0013](https://github.com/cnooljaw/gsr/blob/v1.0.4/docs/adr/0013-client-protocol-boundaries.md)。
 
-GSR、nbgameserver、ServerLogic/hlddz 和 GoServerActorFsm 的相邻仓库只读。斗地主的普通牌型与叫抢流程参考 nbgameserver/gameofhlddz、ServerLogic/hlddz；地鼠分组与时间线参考 GoServerActorFsm。参考实现不构成兼容目标，也不引入 C/Lua 运行依赖；修改边界见 [AGENTS.md](../AGENTS.md)。
+GSR、nbgameserver、ServerLogic/hlddz 和 GoServerActorFsm 的相邻仓库只读。斗地主的普通牌型与叫抢流程参考 nbgameserver/gameofhlddz、ServerLogic/hlddz；地鼠分桌与时间线参考 GoServerActorFsm。参考实现不构成兼容目标，也不引入 C/Lua 运行依赖；修改边界见 [AGENTS.md](../AGENTS.md)。
 
 ### 2.2 身份与操作标识
 
@@ -52,7 +52,7 @@ GSR、nbgameserver、ServerLogic/hlddz 和 GoServerActorFsm 的相邻仓库只�
 | online | `online` | 固定名称 `online` |
 | settlement | `settlementwrite`、`settlementread` | 固定池名 `settlement-write`、`settlement-read`，成员由 GSR 选择 |
 | access | `accessagent` | 登录位置中的动态 AgentName |
-| mole | `mole`、`moleentry` | 均为固定入口；AttackName 是逻辑组标识，不是 ServiceName |
+| mole | `mole`、`moleentry` | 均为固定入口；`TableID` 随业务参数传递 |
 | landlord | `landlord`、`landlordattack` | 固定目录名称 `landlord`，动态牌桌使用目录返回的 RoomName |
 
 固定入口生成 `ServiceName`，动态实例只生成命令，不生成实例名或 ServiceID。业务节点地址从配置或已验证的位置记录取得，池成员数只影响节点组装。公开标记不代替 Handler 的来源、身份和参数校验。
@@ -118,27 +118,27 @@ Online 不保存额外在线布尔值、房间状态、历史或墓碑。重启�
 
 ### 5.1 规则与状态归属
 
-一个组最多 3 人、9 个洞，有人即可玩、空位可补、随时退出，没有固定局长。每秒生成一个目标，有效 2 秒；每锤扣 100，返 0 或 198 的概率各为 50%，规则版本 `demo-99-v1`，期望返还为 99%。目标是否可命中以服务端截止时间为准，Timer 迟到不延长有效期。
+一桌最多 3 人、9 个洞，有人即可玩、空位可补、随时退出，没有固定局长。每秒生成一个目标，有效 2 秒；每锤扣 100，返 0 或 198 的概率各为 50%，规则版本 `demo-99-v1`，期望返还为 99%。目标是否可命中以服务端截止时间为准，Timer 迟到不延长有效期。
 
 | Service / 私有组件 | 独占状态与职责 |
 | --- | --- |
 | MoleEntryService（`mole-entry`） | 核对 Online 身份，协调完整 Enter；仅在缺余额时查询结算读池，不持有成员或补偿状态 |
-| MoleService（`mole`） | 唯一内存状态 owner：组、成员、用户到组的索引、刷新顺序、内存余额与待扣、归批缓冲、在途批次及确认统计 |
-| moleGroup / attackGame | MoleService 私有对象：每组三人座位、当前连接、目标与有限请求记录；无独立邮箱或生命周期 |
+| MoleService（`mole`） | 唯一内存状态 owner：桌、成员、用户到桌的索引、刷新顺序、内存余额与待扣、归批缓冲、在途批次及确认统计 |
+| moleTable / attackGame | MoleService 私有对象：每桌三人座位、当前连接、目标与有限请求记录；无独立邮箱或生命周期 |
 | moleAccounting | MoleService 私有组件：确认余额/版本、待确认扣返、显示修订号、幂等记录和归批规则；不拥有成员归属 |
 | MoleSubmissionService（`mole-submission`） | 独占 Redis 检查点、原批次及回执，负责持久化、结算 Call、恢复和重试 |
 
-Entry 和 MoleService 为公开固定入口，契约分别生成到 `moleentry`、`mole`；Submission、Pulse 为私有 Service。组名沿用协议字段 `attack_name`，只作为逻辑组标识随 Hit/Snapshot 参数传入，不注册动态 ServiceName。组、成员和账户都在同一 owner 内修改，不存在预留座位、缓存归属 Membership 或入场补偿队列。
+Entry 和 MoleService 为公开固定入口，契约分别生成到 `moleentry`、`mole`；Submission、Pulse 为私有 Service。地鼠桌使用 [table.ID](../common/table/id.go)，Hit 和 Snapshot 将 `table_id` 随参数传给固定的 MoleService。桌、成员和账户都在同一 owner 内修改，不存在预留座位、缓存归属 Membership 或入场补偿队列。
 
-组装见 [MainService](../nodes/mole/main_service.go)，组对象见 [moleGroup](../nodes/mole/molegroup.go)，规则见 [attackGame](../nodes/mole/attackgame.go)，内存账见 [moleAccounting](../nodes/mole/moleaccounting.go)。统计池累计唯一已入账的锤数、扣除、返还与净留存，不计等待或拒绝操作，不影响概率，也不是可支出钱包。
+组装见 [MainService](../nodes/mole/main_service.go)，桌对象见 [moleTable](../nodes/mole/moletable.go)，规则见 [attackGame](../nodes/mole/attackgame.go)，内存账见 [moleAccounting](../nodes/mole/moleaccounting.go)。统计池累计唯一已入账的锤数、扣除、返还与净留存，不计等待或拒绝操作，不影响概率，也不是可支出钱包。
 
 ### 5.2 进入与即时命中
 
-Agent Call 固定 `mole-entry`。Entry 核对 Online 当前绑定，再本地 Call `moleJoinCommand`。MoleService 先检查所有可拒绝条件，已有账户直接使用当前内存账；缺账户且无余额种子时返回 `mole.balance_required`，不建立组、成员或账户。Entry 仅对此错误调用 `settlementread.GetBalanceCommand`，再携确认余额重试一次 Enter；查询失败无需清理中间状态。
+Agent Call 固定 `mole-entry`。Entry 核对 Online 当前绑定，再本地 Call `moleJoinTableCommand`。MoleService 先检查所有可拒绝条件，已有账户直接使用当前内存账；缺账户且无余额种子时返回 `mole.balance_required`，不建立桌、成员或账户。Entry 仅对此错误调用 `settlementread.GetBalanceCommand`，再携确认余额重试一次 Enter；查询失败无需清理中间状态。
 
-Enter 在同一回调内完成选组、入座、缺失账户初始化和快照生成，中途不等待消息、Redis 或 SQL。已有账户始终忽略外部余额种子，不能覆盖待确认扣返。MoleService 按实际人数维护一人组、两人组两个可补位集合，入场先补两人组、再补一人组，同人数任选；满组不参与选组。入座、离开时在同一回调更新这些派生索引，空组直接回收。每组最多三人；相同用户重进保留原组和座位，更新登录与接入位置。用户到组的索引与组内成员一起更新，只有实际成员占座。
+Enter 在同一回调内完成选桌、入座、缺失账户初始化和快照生成，中途不等待消息、Redis 或 SQL。已有账户始终忽略外部余额种子，不能覆盖待确认扣返。MoleService 按实际人数维护一人桌、两人桌两个可补位集合，入场先补两人桌、再补一人桌，同人数任选；满桌不参与选桌。入座、离开时在同一回调更新这些派生索引，空桌直接回收。每桌最多三人；相同用户重进保留原桌和座位，更新登录与接入位置。用户到桌的索引与桌内成员一起更新，只有实际成员占座。
 
-Call 超时仍可能已经完整入座，不能宣称回滚；后续显式重进按用户索引回到原组。access 命中与快照均 Call 固定 `mole`，携带逻辑组标识并核对登录身份。Leave 只需 UserID、LoginID：旧登录不能移除新成员，不存在的成员幂等返回成功；移除成员、回收空组与判断账户释放在同一回调完成。断线清理不依赖已经收到组名，但仍是尽力操作，不保证撤销尚在途的 Enter。
+Call 超时仍可能已经完整入座，不能宣称回滚；后续显式重进按用户索引回到原桌。access 命中与快照均 Call 固定 `mole`，携带桌 ID并核对登录身份。Leave 只需 UserID、LoginID：旧登录不能移除新成员，不存在的成员幂等返回成功；移除成员、回收空桌与判断账户释放在同一回调完成。断线清理不依赖已经收到桌 ID，但仍是尽力操作，不保证撤销尚在途的 Enter。
 
 即时命中不等待 Redis、MySQL 或其他 Service：
 
@@ -146,14 +146,14 @@ Call 超时仍可能已经完整入座，不能宣称回滚；后续显式重进
 sequenceDiagram
     participant A as access Agent
     participant M as MoleService
-    participant G as 私有组与内存账
-    A->>M: Call：UserID、LoginID、逻辑组、命中目标
+    participant G as 私有桌与内存账
+    A->>M: Call：UserID、LoginID、逻辑桌、命中目标
     M->>G: 普通函数：校验目标、固定 HitID、内存扣返
     G-->>M: 完整内存结果与余额修订
     M-->>A: accepted，继续玩法
 ```
 
-组规则检查 ActionID、SpawnSeq、洞位、有效期及占用，生成 HitID 并固定抽奖一次；同目标只接纳一锤。相同身份和内容返回原记录，改目标或洞位报冲突。明确的内存拒绝释放仍有效的目标；跨节点 Call 结果未知不能换 ID 或重抽。规则记录与内存幂等记录均有上限，不承诺保存永久逐锤历史。
+桌规则检查 ActionID、SpawnSeq、洞位、有效期及占用，生成 HitID 并固定抽奖一次；同目标只接纳一锤。相同身份和内容返回原记录，改目标或洞位报冲突。明确的内存拒绝释放仍有效的目标；跨节点 Call 结果未知不能换 ID 或重抽。规则记录与内存幂等记录均有上限，不承诺保存永久逐锤历史。
 
 内存账按完整 Debit 检查可用额：显示余额 = 确认余额 + 所有待确认操作的净变化；可用额 = max（确认余额 − 所有待确认 Debit，0）。未确认奖励可显示，但不能支付下一锤。
 
@@ -178,20 +178,20 @@ sequenceDiagram
     S-->>A: Send：完整回执
 ```
 
-[Submission](../nodes/mole/molesubmissionservice.go) 的三个动作是 `restoreCheckpoint`、`submitBatch`、`completeBatch`。保存原批次成功后，Call 结算写池并直接校验返回的完整回执。等待仅占用 Submission，MoleService 继续处理各组命中。收到有效回执后，先更新 Redis 确认统计、序号并清除待批次，再通知 MoleService；Redis 确认或本地通知失败时保留内存回执，只重试完成与交付，不重复调用结算。恢复批次只交付已确认统计，完成初始化后才开放新记账。
+[Submission](../nodes/mole/molesubmissionservice.go) 的三个动作是 `restoreCheckpoint`、`submitBatch`、`completeBatch`。保存原批次成功后，Call 结算写池并直接校验返回的完整回执。等待仅占用 Submission，MoleService 继续处理各桌命中。收到有效回执后，先更新 Redis 确认统计、序号并清除待批次，再通知 MoleService；Redis 确认或本地通知失败时保留内存回执，只重试完成与交付，不重复调用结算。恢复批次只交付已确认统计，完成初始化后才开放新记账。
 
 MoleService 的 `handleSettlementReceipt → accounting.applyReceipt` 更新较新确认余额、释放本批待扣并保留后续操作，重算显示余额；不能把已入账扣款再减一次。确认基线降低而后续批次仍待确认时，显示余额最低为 0，后续待操作继续按原 ID 等待回执，不因显示封底而取消。显示有差异时经 `MoleService → 当前 Agent` 推送绝对余额校正，一致时不重复奖励。校正不复活目标、不修改已完成命中、不反向冲账。
 
 ### 5.4 检查点与故障边界
 
-[Redis 检查点](../nodes/mole/molesubmissionservice_redis.go) 用一个版本 2 的值保存确认统计、最后序号/批次及至多一个 pending。Lua CAS 整体替换，不在 Lua 中计算金额；已完成的原批次重复处理不累计统计，跨批旧操作按 `origin_batch` 排除重复累计。检查点无 TTL，缺失时必须显式 `-init-accounting`，损坏或旧格式拒绝开放记账；不支持两个活跃 mole 共用同一个 key。
+[Redis 检查点](../nodes/mole/molesubmissionservice_redis.go) 用一个版本 3 的值保存确认统计、最后序号/批次及至多一个 pending。Lua CAS 整体替换，不在 Lua 中计算金额；已完成的原批次重复处理不累计统计，跨批旧操作按 `origin_batch` 排除重复累计。检查点无 TTL，缺失时必须显式 `-init-accounting`，损坏或旧格式拒绝开放记账；不支持两个活跃 mole 共用同一个 key。
 
 - 未保存 Redis 的内存命中可能在崩溃时丢失；已保存批次按原 ID、顺序和金额恢复，不查询后再抽奖或重新生成请求。
 - Redis 等待最多 500ms；结算 Call 的总等待范围见[调用与超时](#72-调用与超时)。超时、满邮箱、临时错误或非法回执保留原请求，按 100ms～2s 退避重试，不逐笔查账。业务确定性错误，以及 GSR 的 `runtime.unknown_command`、`runtime.invalid_command_arguments` 接线错误，保留原批次并暂停新记账；修复后重启，按原请求恢复。
-- Leave 不取消已接纳账务；用户已离开且没有待结算操作时直接删除账户，否则等回执完成再释放。实际成员和缓存账户各有 100,000 上限，每组请求记录上限 1,024，已完成记账记录上限 4,096。
+- Leave 不取消已接纳账务；用户已离开且没有待结算操作时直接删除账户，否则等回执完成再释放。实际成员和缓存账户各有 100,000 上限，每桌请求记录上限 1,024，已完成记账记录上限 4,096。
 - 私有 [molePulse](../nodes/mole/molepulse.go) 用 GSR After 每 100ms 唤醒 MoleService，Tick 先归批账务，再推进到期刷新，目标邮箱满只跳过本次，不切断后续周期。Submission 等待、超时和重试不占用内存玩法 owner。
-- [刷新调度](../nodes/mole/molespawn.go) 使用 owner 私有 FIFO 队列：所有组周期固定为 1 秒，建组追加到尾部，刷新后按当前时间安排下一秒并移到尾部，因此只检查队首就能找到最早到期组；空组回收时一起移除。每批最多刷新 128 组，并在完成单组后检查 2ms 软预算；超过预算不抢占当前组。剩余到期工作由 GSR Send 给自身的 `Refresh / 12` 续批，最多一条在途；续批仅接受自身来源，消息排在已有请求之后。未接纳时不保留在途标记，由下次 Pulse 补做。刷新不追补错过的秒数，旧目标仍按原截止时间失效。
-- Submission 退出暂停新记账；MoleService 退出使宿主返回失败。组是普通对象，不再有组间独立邮箱或 panic 隔离；MoleService 回调只做有界内存工作和非阻塞发送，不直接调用外部存储。当前单 owner 吞吐需要实测，不能直接用共享同一状态的 Service 池增加并行。
+- [刷新调度](../nodes/mole/molespawn.go) 使用 owner 私有 FIFO 队列：所有桌周期固定为 1 秒，建桌追加到尾部，刷新后按当前时间安排下一秒并移到尾部，因此只检查队首就能找到最早到期桌；空桌回收时一起移除。每批最多刷新 128 桌，并在完成单桌后检查 2ms 软预算；超过预算不抢占当前桌。剩余到期工作由 GSR Send 给自身的 `moleRefreshCommand` 续批，最多一条在途；续批仅接受自身来源，消息排在已有请求之后。未接纳时不保留在途标记，由下次 Pulse 补做。刷新不追补错过的秒数，旧目标仍按原截止时间失效。
+- Submission 退出暂停新记账；MoleService 退出使宿主返回失败。桌是普通对象，不再有桌间独立邮箱或 panic 隔离；MoleService 回调只做有界内存工作和非阻塞发送，不直接调用外部存储。当前单 owner 吞吐需要实测，不能直接用共享同一状态的 Service 池增加并行。
 
 ## 6. 斗地主：牌桌与局末结算
 
@@ -315,8 +315,8 @@ OperationID 是全局财务身份，BatchID 是提交身份；Single/Group 派�
 | 账号 | login / MySQL | Token 校验不查询账号 SQL；密码认证受账号库可用性影响 |
 | Token | login / Redis 摘要记录与 TTL | Redis 保留时可跨 login 重启校验；丢失后重新认证 |
 | 在线位置 | online / 内存 | 重启清空，通过显式登录重建 |
-| 地鼠目标、座位与未保存命中 | mole / 内存 | 进程崩溃不恢复；已保存账务另行补交 |
-| 地鼠检查点 | Submission / Redis | 恢复原批次与确认统计，不恢复原游戏房间 |
+| 地鼠桌、目标、座位与未保存命中 | mole / 内存 | 进程崩溃不恢复；已保存账务另行补交 |
+| 地鼠检查点 | Submission / Redis | 恢复原批次与确认统计，不恢复原地鼠桌 |
 | 斗地主、定海麻将场景及个人结算结果 | 本桌 AttackService / 内存 | 原桌和座位仍保留时，玩家可重登取快照。游戏节点重启后，旧桌、手牌和原桌快照一并丢失 |
 | 斗地主、定海麻将待结算请求 | 本桌 / 各游戏独立 Redis Hash | 游戏节点重启后按原 ID 补交，确认后删除。补交仅完成入账和待记录清理，旧局个人推送与客户端查询无恢复入口 |
 | 钱包与幂等终态 | settlement / MySQL | 跨执行者、节点和重试复用原财务结果 |
@@ -351,7 +351,7 @@ Redis 与 MySQL 之间没有跨库事务。恢复依赖 Redis 中已经保存的
 
 地鼠采用一个在途批次，减少提交顺序和检查点协调；单个 mole 来源不会同时占满所有结算执行者。结算并行用于不同来源和牌局，执行者与数据库连接数需要配套；单批越大，吞吐和等待延迟的取舍也越明显，因此地鼠按周期/阈值提交，不为凑满 500 项额外等待。
 
-[地鼠单 owner 样本](../nodes/mole/moleservice_load_test.go) 预装 1,200、12,000 名成员，每三人一组；分别模拟每 100ms 约十分之一组到期的错峰刷新，以及所有组同时到期的集中刷新，每档持续 5 秒。4 个独立调用来源每 20ms 先查询快照，有可用目标再提交一锤，总输入上限约 400 RPC/s。全部使用真实 GSR 邮箱、发布版 ValueCodec 和本机 TCP；两个接入替身各用一个 Service 计数，不模拟逐连接 Agent、Gate 或慢客户端；只在当前验证规模内使用该简化模型。固定账务在途标记，仅保留本档最多 1,000 锤的内存账务，隔离 Submission、Redis 和 SQL；结束时核对成员索引及已接纳账务数量。
+[地鼠单 owner 样本](../nodes/mole/moleservice_load_test.go) 预装 1,200、12,000 名成员，每三人一桌；分别模拟每 100ms 约十分之一的桌到期的错峰刷新，以及所有桌同时到期的集中刷新，每档持续 5 秒。4 个独立调用来源每 20ms 先查询快照，有可用目标再提交一锤，总输入上限约 400 RPC/s。全部使用真实 GSR 邮箱、发布版 ValueCodec 和本机 TCP；两个接入替身各用一个 Service 计数，不模拟逐连接 Agent、Gate 或慢客户端；只在当前验证规模内使用该简化模型。固定账务在途标记，仅保留本档最多 1,000 锤的内存账务，隔离 Submission、Redis 和 SQL；结束时核对成员索引及已接纳账务数量。
 
 报告记录每节点接收 Service 数量、Tick 与自身续批执行耗时、Hit/Snapshot Call 的 P95/P99 与最大值、从计划发起到完成的 P95/P99、实际完成率、发生器最大迟到、推送尝试/本地接纳/接收数量、直接拒绝的错误原因样本、进程堆占用、分配量和 GC 次数。原因样本来自已输出日志，日志队列丢弃时可能不完整；直接拒绝总数仍计入丢弃的日志。性能对比须保持接收 Service 数量、队列配置和是否启用剖析一致。另记录目标刷新总数、每组刷新次数的最小/最大值，以及结束时最久的到期延迟，避免通过少刷新得到看似更好的请求成绩。刷新工作耗时包含快照构造、编码和发送接纳，不包含邮箱排队；Call 延迟包含请求排队和返回，计划时间延迟另含发生器积压，以及 Hit 前的 Snapshot。窗口内迟到的请求会补发，窗口结束后不再补发，过载可能降低实际完成率；不能只看补发时的快速 Call 而忽略用户已经等待的时间。本地接纳也不保证远端接收。堆与分配量包含本进程内发生器及接收替身，短程样本不设生产 SLA，不代表完整游戏链路或真实在线容量验收；执行入口与结果位置见 README。
 
@@ -387,16 +387,16 @@ Redis 与 MySQL 之间没有跨库事务。恢复依赖 Redis 中已经保存的
 
 | 实测问题 | 本项目的做法 | 新游戏的适用条件与代价 |
 | --- | --- | --- |
-| 入场反复扫描大量满组、满桌 | 按人数维护可加入集合，优先补人数较多的组或桌 | 高频选择已成为热点时使用。派生索引随入场、离开、封桌和回收一起更新，不能出现第二份独立维护的成员事实 |
-| 每次周期唤醒都扫描尚未到期的组 | 用到期顺序队列，只检查队首；刷新后移到队尾 | 当前所有组周期固定，建组和刷新产生的新截止时间不早于队尾，普通 FIFO 即可保持顺序。周期可变或截止时间会被独立修改时，需要重新评估排序方式 |
+| 入场反复扫描大量满桌 | 按人数维护可加入集合，优先补人数较多的桌 | 高频选择已成为热点时使用。派生索引随入场、离开、封桌和回收一起更新，不能出现第二份独立维护的成员事实 |
+| 每次周期唤醒都扫描尚未到期的桌 | 用到期顺序队列，只检查队首；刷新后移到队尾 | 当前所有桌周期固定，建桌和刷新产生的新截止时间不早于队尾，普通 FIFO 即可保持顺序。周期可变或截止时间会被独立修改时，需要重新评估排序方式 |
 | 同一次回调集中刷新、构造快照和广播，其他请求长时间等待 | 限制每批工作量和软时间预算，通过自身 Send 续批 | 工作能在完成一个单元后暂停时使用；命中校验与内存扣返等必须一起提交的动作仍在同一回调完成。分批保持原 owner，不提供并行执行 |
 | 批量广播使账务归批触发延后 | Tick 先归批账务，再推进刷新 | 两者没有必须先刷新的业务依赖时使用；按业务时效安排顺序，避免批量工作占满当前回调 |
 
-实现入口见[地鼠选组](../nodes/mole/moleservice.go)、[斗地主选桌](../nodes/landlord/landlordservice.go)和[地鼠刷新调度](../nodes/mole/molespawn.go)。当前地鼠的批大小和软预算见[检查点与故障边界](#54-检查点与故障边界)，新游戏依据自己的单元成本和等待要求确定参数。软预算只在单元之间检查，不能中断一次慢操作，也不能代替独立等待边界。
+实现入口见[地鼠选桌](../nodes/mole/moleservice.go)、[斗地主选桌](../nodes/landlord/landlordservice.go)和[地鼠刷新调度](../nodes/mole/molespawn.go)。当前地鼠的批大小和软预算见[检查点与故障边界](#54-检查点与故障边界)，新游戏依据自己的单元成本和等待要求确定参数。软预算只在单元之间检查，不能中断一次慢操作，也不能代替独立等待边界。
 
 跨回调分批需要同时说明以下边界：
 
-- **状态与交错**：待处理工作及索引仍归原 Service；每批重新读取当前状态，组的新增、删除和回收都要同步维护队列。自身消息在当前回调结束后才执行，其他请求可以在批次之间改变状态。
+- **状态与交错**：待处理工作及索引仍归原 Service；每批重新读取当前状态，桌的新增、删除和回收都要同步维护队列。自身消息在当前回调结束后才执行，其他请求可以在批次之间改变状态。
 - **接纳与恢复**：最多保留一条续批在途，Send 接纳后才设置标记；未接纳时保留原工作，并有明确的后续唤醒来源。地鼠由后续 Pulse 补做，不在 Handler 内循环等待邮箱腾空；自身续批命令继续检查来源。
 - **验证与收益**：保护分批期间的进入、离开、删除、唯一续批及满邮箱恢复，参考[分批用例](../nodes/mole/molespawn_test.go)。按[容量样本口径](#92-并行与容量取舍)同时核对请求尾延迟、发生器积压、刷新次数、刷新迟到及推送接纳/接收数量，避免少做工作或转移积压造成假改善。固定输入下等待减少，不直接等于吞吐能力同比提升。
 

@@ -438,7 +438,7 @@ func enterMoleTestUser(t *testing.T, routes map[cluster.NodeID]string, userID ui
 func testHitTarget(t *testing.T, routes map[cluster.NodeID]string, snapshot map[string]any, userID uint64, login, action string) map[string]any {
 	t.Helper()
 	target := snapshot["targets"].([]any)[0].(map[string]any)
-	value, err := moleRPC(t, routes, "mole", moleServiceName, moleHitCommand, userID, login, snapshot["attack_name"].(string), action, target["spawn_seq"], target["hole"])
+	value, err := moleRPC(t, routes, "mole", moleServiceName, moleHitCommand, userID, login, snapshot["table_id"].(string), action, target["spawn_seq"], target["hole"])
 	if err != nil {
 		t.Fatal(err)
 	}

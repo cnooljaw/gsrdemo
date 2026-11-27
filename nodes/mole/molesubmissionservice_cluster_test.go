@@ -48,12 +48,12 @@ func TestMolePoisonBatchPausesSubmission(t *testing.T) {
 			if _, err := moleRPC(t, routes, "mole", moleServiceName, moleBalanceCommand, uint64(4)); !errors.Is(err, errAccountingUnavailable) {
 				t.Fatalf("提交暂停仍接纳新记账: %v", err)
 			}
-			current, err := moleRPC(t, routes, "mole", moleServiceName, moleSnapshotCommand, uint64(4), "login-4", other["attack_name"].(string))
+			current, err := moleRPC(t, routes, "mole", moleServiceName, moleSnapshotCommand, uint64(4), "login-4", other["table_id"].(string))
 			if err != nil {
 				t.Fatal("提交暂停阻塞了房间快照", err)
 			}
 			target := current.(map[string]any)["targets"].([]any)[0].(map[string]any)
-			if _, err := moleRPC(t, routes, "mole", moleServiceName, moleHitCommand, uint64(4), "login-4", other["attack_name"].(string), "must-not-run", target["spawn_seq"], target["hole"]); !errors.Is(err, errAccountingUnavailable) {
+			if _, err := moleRPC(t, routes, "mole", moleServiceName, moleHitCommand, uint64(4), "login-4", other["table_id"].(string), "must-not-run", target["spawn_seq"], target["hole"]); !errors.Is(err, errAccountingUnavailable) {
 				t.Fatalf("提交暂停后仍接纳新命中: %v", err)
 			}
 			value, err := moleRPC(t, routes, "mole", moleServiceName, moleOperationStatusCommand, uint64(1), bad["hit_id"])
@@ -125,7 +125,7 @@ func TestMoleSubmissionPanicPausesAccounting(t *testing.T) {
 	if _, err := moleRPC(t, routes, "mole", moleServiceName, moleBalanceCommand, uint64(4)); !errors.Is(err, errAccountingUnavailable) {
 		t.Fatalf("提交退出后仍显示账务可用: %v", err)
 	}
-	if _, err := moleRPC(t, routes, "mole", moleServiceName, moleSnapshotCommand, uint64(4), "login-4", other["attack_name"].(string)); err != nil {
+	if _, err := moleRPC(t, routes, "mole", moleServiceName, moleSnapshotCommand, uint64(4), "login-4", other["table_id"].(string)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -164,7 +164,7 @@ func TestMoleDamagedCheckpointBlocksAccounting(t *testing.T) {
 	}
 }
 
-// TestMoleSettlementCallTimeoutAllowsHitsAndRetriesOriginalBatch 保护 Call 等待和超时期间其他组仍返回内存余额，重试保持原批次且只入账一次。
+// TestMoleSettlementCallTimeoutAllowsHitsAndRetriesOriginalBatch 保护 Call 等待和超时期间其他桌仍返回内存余额，重试保持原批次且只入账一次。
 func TestMoleSettlementCallTimeoutAllowsHitsAndRetriesOriginalBatch(t *testing.T) {
 	fixture := newSettlementFixture()
 	fixture.firstReplyDelay = 3100 * time.Millisecond
@@ -182,7 +182,7 @@ func TestMoleSettlementCallTimeoutAllowsHitsAndRetriesOriginalBatch(t *testing.T
 	secondHit := testHitTarget(t, routes, other, 4, "login-4", "second")
 	status, err := moleRPC(t, routes, "mole", moleServiceName, moleOperationStatusCommand, uint64(1), firstHit["hit_id"])
 	if err != nil || status.(map[string]any)["status"] != "accepted" {
-		t.Fatalf("第二组命中未在首批回执缺失期间完成: %v %v", status, err)
+		t.Fatalf("第二桌命中未在首批回执缺失期间完成: %v %v", status, err)
 	}
 	for _, hit := range []map[string]any{firstHit, secondHit} {
 		want := int64(10000) - hit["debit"].(int64) + hit["credit"].(int64)
@@ -311,19 +311,19 @@ func TestMoleRestartReloadsSettlementState(t *testing.T) {
 	}
 }
 
-// TestMoleExitDoesNotCancelHandedOffHit 保护退出回收空组后记账继续完成，重进加载确认余额且不沿用已退出组实例。
+// TestMoleExitDoesNotCancelHandedOffHit 保护退出回收空桌后记账继续完成，重进加载确认余额且不沿用已退出的桌实例。
 func TestMoleExitDoesNotCancelHandedOffHit(t *testing.T) {
 	routes, _ := prepareMoleCluster(t, newSettlementFixture())
 	snapshot := enterMoleTestUser(t, routes, 1, "login", "access-01")
 	hit := testHitTarget(t, routes, snapshot, 1, "login", "action")
-	name := snapshot["attack_name"].(string)
+	name := snapshot["table_id"].(string)
 	if _, err := moleRPC(t, routes, "mole", moleServiceName, moleLeaveCommand, uint64(1), "login"); err != nil {
 		t.Fatal(err)
 	}
 	waitMoleOperation(t, routes, 1, hit["hit_id"].(string), "committed")
 	reentered := enterMoleTestUser(t, routes, 1, "login", "access-01")
-	if reentered["attack_name"] == name {
-		t.Fatal("empty group instance was reused")
+	if reentered["table_id"] == name {
+		t.Fatal("empty table was reused")
 	}
 	want := int64(10000) - hit["debit"].(int64) + hit["credit"].(int64)
 	if reentered["silver"].(map[string]any)["balance"] != want {

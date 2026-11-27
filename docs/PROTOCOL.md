@@ -40,21 +40,21 @@
 
 | 接口 | 请求 ID → 响应 ID | 请求字段 | 业务响应 |
 | --- | --- | --- | --- |
-| Enter | 1011 → 1012 | 空 | `snapshot Snapshot`、`silver Balance`，建立组路由和余额基线 |
+| Enter | 1011 → 1012 | 空 | `snapshot Snapshot`、`silver Balance`，建立桌路由和余额基线 |
 | Hit | 1021 → 1022 | `action_id string`、`spawn_seq uint64`、`hole int64`（0～8） | 接纳或重放时返回 `hit Hit` 和可选 `silver Balance`。目标失效时只带 `rejection="target_unavailable"` |
-| Snapshot | 1031 → 1032 | 空 | `snapshot Snapshot`，当前组和本人命中记录 |
-| Leave | 1041 → 1005 | 空 | `ActionAck`；接入已清除组路由，已接纳账务继续处理 |
+| Snapshot | 1031 → 1032 | 空 | `snapshot Snapshot`，当前桌和本人命中记录 |
+| Leave | 1041 → 1005 | 空 | `ActionAck`；接入已清除桌路由，已接纳账务继续处理 |
 
 | 推送 | 消息 ID | 主要字段与含义 |
 | --- | --- | --- |
-| SnapshotPush | 1061 | `snapshot Snapshot`，当前组快照 |
+| SnapshotPush | 1061 | `snapshot Snapshot`，当前桌快照 |
 | BalancePush | 1062 | `silver Balance`，用绝对余额校正显示值 |
 
 只有 Domain 错误 `mole.target_unavailable` 转为 HitResponse.rejection，表示本次未记账，可刷新快照后以新 ActionID 操作新目标；此时没有 hit/silver。其他错误使用 ErrorResponse。正常命中 `hit.status=accepted`；已明确拒绝的原请求重提可返回 `hit.status=rejected` 且无 silver，不能据此显示奖励。accepted 是内存接纳，不是财务入账完成；客户端继续玩法，不逐锤查询结算状态。
 
 | 数据 | 字段 | 客户端使用约定 |
 | --- | --- | --- |
-| Snapshot | `attack_name string`、`server_ms int64`、`seat int64`；`members[]`、`targets[]`、`hits[]` | members 是组成员，hits 只含本人记录；不包含权威钱包余额 |
+| Snapshot | `table_id string`、`server_ms int64`、`seat int64`；`members[]`、`targets[]`、`hits[]` | members 是桌成员，hits 只含本人记录；不包含权威钱包余额 |
 | Member | `user_id uint64`、`seat int64` | 座位从 0 开始 |
 | Target | `spawn_seq uint64`、`hole int64`、`deadline_ms int64`、`claimed bool` | 操作当前目标实例，不能只按洞位命中 |
 | Hit | `hit_id/action_id/status string`、`debit/credit int64`、`spawn_seq uint64`、`hole int64` | 同一已接纳操作不重复加减；ActionID 在当前登录内不复用 |
@@ -182,7 +182,7 @@ Access 支持推送 `1396 DhmjSettlementPush`，字段为 `table_name` 和本人
 
 | 项目 | 约定 |
 | --- | --- |
-| 定位 | `Node + ServiceName + CommandID`；节点来自 [nodes.yaml](../configs/nodes.yaml)，动态组名/桌名使用后端返回值，不自行拼接 |
+| 定位 | `Node + ServiceName + CommandID`；节点来自 [nodes.yaml](../configs/nodes.yaml)，动态桌 ServiceName使用后端返回值，不自行拼接 |
 | 命令归属 | CommandID 从属于 Service，不同 Service 可重复；公开命令由各自 Service 文件生成到 `common/rpc/<service>`，维护约定见 [Go 代码规范](GO-CODE-STYLE.md#331-service-命令与共享契约)，当前入口见 [Service 契约与寻址](DESIGN.md#23-service-契约与寻址) |
 | 生成边界 | 名称和编号同步的检查不能代替参数、结果和完整接线验证；Service 公私标记不提供网络隔离，具体规则见 [共享契约边界](GO-CODE-STYLE.md#331-service-命令与共享契约) |
 | 编码 | 直接使用 GSR Cluster ValueCodec；整数为规范 int64/uint64，集合为 map/list，不额外包装内部 Protobuf |
@@ -219,22 +219,22 @@ Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice
 
 Bind 超时可能已经生效，access 不自动重发，只尝试清理候选 LoginID 并关闭连接；Lookup 只给当时快照，不证明远端从未执行。位置命中不保证连接仍然存活；旧连接清理不会删除新绑定，Online 重启后需要显式登录重建。
 
-### 2.4 mole：进入与组内操作
+### 2.4 mole：进入与桌内操作
 
-Node 为 `mole`。access Call 固定 [Entry](../nodes/mole/moleentryservice.go) 和 [MoleService](../nodes/mole/moleservice.go)，共享常量见 [Entry 契约](../common/rpc/moleentry/commands.gen.go)与 [Mole 契约](../common/rpc/mole/commands.gen.go)。`G=逻辑组标识 string`，沿用快照字段 `attack_name`，不是动态 ServiceName。
+Node 为 `mole`。access Call 固定 [Entry](../nodes/mole/moleentryservice.go) 和 [MoleService](../nodes/mole/moleservice.go)，共享常量见 [Entry 契约](../common/rpc/moleentry/commands.gen.go)与 [Mole 契约](../common/rpc/mole/commands.gen.go)。表中的 `tableID string` 对应快照字段 `table_id`，随业务参数传给固定的 MoleService。
 
 | Service | Command 常量 | CommandID | 顺序参数 | 成功结果 |
 | --- | --- | ---: | --- | --- |
 | `mole-entry` | `MoleEnterCommand` | 1 | `U, L, N, A` | 地鼠快照 map，附 `silver`。Entry 协调身份核对、缺失余额查询与完整入座 |
-| `mole` | `MoleHitCommand` | 2 | `U, L, G, actionID string, spawnSeq uint64, hole int64` | Hit 字段 map。accepted 附 `balance/available int64, revision uint64`，已拒绝原记录可无余额 |
-| `mole` | `MoleSnapshotCommand` | 3 | `U, L, G` | 与 C/S Snapshot 对应的快照 map |
+| `mole` | `MoleHitCommand` | 2 | `U, L, tableID string, actionID string, spawnSeq uint64, hole int64` | Hit 字段 map。accepted 附 `balance/available int64, revision uint64`，已拒绝原记录可无余额 |
+| `mole` | `MoleSnapshotCommand` | 3 | `U, L, tableID string` | 与 C/S Snapshot 对应的快照 map |
 | `mole` | `MoleLeaveCommand` | 4 | `U, L` | 成员不存在也幂等返回 true，旧登录返回 stale_login。已接纳的账务继续处理 |
 
-access 核对 Snapshot 回包的 `attack_name` 与当前逻辑组一致，成功 Leave 后清理组标识。断线时按当前 UserID、LoginID 尽力调用 `mole.MoleLeaveCommand`，组名可以缺失。非法回包处理见[失败与断线](DESIGN.md#33-失败替换与断线)。
+access 核对 Snapshot 回包的 `table_id` 与当前桌 ID 一致，成功 Leave 后清理桌标识。断线时按当前 UserID、LoginID 尽力调用 `mole.MoleLeaveCommand`，桌 ID 可以缺失。非法回包处理见[失败与断线](DESIGN.md#33-失败替换与断线)。
 
 内部余额视图字段为 `balance/confirmed_balance/available int64`、`version/revision uint64`；access 在 C/S 边界把 confirmed_balance/version 转成 ConfirmedSilver。只有 MoleService 明确返回 `mole.balance_required`，Entry 才调用 `settlementread.GetBalanceCommand`；已有内存账不接受查询结果覆盖。
 
-同 LoginID/ActionID 的相同目标请求在记录保留期间返回原结果，冲突拒绝；服务端生成 HitID 并固定抽样，OperationID 沿用 HitID。客户端结果未知不换 ID 重抽，不经 Entry 查询原 HitID。组、成员和内存账的同步规则及恢复边界见[地鼠设计](DESIGN.md#5-地鼠即时玩法与后台入账)。
+同 LoginID/ActionID 的相同目标请求在记录保留期间返回原结果，冲突拒绝；服务端生成 HitID 并固定抽样，OperationID 沿用 HitID。客户端结果未知不换 ID 重抽，不经 Entry 查询原 HitID。桌、成员和内存账的同步规则及恢复边界见[地鼠设计](DESIGN.md#5-地鼠即时玩法与后台入账)。
 
 ### 2.5 landlord：凑桌与牌桌操作
 
@@ -342,7 +342,7 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 | 来源 | Command 常量 | CommandID | 顺序参数 | 接收行为 | C/S MsgID |
 | --- | --- | ---: | --- | --- | --- |
-| mole | `MoleSnapshotPushCommand` | 100 | `L, snapshot map` | 核对当前组，推送本人快照 | 1061 |
+| mole | `MoleSnapshotPushCommand` | 100 | `L, snapshot map` | 核对当前桌，推送本人快照 | 1061 |
 | mole | `MoleBalanceCorrectionPushCommand` | 102 | `L, balance map` | 当前登录且仍在地鼠中才推送绝对余额 | 1062 |
 | landlord | `LandlordSeatPushCommand` | 111 | `L, event map` | 核对当前桌，转发坐下、准备取消或离座 | 1191 |
 | landlord | `LandlordReadyPushCommand` | 112 | `L, event map` | 转发准备事件 | 1192 |
@@ -390,13 +390,13 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 ### 2.9 节点内协作
 
-节点内协作使用本地 Call 或 Send。地鼠的 Entry、MoleService 和 Submission 通过消息协作，组与内存账之间直接调用普通函数。
+节点内协作使用本地 Call 或 Send。地鼠的 Entry、MoleService 和 Submission 通过消息协作，桌与内存账之间直接调用普通函数。
 
 | 调用方 → 目标 Service | 本地 Command 常量 | CommandID | 方式 | 顺序参数 | 结果与来源限制 |
 | --- | --- | ---: | --- | --- | --- |
-| Entry → `mole` | `moleJoinCommand` | 1 | Call | `U, L, N, A, seed map`，seed 可为 nil，否则含 `amount int64, version uint64` | 完整快照及 silver。缺账户且无 seed 返回 balance_required，无状态变更。仅非零本地来源 |
+| Entry → `mole` | `moleJoinTableCommand` | 1 | Call | `U, L, N, A, seed map`，seed 可为 nil，否则含 `amount int64, version uint64` | 完整快照及 silver。缺账户且无 seed 返回 balance_required，无状态变更。仅非零本地来源 |
 | Pulse → `mole` | `moleTickCommand` | 5 | Send | 无 | 先归批，再推进一批到期刷新。仅非零本地来源 |
-| MoleService → 自身 ServiceID | `moleRefreshCommand` | 12 | Send | 无 | 分批刷新剩余到期组，仅接受自身来源，最多一条续批在途。预算与失败边界见[刷新调度](DESIGN.md#54-检查点与故障边界) |
+| MoleService → 自身 ServiceID | `moleRefreshCommand` | 12 | Send | 无 | 分批刷新剩余到期的桌，仅接受自身来源，最多一条续批在途。预算与失败边界见[刷新调度](DESIGN.md#54-检查点与故障边界) |
 | Submission → `mole` | `moleInitAccountingCommand` | 6 | Send | `pool molePool, sequence uint64` | 初始化恢复统计。仅非零本地来源 |
 | Submission → `mole` | `moleSettlementReceiptCommand` | 7 | Send | `receipt batchReceipt` 独立快照 | 应用回执与余额校正。仅非零本地来源 |
 | Submission / Pulse → `mole` | `molePauseCommand` | 8 | Send | 无 | 暂停新记账。仅非零本地来源 |
@@ -485,13 +485,13 @@ C2S_LOGIN（1001）
 C2S_ENTER（1011）
   → Agent Call moleentry.MoleEnterCommand
   → Entry Call online.LookupCommand 核对当前登录
-  → Entry 本地 Call moleJoinCommand
-  → 缺余额时 Call settlementread.GetBalanceCommand，带确认余额重试 moleJoinCommand
-  ← S2C_ENTER（1012），返回完成选组、入座和账户初始化后的快照及 silver
+  → Entry 本地 Call moleJoinTableCommand
+  → 缺余额时 Call settlementread.GetBalanceCommand，带确认余额重试 moleJoinTableCommand
+  ← S2C_ENTER（1012），返回完成选桌、入座和账户初始化后的快照及 silver
 
 C2S_HIT（1021）
-  → Agent Call mole.MoleHitCommand，传入逻辑组标识和本次命中参数
-  → 私有组校验目标、固定 HitID 与扣返，普通函数调用内存账
+  → Agent Call mole.MoleHitCommand，传入TableID和本次命中参数
+  → 桌内校验目标、固定 HitID 与扣返，普通函数调用内存账
   ← S2C_HIT（1022），首次接纳返回 HitID 和内存余额，客户端可继续
 ```
 

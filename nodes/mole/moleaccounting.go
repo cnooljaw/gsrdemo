@@ -278,7 +278,7 @@ func (service *moleAccounting) hasPending(userID uint64) bool {
 }
 
 func validHitEvent(event hitEvent) bool {
-	return event.UserID != 0 && validMoleIdentifier(event.HitID) && validMoleIdentifier(event.AttackName) &&
+	return event.UserID != 0 && validMoleIdentifier(event.HitID) && validMoleIdentifier(string(event.TableID)) &&
 		validMoleIdentifier(event.ActionID) && event.Sequence != 0 && event.Hole >= 0 && event.Hole < attackHoles &&
 		event.Rule == moleRuleVersion && event.Debit == hammerCost && (event.Credit == 0 || event.Credit == hammerReward)
 }

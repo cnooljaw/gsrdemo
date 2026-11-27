@@ -145,7 +145,7 @@ const (
 
 1. [game.proto](../nodes/access/proto/demo/v1/game.proto) 定义客户端消息，生成 Go/TS 类型；[comMole.ProtocolHandlers](../nodes/access/commole.go) 将 Enter MsgID 直接绑定 `onEnter`。
 2. `onEnter` 读取当前连接身份、检查进入准入，使用生成的 [moleentry 契约](../common/rpc/moleentry/commands.gen.go) Call 地鼠入口；入口和游戏 Service 的命令、Handler 与组装分别在 [MoleEntryService](../nodes/mole/moleentryservice.go)、[MoleService](../nodes/mole/moleservice.go) 和 [MainService](../nodes/mole/main_service.go)。
-3. `onEnter` 先提取并核对逻辑组标识，立即保存，再校验快照和余额。完整回包校验通过后才用 `reply.Response` 响应。若回包非法，已知路由供关闭连接时清理。地鼠的 `Disconnect` 即使缺组名，也会按 UserID 和 LoginID 尽力离开。推送由 `CommandHandlers` 注册，[Agent](../nodes/access/agent.go) 的 `games` 清单统一组装注册和清理。
+3. `onEnter` 先提取并核对桌 ID，立即保存，再校验快照和余额。完整回包校验通过后才用 `reply.Response` 响应。若回包非法，已知路由供关闭连接时清理。地鼠的 `Disconnect` 即使缺桌 ID，也会按 UserID 和 LoginID 尽力离开。推送由 `CommandHandlers` 注册，[Agent](../nodes/access/agent.go) 的 `games` 清单统一组装注册和清理。
 
 新游戏替换自己的协议、Service 和校验，不复制地鼠记账规则。客户端协议生成与 RPC 常量生成是两个独立步骤；以上只展示进入链路，超时、离开及资金边界须按该游戏实际设计补齐。
 

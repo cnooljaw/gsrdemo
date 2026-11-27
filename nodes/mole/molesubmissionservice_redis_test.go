@@ -69,11 +69,11 @@ func testMoleCheckpoint(t *testing.T) moleCheckpoint {
 	return store
 }
 
-// TestMoleCheckpointRequiresCurrentFormat 保护旧多通道格式不会被误当作新统计，显式初始化也不覆盖有效检查点。
+// TestMoleCheckpointRequiresCurrentFormat 保护上一版检查点格式不会被误当作新统计，显式初始化也不覆盖有效检查点。
 func TestMoleCheckpointRequiresCurrentFormat(t *testing.T) {
 	store := testMoleCheckpoint(t)
 	ctx := context.Background()
-	original := moleCheckpointState{Version: 2, Pool: molePool{Hits: 10, Debit: 1000, Credit: 1980}, Sequence: 3, LastBatchID: "batch-3"}
+	original := moleCheckpointState{Version: moleCheckpointVersion, Pool: molePool{Hits: 10, Debit: 1000, Credit: 1980}, Sequence: 3, LastBatchID: "batch-3"}
 	encoded, err := json.Marshal(original)
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +88,7 @@ func TestMoleCheckpointRequiresCurrentFormat(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(state, original) {
 		t.Fatalf("初始化覆盖已有统计: %+v %v", state, err)
 	}
-	if err := store.client.Set(ctx, store.key, `{"version":1,"routing":4,"pool":{}}`, 0).Err(); err != nil {
+	if err := store.client.Set(ctx, store.key, `{"version":2,"pool":{}}`, 0).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.load(ctx); !errors.Is(err, errInvalidMoleInput) {

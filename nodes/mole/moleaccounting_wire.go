@@ -16,7 +16,7 @@ func (batch moleBatch) wire() map[string]any {
 func (event hitEvent) operationWire() map[string]any {
 	return map[string]any{
 		"operation_id": event.HitID, "business": "mole",
-		"business_ref": fmt.Sprintf("%s/%d/%d", event.AttackName, event.Sequence, event.Hole),
+		"business_ref": fmt.Sprintf("%s/%d/%d", event.TableID, event.Sequence, event.Hole),
 		"user_id":      event.UserID,
 		"items": []any{
 			map[string]any{"reason": "hammer_cost", "debit": event.Debit, "credit": int64(0)},

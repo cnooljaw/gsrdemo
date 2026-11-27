@@ -9,14 +9,15 @@ import (
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
 	"github.com/cnooljaw/gsrdemo/common/rpc/accessagent"
+	"github.com/cnooljaw/gsrdemo/common/table"
 )
 
-// MoleService 是本节点组、成员和内存账务的唯一 owner。
+// MoleService 是本节点桌、成员和内存账务的唯一 owner。
 //
 //rpc:service mole public name=moleServiceName
 const (
 	moleServiceName                                = "mole"
-	moleJoinCommand              runtime.CommandID = 1
+	moleJoinTableCommand         runtime.CommandID = 1
 	moleHitCommand               runtime.CommandID = 2
 	moleSnapshotCommand          runtime.CommandID = 3
 	moleLeaveCommand             runtime.CommandID = 4
@@ -48,11 +49,11 @@ var (
 )
 
 type moleService struct {
-	groups          map[string]*moleGroup
-	availableGroups [attackSeats]map[string]*moleGroup // 按实际人数索引可补位组，0 人和满组不入索引。
-	users           map[uint64]string                  // 用户到实际组的索引；与组内成员在同一回调更新。
+	tables          map[table.ID]*moleTable
+	availableTables [attackSeats]map[table.ID]*moleTable // 按实际人数索引可补位桌，0 人和满桌不入索引。
+	users           map[uint64]table.ID                  // 用户到实际桌的索引；与桌内成员在同一回调更新。
 	accounting      moleAccounting
-	spawnOrder      list.List // 固定周期下按下次刷新时间排列，入组和刷新均追加到尾部。
+	spawnOrder      list.List // 固定周期下按下次刷新时间排列，入桌和刷新均追加到尾部。
 	refreshQueued   bool      // 同一时刻最多一条自身续批消息。
 	dispatcher      *gsr.Dispatcher
 	onStopped       func(error)
@@ -61,12 +62,12 @@ type moleService struct {
 var _ gsr.Service = (*moleService)(nil)
 
 func newMoleService() *moleService {
-	service := &moleService{groups: make(map[string]*moleGroup), users: make(map[uint64]string), accounting: newMoleAccounting()}
+	service := &moleService{tables: make(map[table.ID]*moleTable), users: make(map[uint64]table.ID), accounting: newMoleAccounting()}
 	for size := 1; size < attackSeats; size++ {
-		service.availableGroups[size] = make(map[string]*moleGroup)
+		service.availableTables[size] = make(map[table.ID]*moleTable)
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
-		moleJoinCommand:              service.handleEnter,
+		moleJoinTableCommand:         service.handleEnter,
 		moleHitCommand:               service.handleHit,
 		moleSnapshotCommand:          service.handleSnapshot,
 		moleLeaveCommand:             service.handleLeave,
@@ -95,12 +96,12 @@ func (service *moleService) handleEnter(self gsr.CommandContext, userID uint64, 
 	}
 	view, err := service.enter(userID, loginID, accessNode, agentName, seed)
 	if err == nil {
-		service.broadcast(self, service.groups[service.users[userID]])
+		service.broadcast(self, service.tables[service.users[userID]])
 	}
 	return view, err
 }
 
-// enter 先检查所有可拒绝条件，再一次更新组、成员和账户；整个过程没有消息等待或外部 I/O。
+// enter 先检查所有可拒绝条件，再一次更新桌、成员和账户；整个过程没有消息等待或外部 I/O。
 func (service *moleService) enter(userID uint64, loginID, accessNode, agentName string, seed map[string]any) (map[string]any, error) {
 	if !validMember(userID, loginID, accessNode, agentName) {
 		return nil, errInvalidMoleInput
@@ -108,8 +109,8 @@ func (service *moleService) enter(userID uint64, loginID, accessNode, agentName 
 	if !service.accounting.ready {
 		return nil, errAccountingUnavailable
 	}
-	group := service.groups[service.users[userID]]
-	if group == nil && len(service.users) >= maxMoleUsers {
+	currentTable := service.tables[service.users[userID]]
+	if currentTable == nil && len(service.users) >= maxMoleUsers {
 		return nil, errMoleBusy
 	}
 	account := service.accounting.accounts[userID]
@@ -136,23 +137,23 @@ func (service *moleService) enter(userID uint64, loginID, accessNode, agentName 
 		}
 	}
 	member := moleMember{UserID: userID, LoginID: loginID, AccessNode: accessNode, AgentName: agentName}
-	if group != nil {
-		old := group.members[userID]
+	if currentTable != nil {
+		old := currentTable.members[userID]
 		if old.LoginID == loginID && (old.AccessNode != accessNode || old.AgentName != agentName) {
 			return nil, errMoleConflict
 		}
 		member.Seat = old.Seat
 	} else {
-		group = service.availableGroup()
-		if group == nil {
-			name, err := randomInstance("attack-")
+		currentTable = service.availableTable()
+		if currentTable == nil {
+			name, err := randomInstance("mole-table-")
 			if err != nil {
 				return nil, err
 			}
-			group = newMoleGroup(name, time.Now())
+			currentTable = newMoleTable(table.ID(name), time.Now())
 		}
 		used := [attackSeats]bool{}
-		for _, current := range group.members {
+		for _, current := range currentTable.members {
 			used[current.Seat] = true
 		}
 		for seat, occupied := range used {
@@ -163,58 +164,58 @@ func (service *moleService) enter(userID uint64, loginID, accessNode, agentName 
 		}
 	}
 	// 此后只提交已验证的内存状态；快照和余额来自同一次回调。
-	previousSize := len(group.members)
+	previousSize := len(currentTable.members)
 	if account == nil {
 		service.accounting.updateBalance(userID, confirmed)
 	}
-	group.members[userID] = member
-	service.updateAvailableGroup(group, previousSize)
-	if group.spawnElement == nil {
-		service.addGroup(group)
+	currentTable.members[userID] = member
+	service.updateAvailableTable(currentTable, previousSize)
+	if currentTable.spawnElement == nil {
+		service.addTable(currentTable)
 	}
-	service.users[userID] = group.game.name
-	view := group.view(userID)
+	service.users[userID] = currentTable.game.tableID
+	view := currentTable.view(userID)
 	view["silver"] = balance
 	return view, nil
 }
 
-// availableGroup 优先补人数较多的组；同人数任选，不遍历满组或按名称排序。
-func (service *moleService) availableGroup() *moleGroup {
+// availableTable 优先补人数较多的桌；同人数任选，不遍历满桌或按名称排序。
+func (service *moleService) availableTable() *moleTable {
 	for size := attackSeats - 1; size > 0; size-- {
-		for _, group := range service.availableGroups[size] {
-			return group
+		for _, currentTable := range service.availableTables[size] {
+			return currentTable
 		}
 	}
 	return nil
 }
 
-// updateAvailableGroup 与成员修改在同一 owner 回调执行；重进不改变人数或索引。
-func (service *moleService) updateAvailableGroup(group *moleGroup, previousSize int) {
-	size := len(group.members)
+// updateAvailableTable 与成员修改在同一 owner 回调执行；重进不改变人数或索引。
+func (service *moleService) updateAvailableTable(currentTable *moleTable, previousSize int) {
+	size := len(currentTable.members)
 	if size == previousSize {
 		return
 	}
 	if previousSize > 0 && previousSize < attackSeats {
-		delete(service.availableGroups[previousSize], group.game.name)
+		delete(service.availableTables[previousSize], currentTable.game.tableID)
 	}
 	if size > 0 && size < attackSeats {
-		service.availableGroups[size][group.game.name] = group
+		service.availableTables[size][currentTable.game.tableID] = currentTable
 	}
 }
 
-func (service *moleService) memberGroup(userID uint64, loginID, groupName string) (*moleGroup, error) {
-	group := service.groups[service.users[userID]]
-	if group == nil || group.game.name != groupName || group.members[userID].LoginID != loginID {
+func (service *moleService) memberTable(userID uint64, loginID string, tableID table.ID) (*moleTable, error) {
+	currentTable := service.tables[service.users[userID]]
+	if currentTable == nil || currentTable.game.tableID != tableID || currentTable.members[userID].LoginID != loginID {
 		return nil, errMoleStaleLogin
 	}
-	return group, nil
+	return currentTable, nil
 }
-func (service *moleService) handleHit(self gsr.CommandContext, userID uint64, loginID, groupName, actionID string, sequence uint64, hole int64) (map[string]any, error) {
-	group, err := service.memberGroup(userID, loginID, groupName)
+func (service *moleService) handleHit(self gsr.CommandContext, userID uint64, loginID, tableID, actionID string, sequence uint64, hole int64) (map[string]any, error) {
+	currentTable, err := service.memberTable(userID, loginID, table.ID(tableID))
 	if err != nil {
 		return nil, err
 	}
-	result, err := group.hit(&service.accounting, userID, loginID, actionID, sequence, hole)
+	result, err := currentTable.hit(&service.accounting, userID, loginID, actionID, sequence, hole)
 	if err != nil {
 		return nil, err
 	}
@@ -223,46 +224,46 @@ func (service *moleService) handleHit(self gsr.CommandContext, userID uint64, lo
 			logMoleError(self, "提交队列未接纳，保留内存操作", err)
 		}
 	}
-	service.broadcast(self, group)
+	service.broadcast(self, currentTable)
 	return result, nil
 }
-func (service *moleService) handleSnapshot(_ gsr.CommandContext, userID uint64, loginID, groupName string) (map[string]any, error) {
-	group, err := service.memberGroup(userID, loginID, groupName)
+func (service *moleService) handleSnapshot(_ gsr.CommandContext, userID uint64, loginID, tableID string) (map[string]any, error) {
+	currentTable, err := service.memberTable(userID, loginID, table.ID(tableID))
 	if err != nil {
 		return nil, err
 	}
-	return group.view(userID), nil
+	return currentTable.view(userID), nil
 }
 func (service *moleService) handleLeave(self gsr.CommandContext, userID uint64, loginID string) (bool, error) {
-	group, err := service.leave(userID, loginID)
+	currentTable, err := service.leave(userID, loginID)
 	if err != nil {
 		return false, err
 	}
-	if group != nil && len(group.members) > 0 {
-		service.broadcast(self, group)
+	if currentTable != nil && len(currentTable.members) > 0 {
+		service.broadcast(self, currentTable)
 	}
 	return true, nil
 }
-func (service *moleService) leave(userID uint64, loginID string) (*moleGroup, error) {
+func (service *moleService) leave(userID uint64, loginID string) (*moleTable, error) {
 	if userID == 0 || !validMoleIdentifier(loginID) {
 		return nil, errInvalidMoleInput
 	}
-	group := service.groups[service.users[userID]]
-	if group == nil {
+	currentTable := service.tables[service.users[userID]]
+	if currentTable == nil {
 		return nil, nil
 	}
-	if group.members[userID].LoginID != loginID {
+	if currentTable.members[userID].LoginID != loginID {
 		return nil, errMoleStaleLogin
 	}
-	previousSize := len(group.members)
-	delete(group.members, userID)
-	service.updateAvailableGroup(group, previousSize)
+	previousSize := len(currentTable.members)
+	delete(currentTable.members, userID)
+	service.updateAvailableTable(currentTable, previousSize)
 	delete(service.users, userID)
-	if len(group.members) == 0 {
-		service.removeGroup(group)
+	if len(currentTable.members) == 0 {
+		service.removeTable(currentTable)
 	}
 	service.releaseAccount(userID)
-	return group, nil
+	return currentTable, nil
 }
 func (service *moleService) releaseAccount(userID uint64) {
 	if service.users[userID] == "" && !service.accounting.hasPending(userID) {
@@ -278,7 +279,7 @@ func (service *moleService) handleTick(self gsr.CommandContext) error {
 		logMoleError(self, "地鼠归批未完成，保留内存操作", err)
 	}
 	if !service.refreshQueued {
-		service.refreshGroups(self)
+		service.refreshTables(self)
 	}
 	return err
 }
@@ -311,10 +312,10 @@ func (service *moleService) handleSettlementReceipt(self gsr.CommandContext, rec
 	accounting.applyReceipt(receipt)
 	accounting.inFlightID = ""
 	for userID := range receipt.Balances {
-		group := service.groups[service.users[userID]]
+		currentTable := service.tables[service.users[userID]]
 		view, err := accounting.balanceSnapshot(userID)
-		if group != nil && err == nil && view["balance"] != before[userID] {
-			service.push(self, group.members[userID], accessagent.MoleBalanceCorrectionPushCommand, view)
+		if currentTable != nil && err == nil && view["balance"] != before[userID] {
+			service.push(self, currentTable.members[userID], accessagent.MoleBalanceCorrectionPushCommand, view)
 		}
 		service.releaseAccount(userID)
 	}
@@ -332,9 +333,9 @@ func (service *moleService) handlePool(gsr.CommandContext) (map[string]any, erro
 func (service *moleService) handleOperationStatus(_ gsr.CommandContext, userID uint64, hitID string) (any, error) {
 	return service.accounting.operationStatus(userID, hitID)
 }
-func (service *moleService) broadcast(self gsr.ServiceContext, group *moleGroup) {
-	for userID, member := range group.members {
-		service.push(self, member, accessagent.MoleSnapshotPushCommand, group.view(userID))
+func (service *moleService) broadcast(self gsr.ServiceContext, currentTable *moleTable) {
+	for userID, member := range currentTable.members {
+		service.push(self, member, accessagent.MoleSnapshotPushCommand, currentTable.view(userID))
 	}
 }
 func (*moleService) push(self gsr.ServiceContext, member moleMember, command runtime.CommandID, payload map[string]any) {

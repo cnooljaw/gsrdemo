@@ -8,10 +8,11 @@ import (
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
+	"github.com/cnooljaw/gsrdemo/common/table"
 )
 
 func exampleHit(id string, userID uint64) hitEvent {
-	return hitEvent{HitID: id, UserID: userID, ActionID: "action-" + id, AttackName: "attack-test",
+	return hitEvent{HitID: id, UserID: userID, ActionID: "action-" + id, TableID: "attack-test",
 		Sequence: 1, Debit: hammerCost, Rule: moleRuleVersion}
 }
 
@@ -39,7 +40,7 @@ func TestMoleHandoffRetainsAcceptedOperationsOnBusy(t *testing.T) {
 	service := fundedAccounting(t, 10000)
 	for index := range 2 {
 		event := exampleHit(fmt.Sprintf("hit-%d", index), 7)
-		event.AttackName = fmt.Sprintf("attack-%d", index)
+		event.TableID = table.ID(fmt.Sprintf("attack-%d", index))
 		if _, err := service.accept(event, false); err != nil {
 			t.Fatal(err)
 		}
@@ -55,8 +56,8 @@ func TestMoleHandoffRetainsAcceptedOperationsOnBusy(t *testing.T) {
 	if err := service.flush(sink); err != nil || len(sink.batches) != 1 || len(service.buffer) != 0 {
 		t.Fatalf("duplicate handoff: %v", err)
 	}
-	if len(sink.batches[0].Events) != 2 || sink.batches[0].Events[0].AttackName == sink.batches[0].Events[1].AttackName {
-		t.Fatal("cross-group events were not merged")
+	if len(sink.batches[0].Events) != 2 || sink.batches[0].Events[0].TableID == sink.batches[0].Events[1].TableID {
+		t.Fatal("cross-table events were not merged")
 	}
 	sink.batches[0].Events[0].Credit = 198
 	if service.pending["hit-0"].Result.Event.Credit != 0 {
@@ -211,12 +212,12 @@ func TestMoleWireContainsFactsWithoutConnections(t *testing.T) {
 	}
 }
 
-// TestMoleBatchLimitAndSnapshotOwnership 保护跨组批次有序且不超载荷上限，传递快照不暴露调用方切片。
+// TestMoleBatchLimitAndSnapshotOwnership 保护跨桌批次有序且不超载荷上限，传递快照不暴露调用方切片。
 func TestMoleBatchLimitAndSnapshotOwnership(t *testing.T) {
 	batch := moleBatch{ID: "batch-1"}
 	for index := range maxBatchOperations {
 		event := exampleHit(fmt.Sprintf("hit-%d", index), 7)
-		event.AttackName = fmt.Sprintf("attack-%d", index%2)
+		event.TableID = table.ID(fmt.Sprintf("attack-%d", index%2))
 		batch.Events = append(batch.Events, event)
 	}
 	if batchSize(batch) > maxBatchBytes {

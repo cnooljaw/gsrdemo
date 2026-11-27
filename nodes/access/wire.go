@@ -29,7 +29,7 @@ func clientSnapshot(value any) (*demopb.Snapshot, error) {
 	if err := clientMessage(value, snapshot); err != nil {
 		return nil, err
 	}
-	if snapshot.AttackName == "" {
+	if snapshot.TableId == "" {
 		return nil, errInvalidBackendReply
 	}
 	return snapshot, nil

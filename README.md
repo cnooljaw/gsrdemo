@@ -59,7 +59,7 @@ chmod 600 configs/login-01.local.yaml configs/settlement-01.local.yaml configs/m
 | --- | --- |
 | `configs/login-01.local.yaml` | `mysql_dsn: "gsr_demo:本机密码@tcp(127.0.0.1:3306)/gsrdemo_login"` |
 | `configs/settlement-01.local.yaml` | `mysql_dsn: "gsr_demo:本机密码@tcp(127.0.0.1:3306)/gsrdemo_settlement"` |
-| `configs/mole-01.local.yaml` | `redis_url` 默认 `redis://127.0.0.1:6379/0`；`redis_key` 默认 `gsrdemo:mole:accounting:v2` |
+| `configs/mole-01.local.yaml` | `redis_url` 默认 `redis://127.0.0.1:6379/0`；`redis_key` 默认 `gsrdemo:mole:accounting:v3` |
 
 `.local.yaml` 不提交到 Git。节点地址统一在 [configs/nodes.yaml](configs/nodes.yaml)，相对文件路径以配置文件所在目录为基准。
 
@@ -107,7 +107,7 @@ MySQL、Redis 可用后，在 mole 尚未启动时执行检查点初始化。
 ./bin/mole -config configs/mole-01.local.yaml -init-accounting
 ```
 
-该命令创建版本 2 的零统计检查点，重复执行不重置同一 key 中已有的新统计。以后重启沿用同一 Redis 数据和 key，无需重复初始化。斗地主和麻将直接使用各自配置中的 Redis 待结算键，可跳过此步骤。
+该命令创建版本 3 的零统计检查点，重复执行不重置同一 key 中已有的新统计。以后重启沿用同一 Redis 数据和 key。已有本机旧配置时，先把 `redis_key` 改为 `gsrdemo:mole:accounting:v3`，再初始化。斗地主和麻将直接使用各自配置中的 Redis 待结算键，可跳过此步骤。
 
 ### 5. 按顺序启动服务节点
 
@@ -118,7 +118,7 @@ MySQL、Redis 先保持运行。**每个节点各用一个终端**，按下表�
 | 1 | login：密码认证 / Token 签发与校验 | `./scripts/dev.sh run login` | Cluster `127.0.0.1:19002` |
 | 2 | online：保存在线位置 | `./scripts/dev.sh run online` | Cluster `127.0.0.1:19003` |
 | 3 | settlement：余额校验和持久记账 | `./scripts/dev.sh run settlement` | Cluster `127.0.0.1:19005` |
-| 4（地鼠） | mole：分组、目标和命中计算 | `./scripts/dev.sh run mole` | Cluster `127.0.0.1:19004` |
+| 4（地鼠） | mole：分桌、目标和命中计算 | `./scripts/dev.sh run mole` | Cluster `127.0.0.1:19004` |
 | 4（斗地主） | landlord：随机凑桌、叫抢与出牌 | `./scripts/dev.sh run landlord` | Cluster `127.0.0.1:19007` |
 | 4（定海麻将） | dhmj：四人凑桌、回合与局末结算 | `./scripts/dev.sh run dhmj` | Cluster `127.0.0.1:19008` |
 | 5 | access-01：客户端接入和业务路由 | `./scripts/dev.sh run access` | Cluster `127.0.0.1:19001`；WS `127.0.0.1:7888` |
@@ -164,9 +164,9 @@ printf '%s\n' "$demo_password" | node typeclient/dist/index.js --username demo3 
 unset demo_password
 ```
 
-客户端默认连接 `ws://127.0.0.1:7888/ws`，可用 `--url` 修改；`--hits` 为 1～100。每组最多 3 人、9 洞，每秒产生一个目标、有效 2 秒。有效命中每锤扣 100 银子，返 0 或 198，各 50%。
+客户端默认连接 `ws://127.0.0.1:7888/ws`，可用 `--url` 修改；`--hits` 为 1～100。每桌最多 3 人、9 洞，每秒产生一个目标、有效 2 秒。有效命中每锤扣 100 银子，返 0 或 198，各 50%。
 
-已启动第二接入时，可在终端 B 运行以下命令，代替上面的终端 B 命令，让三个账号跨接入进入同一个游戏组：
+已启动第二接入时，可在终端 B 运行以下命令，代替上面的终端 B 命令，让三个账号跨接入进入同一张地鼠桌：
 
 ```shell
 read -rs 'demo_password?demo2 密码: '
@@ -189,7 +189,7 @@ node typeclient/dist/index.js --token-file .cache/demo1-token.json --hits 3
 
 Token 过期或 Redis 记录丢失后重新密码认证；不要提交凭据文件。普通客户端只连 access；生产接入使用 WSS，MAC 本身不加密 Token。
 
-同组玩家共享目标，同一目标只有一个玩家能命中。目标被抢走或过期时，CLI 输出 `miss`，刷新快照后继续寻找目标；`--hits` 只统计成功命中。每次等待/争抢预算默认 15 秒（`--timeout-ms` 更大时按该值，各次 RPC 另有超时）。超时、断线或其他错误仍停止，不自动重发结果未知的命中；保留输出中的 ActionID / HitID 供受控验收或管理核查；客户端不提供逐锤账务查询。
+同桌玩家共享目标，同一目标只有一个玩家能命中。目标被抢走或过期时，CLI 输出 `miss`，刷新快照后继续寻找目标；`--hits` 只统计成功命中。每次等待/争抢预算默认 15 秒（`--timeout-ms` 更大时按该值，各次 RPC 另有超时）。超时、断线或其他错误仍停止，不自动重发结果未知的命中；保留输出中的 ActionID / HitID 供受控验收或管理核查；客户端不提供逐锤账务查询。
 
 斗地主同样使用三个不同账号，在终端 A/B/C 分别将下面命令中的 `demo1` 改成 `demo1`、`demo2`、`demo3`。先启动 landlord 节点，再启动三个客户端：
 
@@ -233,7 +233,7 @@ CLI 自动准备，按牌桌事件更新手牌。能胡就胡，其余响应选�
 
 测试按行为归属组织：纯规则用例就近放在被测文件对应的 `*_test.go`，`*_cluster_test.go` 验证节点调用契约，`*_live_test.go` / `*_process_test.go` 验证真实存储或进程协作，`*_load_test.go` 提供显式启用的容量样本。共享启动与后端替身放在 `*_fixture_test.go`。不同层只保留各自特有的失败边界，避免重复验证同一成功流程。
 
-地鼠入场的可选内存基准：`GOWORK=off go -C nodes/mole test -run '^$' -bench '^BenchmarkMoleEnterFullGroups$' -benchmem`。它比较不同满组数量下的一次入场再离开，仅包含内存路径，不包含广播、通信或存储，不能据此推算真实在线容量。
+地鼠入场的可选内存基准：`GOWORK=off go -C nodes/mole test -run '^$' -bench '^BenchmarkMoleEnterFullTables$' -benchmem`。它比较不同满桌数量下的一次入场再离开，仅包含内存路径，不包含广播、通信或存储，不能据此推算真实在线容量。
 
 斗地主选桌的可选内存基准：`GOWORK=off go -C nodes/landlord test -run '^$' -bench '^BenchmarkLandlordResolveFullTables$' -benchmem`。比较不同满桌数量下的一次预留再释放，不包含牌桌 Service 创建、通信或存储。
 

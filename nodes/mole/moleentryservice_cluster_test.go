@@ -9,20 +9,20 @@ import (
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 )
 
-// TestMoleSharedGroupsAndReconnect 保护真实 TCP 下分组补位、跨接入重连、迟到进入和旧连接操作隔离。
-func TestMoleSharedGroupsAndReconnect(t *testing.T) {
+// TestMoleSharedTablesAndReconnect 保护真实 TCP 下分桌补位、跨接入重连、迟到进入和旧连接操作隔离。
+func TestMoleSharedTablesAndReconnect(t *testing.T) {
 	routes, _ := prepareMoleCluster(t, newSettlementFixture())
 	first := enterMoleTestUser(t, routes, 1, "old", "access-01")
 	second := enterMoleTestUser(t, routes, 2, "login-2", "access-02")
 	third := enterMoleTestUser(t, routes, 3, "login-3", "access-01")
 	fourth := enterMoleTestUser(t, routes, 4, "login-4", "access-02")
-	name := first["attack_name"].(string)
-	if second["attack_name"] != name || third["attack_name"] != name || fourth["attack_name"] == name {
-		t.Fatal("three-seat grouping failed")
+	name := first["table_id"].(string)
+	if second["table_id"] != name || third["table_id"] != name || fourth["table_id"] == name {
+		t.Fatal("three-seat table assignment failed")
 	}
 	reconnected := enterMoleTestUser(t, routes, 1, "new", "access-02")
-	if reconnected["attack_name"] != name || reconnected["seat"] != first["seat"] {
-		t.Fatal("reconnect moved group or seat")
+	if reconnected["table_id"] != name || reconnected["seat"] != first["seat"] {
+		t.Fatal("reconnect moved table or seat")
 	}
 	for _, command := range []runtime.CommandID{moleSnapshotCommand, moleLeaveCommand} {
 		args := []any{uint64(1), "old"}
@@ -40,8 +40,8 @@ func TestMoleSharedGroupsAndReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := enterMoleTestUser(t, routes, 5, "login-5", "access-02")
-	if joined["attack_name"] != name || joined["seat"] != second["seat"] {
-		t.Fatal("vacant group or seat was not filled")
+	if joined["table_id"] != name || joined["seat"] != second["seat"] {
+		t.Fatal("vacant table or seat was not filled")
 	}
 }
 

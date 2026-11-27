@@ -407,14 +407,14 @@ func runAccessClientsLiveMySQL(t *testing.T, playerCount, accessCount int, game 
 			case "enter":
 				var value struct {
 					Snapshot struct {
-						AttackName string            `json:"attackName"`
-						Members    []json.RawMessage `json:"members"`
+						TableId string            `json:"tableId"`
+						Members []json.RawMessage `json:"members"`
 					} `json:"snapshot"`
 				}
 				if err := json.Unmarshal(event.Value, &value); err != nil {
 					t.Fatal(err)
 				}
-				playerGroup = value.Snapshot.AttackName
+				playerGroup = value.Snapshot.TableId
 				sawThreeMembers = sawThreeMembers || len(value.Snapshot.Members) == 3
 			case "snapshot":
 				var value struct {

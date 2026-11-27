@@ -54,7 +54,7 @@ type delayedMoleReply struct {
 
 func (owner *delayedMoleReply) Handle(self gsr.CommandContext, command runtime.CommandID, args ...any) (any, error) {
 	value, err := owner.Service.Handle(self, command, args...)
-	if command == moleJoinCommand && err == nil && !owner.delayed {
+	if command == moleJoinTableCommand && err == nil && !owner.delayed {
 		owner.delayed = true
 		owner.committed <- value.(map[string]any)
 		time.Sleep(moleCallTimeout + 100*time.Millisecond)
@@ -101,8 +101,8 @@ func TestMoleEnterTimeoutKeepsCompleteMembership(t *testing.T) {
 	}
 	snapshot := <-committed
 	again := enterMoleTestUser(t, routes, 1, "login", "access-01")
-	if again["attack_name"] != snapshot["attack_name"] || again["seat"] != snapshot["seat"] {
-		t.Fatal("未知结果重试换组或换座")
+	if again["table_id"] != snapshot["table_id"] || again["seat"] != snapshot["seat"] {
+		t.Fatal("未知结果重试换桌或换座")
 	}
 	if value, err := moleRPC(t, routes, "mole", moleServiceName, moleLeaveCommand, uint64(1), "login"); err != nil || value != true {
 		t.Fatal("固定入口离开失败", value, err)

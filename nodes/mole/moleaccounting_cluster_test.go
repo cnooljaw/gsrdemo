@@ -28,7 +28,7 @@ func TestMoleMatchingSettlementDoesNotRepeatReward(t *testing.T) {
 			t.Fatalf("matching settlement emitted another result: %+v", message)
 		}
 	}
-	current, err := moleRPC(t, routes, "mole", moleServiceName, moleSnapshotCommand, uint64(1), "login", snapshot["attack_name"].(string))
+	current, err := moleRPC(t, routes, "mole", moleServiceName, moleSnapshotCommand, uint64(1), "login", snapshot["table_id"].(string))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestMoleCorrectionUsesCurrentLogin(t *testing.T) {
 			if message.Command != accessagent.MoleBalanceCorrectionPushCommand || message.LoginID != "new-login" || message.Payload["balance"] != int64(0) {
 				t.Fatalf("invalid account correction: %+v", message)
 			}
-			current, err := moleRPC(t, routes, "mole", moleServiceName, moleSnapshotCommand, uint64(1), "new-login", snapshot["attack_name"].(string))
+			current, err := moleRPC(t, routes, "mole", moleServiceName, moleSnapshotCommand, uint64(1), "new-login", snapshot["table_id"].(string))
 			if err != nil {
 				t.Fatal(err)
 			}

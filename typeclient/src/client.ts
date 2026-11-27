@@ -254,7 +254,7 @@ export class DemoClient {
       this.receiveLandlordEvent({ kind: "turn", value: fromBinary(LandlordTurnPushSchema, envelope.payload) });
     } else if (envelope.msgId === MsgId.S2C_SNAPSHOT_PUSH) {
       const message = fromBinary(SnapshotPushSchema, envelope.payload);
-      if (message.snapshot && this.snapshot?.attackName === message.snapshot.attackName) {
+      if (message.snapshot && this.snapshot?.tableId === message.snapshot.tableId) {
         this.snapshot = message.snapshot;
         this.onPush("snapshot", message.snapshot);
       }

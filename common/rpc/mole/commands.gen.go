@@ -6,7 +6,7 @@ package mole
 const ServiceName = "mole"
 
 const (
-	MoleJoinCommand              = 1
+	MoleJoinTableCommand         = 1
 	MoleHitCommand               = 2
 	MoleSnapshotCommand          = 3
 	MoleLeaveCommand             = 4

@@ -138,11 +138,11 @@ func TestGameInvalidEnterReplyKeepsCleanupRoute(t *testing.T) {
 						case "mole snapshot":
 							snapshot["seat"] = "invalid"
 						case "mole missing route":
-							delete(snapshot, "attack_name")
+							delete(snapshot, "table_id")
 						case "mole invalid route":
-							snapshot["attack_name"] = uint64(7)
+							snapshot["table_id"] = uint64(7)
 						case "mole empty route":
-							snapshot["attack_name"] = ""
+							snapshot["table_id"] = ""
 						case "mole nonmap":
 							return nil, nil
 						}
@@ -175,7 +175,7 @@ func TestGameInvalidEnterReplyKeepsCleanupRoute(t *testing.T) {
 				mole := newComMole(deps)
 				if name != "mole balance" && name != "mole snapshot" {
 					// 无可用新路由时，非法回包不得抹掉原有清理目标。
-					mole.groupID = "attack"
+					mole.tableID = "attack"
 				}
 				game = mole
 			}

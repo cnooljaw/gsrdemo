@@ -108,7 +108,7 @@ func verifyAccessSettlementRejection(t *testing.T, ctx context.Context, gateAddr
 	if final.Pool != baseline.Pool {
 		t.Fatal("被拒绝命中不应计入奖池统计")
 	}
-	verifyAccessMemoryRejectionIsLocal(t, ctx, gateAddress, client, snapshot.AttackName, peer, db, operationIDs)
+	verifyAccessMemoryRejectionIsLocal(t, ctx, gateAddress, client, snapshot.TableId, peer, db, operationIDs)
 
 	accessProcessResponse(t, client, demopb.MsgId_C2S_LEAVE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveRequest{}, &demopb.ActionAck{})
 	t.Log("其他业务通过 Settlement 扣至零后，Mole 仍即时接受缓存命中；最终拒绝为 insufficient_silver，客户端余额校正为零，钱包未再次变更、奖池未累计")
@@ -116,11 +116,11 @@ func verifyAccessSettlementRejection(t *testing.T, ctx context.Context, gateAddr
 
 // verifyAccessMemoryRejectionIsLocal 保护零余额玩家的失败请求不占用目标，同组玩家仍可命中该目标并入账。
 func verifyAccessMemoryRejectionIsLocal(t *testing.T, ctx context.Context, gateAddress string,
-	empty *accessClient, attackName string, peer *accessDemoPlayer,
+	empty *accessClient, tableId string, peer *accessDemoPlayer,
 	db *sql.DB, operationIDs *[]string) {
 	t.Helper()
 	healthy, snapshot := accessLoginAndEnter(t, gateAddress, peer)
-	if snapshot.AttackName != attackName {
+	if snapshot.TableId != tableId {
 		t.Fatal("失败隔离演练需要两个玩家在同一组")
 	}
 	var before int64
@@ -140,7 +140,7 @@ func verifyAccessMemoryRejectionIsLocal(t *testing.T, ctx context.Context, gateA
 			}
 		}
 		if target == nil {
-			snapshot = accessNextSnapshot(t, healthy, attackName)
+			snapshot = accessNextSnapshot(t, healthy, tableId)
 		}
 	}
 	if target == nil {

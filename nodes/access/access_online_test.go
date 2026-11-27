@@ -37,7 +37,7 @@ func verifyAccessOnlineUnavailable(t *testing.T, ctx context.Context, online acc
 	// 必须收到故障之后生成的快照，不能把队列中故障前的推送当成继续运行的证据。
 	deadline := time.Now().Add(5 * time.Second)
 	for snapshot.ServerMs <= failedAt && time.Now().Before(deadline) {
-		snapshot = accessNextSnapshot(t, bound, snapshot.AttackName)
+		snapshot = accessNextSnapshot(t, bound, snapshot.TableId)
 	}
 	if snapshot.ServerMs <= failedAt {
 		t.Fatal("Online 不可用后游戏未继续推送")
@@ -82,7 +82,7 @@ func verifyAccessOnlineUnavailable(t *testing.T, ctx context.Context, online acc
 		t.Fatalf("迟到解绑改变了恢复绑定: %v", current)
 	}
 	_ = bound.Close()
-	snapshot = accessNextSnapshot(t, recovered, snapshot.AttackName)
+	snapshot = accessNextSnapshot(t, recovered, snapshot.TableId)
 	recoveryHit := accessHitTarget(t, recovered, snapshot, "after-online-restart")
 	*operationIDs = append(*operationIDs, recoveryHit.HitId)
 	accessWaitCommitted(t, ctx, db, recoveryHit.HitId, hit.HitId)
