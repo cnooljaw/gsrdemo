@@ -75,7 +75,7 @@ func TestLandlordAvailabilityTransitions(t *testing.T) {
 	if err := service.handleSeal(nil, "table", true); err != nil {
 		t.Fatal(err)
 	}
-	if name := service.availableTable(); name != "" {
+	if name := service.availableTables.Pick(); name != "" {
 		t.Fatal("封桌仍可被选中", name)
 	}
 	if err := service.handleSeal(nil, "table", false); err != nil {
@@ -83,13 +83,13 @@ func TestLandlordAvailabilityTransitions(t *testing.T) {
 	}
 	reserve(2)
 	reserve(3)
-	if name := service.availableTable(); name != "" {
+	if name := service.availableTables.Pick(); name != "" {
 		t.Fatal("满桌仍可被选中", name)
 	}
 	if released, err := service.handleRelease(nil, 1, "login", "table", first["membership"].(string), true); err != nil || !released {
 		t.Fatal(err)
 	}
-	if name := service.availableTable(); name != "table" {
+	if name := service.availableTables.Pick(); name != "table" {
 		t.Fatal("释放后未重新补位", name)
 	}
 	if err := service.handleSeal(nil, "table", true); err != nil {
@@ -100,13 +100,13 @@ func TestLandlordAvailabilityTransitions(t *testing.T) {
 	if !service.reconcileReservations("table", [3]landlordMember{}, time.Now()) {
 		t.Fatal("误删仍有有效预留的桌")
 	}
-	if service.tables["table"].Count != 1 || service.availableTable() != "" {
+	if service.tables["table"].Count != 1 || service.availableTables.Pick() != "" {
 		t.Fatal("到期后没有更新补位人数")
 	}
 	if err := service.handleSeal(nil, "table", false); err != nil {
 		t.Fatal(err)
 	}
-	if service.availableTable() != "table" {
+	if service.availableTables.Pick() != "table" {
 		t.Fatal("解封后未恢复补位")
 	}
 	reserve(4)
@@ -116,12 +116,12 @@ func TestLandlordAvailabilityTransitions(t *testing.T) {
 	if err := service.handleDiscard(nil, "table"); err != nil {
 		t.Fatal(err)
 	}
-	if service.availableTable() != "" || len(service.routes) != 0 {
+	if service.availableTables.Pick() != "" || len(service.routes) != 0 {
 		t.Fatal("删除桌后残留可加入索引或路由")
 	}
 	service.setTable("expired", landlordTable{})
 	reserve(5)
-	if service.reconcileReservations("expired", [3]landlordMember{}, time.Now().Add(31*time.Second)) || service.availableTable() != "" {
+	if service.reconcileReservations("expired", [3]landlordMember{}, time.Now().Add(31*time.Second)) || service.availableTables.Pick() != "" {
 		t.Fatal("到期空桌没有清理索引")
 	}
 }

@@ -57,7 +57,7 @@ type landlordMember struct {
 type landlordService struct {
 	routes          map[uint64]landlordRoute
 	tables          map[gametable.ID]landlordTable
-	availableTables [3]map[gametable.ID]struct{} // 按占位数索引未封桌的可加入牌桌，人数包含有效预留。
+	availableTables gametable.AvailableTables
 	journal         landlordJournal
 	settlementNode  cluster.NodeID
 	dispatcher      *gsr.Dispatcher
@@ -66,9 +66,12 @@ type landlordService struct {
 var _ gsr.Service = (*landlordService)(nil)
 
 func newLandlordService(journal landlordJournal, settlementNode cluster.NodeID) *landlordService {
-	service := &landlordService{routes: map[uint64]landlordRoute{}, tables: map[gametable.ID]landlordTable{}, journal: journal, settlementNode: settlementNode}
-	for count := range service.availableTables {
-		service.availableTables[count] = make(map[gametable.ID]struct{})
+	service := &landlordService{
+		routes:          make(map[uint64]landlordRoute),
+		tables:          make(map[gametable.ID]landlordTable),
+		availableTables: gametable.NewAvailableTables(3),
+		journal:         journal,
+		settlementNode:  settlementNode,
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		resolveCommand:               service.handleResolve,
@@ -117,29 +120,20 @@ func tableServiceName(id gametable.ID) cluster.ServiceName {
 	return cluster.ServiceName("landlord-" + string(id))
 }
 
-// availableTable 优先补两人桌、再补一人桌；空闲桌最后选择，同占位数任选。
-func (service *landlordService) availableTable() gametable.ID {
-	for count := len(service.availableTables) - 1; count >= 0; count-- {
-		for tableID := range service.availableTables[count] {
-			return tableID
-		}
-	}
-	return ""
-}
-
 // setTable 在目录回调内一起更新牌桌和派生索引，预留也计入占位数。
 func (service *landlordService) setTable(tableID gametable.ID, table landlordTable) {
-	if old, exists := service.tables[tableID]; exists && old.Count >= 0 && old.Count < len(service.availableTables) {
-		delete(service.availableTables[old.Count], tableID)
+	if old, exists := service.tables[tableID]; exists {
+		service.availableTables.Remove(tableID, old.Count)
 	}
 	service.tables[tableID] = table
-	if !table.Sealed && table.Count >= 0 && table.Count < len(service.availableTables) {
-		service.availableTables[table.Count][tableID] = struct{}{}
+	if !table.Sealed {
+		service.availableTables.Add(tableID, table.Count)
 	}
 }
+
 func (service *landlordService) deleteTable(tableID gametable.ID) {
-	if table, exists := service.tables[tableID]; exists && table.Count >= 0 && table.Count < len(service.availableTables) {
-		delete(service.availableTables[table.Count], tableID)
+	if table, exists := service.tables[tableID]; exists {
+		service.availableTables.Remove(tableID, table.Count)
 	}
 	delete(service.tables, tableID)
 }
@@ -153,7 +147,7 @@ func (service *landlordService) handleResolve(self gsr.CommandContext, uid uint6
 		if len(service.routes) >= 3000 {
 			return nil, errLandlordBusy
 		}
-		route.TableID = service.availableTable()
+		route.TableID = service.availableTables.Pick()
 		if route.TableID == "" {
 			if len(service.tables) >= 1000 {
 				return nil, errLandlordBusy
