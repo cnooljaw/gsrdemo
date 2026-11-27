@@ -170,7 +170,7 @@ func TestGameInvalidEnterReplyKeepsCleanupRoute(t *testing.T) {
 			id := demopb.MsgId_C2S_ENTER
 			if name == "landlord snapshot" || name == "landlord wrong room" {
 				game = newComLandlord(deps)
-				id = demopb.MsgId_C2S_LANDLORD_ENTER
+				id = demopb.MsgId_C2S_ENTER_TABLE
 			} else {
 				mole := newComMole(deps)
 				if name != "mole balance" && name != "mole snapshot" {
@@ -179,16 +179,7 @@ func TestGameInvalidEnterReplyKeepsCleanupRoute(t *testing.T) {
 				}
 				game = mole
 			}
-			registry, err := protocol.NewRegistry(demopb.MessageCatalogDemoV1Game)
-			if err != nil {
-				t.Fatal(err)
-			}
-			dispatcher := protocol.MustDispatcher[gsr.CommandContext](registry, &testClientSession{}, game.ProtocolHandlers())
-			frame, err := proto.Marshal(&commonv1.Envelope{MsgId: uint32(id), RequestId: 1})
-			if err != nil {
-				t.Fatal(err)
-			}
-			err = dispatcher.HandleFrame(nil, frame)
+			_, err := componentRequest(t, game, id)
 			if !errors.Is(err, errInvalidBackendReply) || !game.Entered() {
 				t.Fatalf("非法回包应保留清理路由: entered=%v err=%v", game.Entered(), err)
 			}
@@ -257,7 +248,7 @@ func TestAccessUnknownEnterClosesConnection(t *testing.T) {
 			client := dialAccess(t, address)
 			accessLoginResponse(t, client, "alice", "password", &demopb.LoginResponse{})
 			login := accessFixtureRPC(t, backend, 99).(map[string]any)["login_id"]
-			ids := []demopb.MsgId{demopb.MsgId_C2S_ENTER, demopb.MsgId_C2S_LANDLORD_ENTER}
+			ids := []demopb.MsgId{demopb.MsgId_C2S_ENTER, demopb.MsgId_C2S_ENTER_TABLE}
 			if game == "landlord" {
 				ids[0], ids[1] = ids[1], ids[0]
 			}
@@ -265,7 +256,15 @@ func TestAccessUnknownEnterClosesConnection(t *testing.T) {
 				if i == 1 {
 					barrier.wait(t)
 				}
-				frame, err := proto.Marshal(&commonv1.Envelope{MsgId: uint32(id), RequestId: uint32(i + 1)})
+				var payload []byte
+				if id == demopb.MsgId_C2S_ENTER_TABLE {
+					var err error
+					payload, err = proto.Marshal(&demopb.EnterTableRequest{Game: "landlord"})
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				frame, err := proto.Marshal(&commonv1.Envelope{MsgId: uint32(id), RequestId: uint32(i + 1), Payload: payload})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -347,7 +346,7 @@ func TestAccessRejectedEnterKeepsConnection(t *testing.T) {
 			if response.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
 				t.Fatal("明确拒绝未返回错误", response)
 			}
-			accessProcessResponse(t, client, demopb.MsgId_C2S_LANDLORD_ENTER, demopb.MsgId_S2C_LANDLORD_ENTER, &demopb.LandlordEnterRequest{}, &demopb.LandlordEnterResponse{})
+			accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, &demopb.EnterTableRequest{Game: "landlord"}, &demopb.EnterTableResponse{})
 		})
 	}
 }

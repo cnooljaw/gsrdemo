@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { DemoClient } from "./client.js";
+import { landlordView } from "./landlord_state.js";
 import { EnvelopeSchema } from "./gen/gsr/common/v1/common_pb.js";
-import { LandlordSeatPushSchema, LandlordBidPushSchema, LandlordPlayPushSchema, LandlordTurnPushSchema, LandlordSnapshotSchema, BalanceSchema, BalancePushSchema, LoginResponseSchema, MsgId, SnapshotSchema } from "./gen/demo/v1/game_pb.js";
+import { LandlordSeatPushSchema, LandlordBidPushSchema, LandlordPlayPushSchema, LandlordTurnPushSchema, TableSnapshotSchema, BalanceSchema, BalancePushSchema, LoginResponseSchema, MsgId, SnapshotSchema } from "./gen/demo/v1/game_pb.js";
 
 // 仅替代传输，业务请求/推送仍经过实际 Envelope 编解码和 DemoClient 分发。
 class FakeSocket extends EventTarget {
@@ -96,7 +97,11 @@ test("连接关闭结束在途等待", async () => {
 test("斗地主事件按牌桌序号应用并恢复缺口", async () => {
   const client = await DemoClient.connect("ws://fixture", 1000);
   try {
-    client.setLandlord(create(LandlordSnapshotSchema, { tableId: "table-a", seat: 0n, phase: "playing", turn: 1n, revision: 3n, hand: [3n, 4n], players: [{ userId: 1n, seat: 0n, remaining: 2n }] }));
+    client.setLandlord(landlordView(create(TableSnapshotSchema, {
+      tableId: "table-a", seat: 0n, phase: "playing", revision: 3n,
+      players: [{ userId: 1n, seat: 0n, landlord: { remaining: 2n } }],
+      state: { case: "landlord", value: { turn: 1n, hand: [3n, 4n] } },
+    })));
     const play = (tableId: string, revision: bigint, card: bigint) => FakeSocket.last.envelope(MsgId.S2C_LANDLORD_PLAY_PUSH, 0,
       toBinary(LandlordPlayPushSchema, create(LandlordPlayPushSchema, { tableId, revision, userId: 1n, cards: [card], remaining: 1n, phase: "playing", turn: 2n, turnSeat: 1n })));
     const seat = (tableId: string, revision: bigint) => FakeSocket.last.envelope(MsgId.S2C_LANDLORD_SEAT_PUSH, 0,
@@ -119,12 +124,16 @@ test("斗地主事件按牌桌序号应用并恢复缺口", async () => {
 test("斗地主恢复场景后接续较新事件", async () => {
   const client = await DemoClient.connect("ws://fixture", 1000);
   try {
-    client.setLandlord(create(LandlordSnapshotSchema, { tableId: "table", revision: 4n }));
+    client.setLandlord(landlordView(create(TableSnapshotSchema, { tableId: "table", revision: 4n, state: { case: "landlord", value: {} } })));
     const send = (revision: bigint, userId: bigint) => FakeSocket.last.envelope(MsgId.S2C_LANDLORD_SEAT_PUSH, 0,
       toBinary(LandlordSeatPushSchema, create(LandlordSeatPushSchema, { tableId: "table", revision, userId, seat: BigInt(userId - 1n), joined: true })));
     send(7n, 3n);
     assert.equal(client.landlordNeedsSync, true);
-    client.setLandlord(create(LandlordSnapshotSchema, { tableId: "table", revision: 6n, players: [{ userId: 1n, seat: 0n }, { userId: 2n, seat: 1n }] }));
+    client.setLandlord(landlordView(create(TableSnapshotSchema, {
+      tableId: "table", revision: 6n,
+      players: [{ userId: 1n, seat: 0n, landlord: {} }, { userId: 2n, seat: 1n, landlord: {} }],
+      state: { case: "landlord", value: {} },
+    })));
     assert.equal(client.landlordNeedsSync, false);
     assert.equal(client.landlord?.revision, 7n);
     assert.deepEqual(client.landlord?.players.map(player => player.userId), [1n, 2n, 3n]);
@@ -137,7 +146,11 @@ test("斗地主恢复场景后接续较新事件", async () => {
 test("斗地主流局后等待状态清零重发次数", async () => {
   const client = await DemoClient.connect("ws://fixture", 1000);
   try {
-    client.setLandlord(create(LandlordSnapshotSchema, { tableId: "table", phase: "calling", revision: 4n, redeals: 2n, hand: [3n], players: [{ userId: 1n, seat: 0n, ready: true, remaining: 17n }] }));
+    client.setLandlord(landlordView(create(TableSnapshotSchema, {
+      tableId: "table", phase: "calling", revision: 4n,
+      players: [{ userId: 1n, seat: 0n, ready: true, landlord: { remaining: 17n } }],
+      state: { case: "landlord", value: { redeals: 2n, hand: [3n] } },
+    })));
     FakeSocket.last.envelope(MsgId.S2C_LANDLORD_BID_PUSH, 0, toBinary(LandlordBidPushSchema,
       create(LandlordBidPushSchema, { tableId: "table", revision: 5n, userId: 1n, phase: "waiting", landlordSeat: -1n, candidateSeat: -1n })));
     assert.equal(client.landlord?.phase, "waiting");
@@ -152,7 +165,10 @@ test("斗地主流局后等待状态清零重发次数", async () => {
 test("斗地主恢复等待使用服务端时间", async () => {
   const client = await DemoClient.connect("ws://fixture", 1000);
   try {
-    client.setLandlord(create(LandlordSnapshotSchema, { tableId: "table", phase: "playing", revision: 1n, canAct: true, serverMs: 1_000_000n, deadlineMs: 1_020_000n }));
+    client.setLandlord(landlordView(create(TableSnapshotSchema, {
+      tableId: "table", phase: "playing", revision: 1n,
+      state: { case: "landlord", value: { canAct: true, serverMs: 1_000_000n, deadlineMs: 1_020_000n } },
+    })));
     const original = Date.now;
     let first: number, second: number;
     try {
@@ -170,7 +186,10 @@ test("斗地主恢复等待使用服务端时间", async () => {
 test("斗地主轮次由服务器事件开放", async () => {
   const client = await DemoClient.connect("ws://fixture", 1000);
   try {
-    client.setLandlord(create(LandlordSnapshotSchema, { tableId: "table", phase: "calling", revision: 1n, canAct: false, startMs: 4_000n, serverMs: 1_000n }));
+    client.setLandlord(landlordView(create(TableSnapshotSchema, {
+      tableId: "table", phase: "calling", revision: 1n,
+      state: { case: "landlord", value: { canAct: false, startMs: 4_000n, serverMs: 1_000n } },
+    })));
     assert.ok(client.landlordRecoveryWait() > 3_500);
     FakeSocket.last.envelope(MsgId.S2C_LANDLORD_TURN_PUSH, 0, toBinary(LandlordTurnPushSchema,
       create(LandlordTurnPushSchema, { tableId: "table", revision: 2n, phase: "calling", turn: 1n, turnSeat: 0n, serverMs: 4_000n, deadlineMs: 14_000n })));

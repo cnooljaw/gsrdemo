@@ -20,7 +20,7 @@ type comLandlord struct {
 	tableService cluster.ServiceName
 }
 
-var _ gameComponent = (*comLandlord)(nil)
+var _ tableGame = (*comLandlord)(nil)
 
 // newComLandlord 创建每连接独立的游戏接入组件，构造时不调用注入能力。
 func newComLandlord(deps componentDependencies) *comLandlord {
@@ -37,32 +37,29 @@ func (landlord *comLandlord) Entered() bool {
 	return landlord.tableID != ""
 }
 
-func (landlord *comLandlord) onEnter(self gsr.CommandContext, reply protocol.Context, _ *demopb.LandlordEnterRequest) error {
+func (landlord *comLandlord) EnterTable(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
 	identity := landlord.deps.Identity()
-	if err := landlord.deps.AllowEnter(landlord.Name()); err != nil {
-		return err
-	}
 	for attempt := 0; attempt < 2; attempt++ {
 		value, err := landlord.deps.Call(self, "landlord", landlordrpc.ServiceName, landlordrpc.ResolveCommand, identity.UserID, identity.LoginID)
 		if err != nil {
-			return enterFailure(err)
+			return nil, enterFailure(err)
 		}
 		fields, ok := value.(map[string]any)
 		if !ok {
-			return errInvalidBackendReply
+			return nil, errInvalidBackendReply
 		}
 		id, idOK := fields["table_id"].(string)
 		service, serviceOK := fields["service_name"].(string)
 		membership, memberOK := fields["membership"].(string)
 		if !idOK || id == "" || !serviceOK || service == "" || !memberOK || membership == "" {
-			return errInvalidBackendReply
+			return nil, errInvalidBackendReply
 		}
 		value, err = landlord.deps.Call(self, "landlord", cluster.ServiceName(service), landlordattack.TableJoinCommand, identity.UserID, identity.LoginID, string(identity.AccessNode), string(identity.AgentName), membership)
 		if err != nil {
 			// 只有明确牌桌消失才丢弃目录；超时可能已加入，不能随机换桌。
 			if errors.Is(err, runtime.ErrServiceNotFound) || errors.Is(err, runtime.ErrServiceClosed) || errors.Is(err, runtime.ErrServicePanicked) {
 				if _, discardErr := landlord.deps.Call(self, "landlord", landlordrpc.ServiceName, landlordrpc.DiscardCommand, id); discardErr != nil {
-					return discardErr
+					return nil, discardErr
 				}
 				continue
 			}
@@ -70,53 +67,53 @@ func (landlord *comLandlord) onEnter(self gsr.CommandContext, reply protocol.Con
 				// Join 可能已经完成，保留已知目标供 Agent 关闭后尽力 Leave。
 				landlord.tableID, landlord.tableService = table.ID(id), cluster.ServiceName(service)
 			}
-			return enterFailure(err)
+			return nil, enterFailure(err)
 		}
 		// Join 已返回，快照非法也必须保留已知目标，供断线时尝试 Leave。
 		landlord.tableID, landlord.tableService = table.ID(id), cluster.ServiceName(service)
 		snapshot, err := landlordSnapshot(value)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if snapshot.TableId != id {
-			return errInvalidBackendReply
+			return nil, errInvalidBackendReply
 		}
-		return reply.Response(uint32(demopb.MsgId_S2C_LANDLORD_ENTER), &demopb.LandlordEnterResponse{Snapshot: snapshot})
+		return snapshot, nil
 	}
-	return runtime.ErrServiceNotFound
+	return nil, runtime.ErrServiceNotFound
 }
 
-func (landlord *comLandlord) callTable(self gsr.CommandContext, reply protocol.Context, command runtime.CommandID, args ...any) error {
+func (landlord *comLandlord) callTable(self gsr.CommandContext, command runtime.CommandID, args ...any) (any, error) {
 	identity := landlord.deps.Identity()
 	if err := identity.RequireLogin(); err != nil {
-		return err
+		return nil, err
 	}
 	if !landlord.Entered() {
-		return errEnterRequired
+		return nil, errEnterRequired
 	}
-	values := append([]any{identity.UserID, identity.LoginID}, args...)
-	value, err := landlord.deps.Call(self, "landlord", landlord.tableService, command, values...)
+	return landlord.deps.Call(self, "landlord", landlord.tableService, command, append([]any{identity.UserID, identity.LoginID}, args...)...)
+}
+
+func (landlord *comLandlord) callAction(self gsr.CommandContext, command runtime.CommandID, args ...any) error {
+	value, err := landlord.callTable(self, command, args...)
 	if err != nil {
 		return err
-	}
-	if command == landlordattack.TableSnapshotCommand {
-		snapshot, err := landlordSnapshot(value)
-		if err != nil {
-			return err
-		}
-		if table.ID(snapshot.TableId) != landlord.tableID {
-			return errInvalidBackendReply
-		}
-		return reply.Response(uint32(demopb.MsgId_S2C_LANDLORD_SNAPSHOT), &demopb.LandlordSnapshotResponse{Snapshot: snapshot})
 	}
 	if value != true {
 		return errInvalidBackendReply
 	}
+	return nil
+}
+
+func (landlord *comLandlord) replyAction(self gsr.CommandContext, reply protocol.Context, command runtime.CommandID, args ...any) error {
+	if err := landlord.callAction(self, command, args...); err != nil {
+		return err
+	}
 	return reply.Response(uint32(demopb.MsgId_S2C_ACTION_ACK), &demopb.ActionAck{})
 }
 
-func (landlord *comLandlord) onReady(self gsr.CommandContext, reply protocol.Context, _ *demopb.LandlordReadyRequest) error {
-	return landlord.callTable(self, reply, landlordattack.TableReadyCommand)
+func (landlord *comLandlord) ReadyTable(self gsr.CommandContext) error {
+	return landlord.callAction(self, landlordattack.TableReadyCommand)
 }
 
 func (landlord *comLandlord) onPlay(self gsr.CommandContext, reply protocol.Context, request *demopb.LandlordPlayRequest) error {
@@ -124,39 +121,62 @@ func (landlord *comLandlord) onPlay(self gsr.CommandContext, reply protocol.Cont
 	for i, c := range request.Cards {
 		cards[i] = c
 	}
-	return landlord.callTable(self, reply, landlordattack.TablePlayCommand, request.Turn, cards)
+	return landlord.replyAction(self, reply, landlordattack.TablePlayCommand, request.Turn, cards)
 }
 
 func (landlord *comLandlord) onTrustee(self gsr.CommandContext, reply protocol.Context, request *demopb.LandlordTrusteeRequest) error {
-	return landlord.callTable(self, reply, landlordattack.TableTrusteeCommand, request.Enabled)
+	return landlord.replyAction(self, reply, landlordattack.TableTrusteeCommand, request.Enabled)
 }
 
-func (landlord *comLandlord) onSnapshot(self gsr.CommandContext, reply protocol.Context, _ *demopb.LandlordSnapshotRequest) error {
-	return landlord.callTable(self, reply, landlordattack.TableSnapshotCommand)
+func (landlord *comLandlord) TableSnapshot(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
+	value, err := landlord.callTable(self, landlordattack.TableSnapshotCommand)
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := landlordSnapshot(value)
+	if err != nil || table.ID(snapshot.TableId) != landlord.tableID {
+		return nil, errInvalidBackendReply
+	}
+	return snapshot, nil
 }
 
-func (landlord *comLandlord) onLeave(self gsr.CommandContext, reply protocol.Context, _ *demopb.LandlordLeaveRequest) error {
-	identity := landlord.deps.Identity()
-	if err := identity.RequireLogin(); err != nil {
+func (landlord *comLandlord) LeaveTable(self gsr.CommandContext) error {
+	if err := landlord.callAction(self, landlordattack.TableLeaveCommand); err != nil && !errors.Is(err, runtime.ErrServiceNotFound) {
 		return err
-	}
-	if !landlord.Entered() {
-		return errEnterRequired
-	}
-	value, err := landlord.deps.Call(self, "landlord", landlord.tableService, landlordattack.TableLeaveCommand, identity.UserID, identity.LoginID)
-	if err != nil && !errors.Is(err, runtime.ErrServiceNotFound) {
-		return err
-	}
-	if err == nil && value != true {
-		return errInvalidBackendReply
 	}
 	landlord.tableID, landlord.tableService = "", ""
-	return reply.Response(uint32(demopb.MsgId_S2C_ACTION_ACK), &demopb.ActionAck{})
+	return nil
 }
 
-func landlordSnapshot(value any) (*demopb.LandlordSnapshot, error) {
-	snapshot := &demopb.LandlordSnapshot{}
-	if err := clientMessage(value, snapshot); err != nil {
+func landlordSnapshot(value any) (*demopb.TableSnapshot, error) {
+	fields, ok := value.(map[string]any)
+	if !ok {
+		return nil, errInvalidBackendReply
+	}
+	header, _ := tableSnapshotFields(fields, "landlord")
+	if raw, exists := header["players"]; exists {
+		players, ok := raw.([]any)
+		if !ok {
+			return nil, errInvalidBackendReply
+		}
+		members := make([]any, 0, len(players))
+		for _, rawPlayer := range players {
+			player, ok := rawPlayer.(map[string]any)
+			if !ok {
+				return nil, errInvalidBackendReply
+			}
+			members = append(members, map[string]any{
+				"user_id": player["user_id"], "seat": player["seat"], "ready": player["ready"],
+				"landlord": map[string]any{
+					"remaining": player["remaining"], "call_choice": player["call_choice"],
+					"rob_choice": player["rob_choice"], "trustee": player["trustee"],
+				},
+			})
+		}
+		header["players"] = members
+	}
+	snapshot := &demopb.TableSnapshot{}
+	if err := clientMessage(header, snapshot); err != nil {
 		return nil, err
 	}
 	if snapshot.TableId == "" {
@@ -166,24 +186,20 @@ func landlordSnapshot(value any) (*demopb.LandlordSnapshot, error) {
 }
 
 func (landlord *comLandlord) onCall(self gsr.CommandContext, reply protocol.Context, request *demopb.LandlordCallRequest) error {
-	return landlord.callTable(self, reply, landlordattack.TableBidCommand, request.Turn, request.Yes)
+	return landlord.replyAction(self, reply, landlordattack.TableBidCommand, request.Turn, request.Yes)
 }
 
 func (landlord *comLandlord) onRob(self gsr.CommandContext, reply protocol.Context, request *demopb.LandlordRobRequest) error {
-	return landlord.callTable(self, reply, landlordattack.TableRobCommand, request.Turn, request.Yes)
+	return landlord.replyAction(self, reply, landlordattack.TableRobCommand, request.Turn, request.Yes)
 }
 
 // ProtocolHandlers 返回本游戏的客户端协议入口。
 func (landlord *comLandlord) ProtocolHandlers() map[uint32]any {
 	return map[uint32]any{
-		uint32(demopb.MsgId_C2S_LANDLORD_ENTER):    landlord.onEnter,
-		uint32(demopb.MsgId_C2S_LANDLORD_READY):    landlord.onReady,
-		uint32(demopb.MsgId_C2S_LANDLORD_CALL):     landlord.onCall,
-		uint32(demopb.MsgId_C2S_LANDLORD_ROB):      landlord.onRob,
-		uint32(demopb.MsgId_C2S_LANDLORD_PLAY):     landlord.onPlay,
-		uint32(demopb.MsgId_C2S_LANDLORD_SNAPSHOT): landlord.onSnapshot,
-		uint32(demopb.MsgId_C2S_LANDLORD_LEAVE):    landlord.onLeave,
-		uint32(demopb.MsgId_C2S_LANDLORD_TRUSTEE):  landlord.onTrustee,
+		uint32(demopb.MsgId_C2S_LANDLORD_CALL):    landlord.onCall,
+		uint32(demopb.MsgId_C2S_LANDLORD_ROB):     landlord.onRob,
+		uint32(demopb.MsgId_C2S_LANDLORD_PLAY):    landlord.onPlay,
+		uint32(demopb.MsgId_C2S_LANDLORD_TRUSTEE): landlord.onTrustee,
 	}
 }
 

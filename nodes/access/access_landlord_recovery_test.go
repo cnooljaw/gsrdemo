@@ -29,49 +29,56 @@ type landlordSavedResult struct {
 	} `json:"changes"`
 }
 
-func landlordProcessView(t *testing.T, client *accessClient, id demopb.MsgId, request proto.Message) *demopb.LandlordSnapshot {
+type landlordTestView struct {
+	*demopb.TableSnapshot
+	*demopb.LandlordSnapshot
+}
+
+func landlordProcessView(t *testing.T, client *accessClient, id demopb.MsgId, request proto.Message) landlordTestView {
 	t.Helper()
 	var expected demopb.MsgId
 	var response proto.Message
 	switch id {
-	case demopb.MsgId_C2S_LANDLORD_ENTER:
-		expected = demopb.MsgId_S2C_LANDLORD_ENTER
-		response = &demopb.LandlordEnterResponse{}
-	case demopb.MsgId_C2S_LANDLORD_READY, demopb.MsgId_C2S_LANDLORD_PLAY, demopb.MsgId_C2S_LANDLORD_CALL, demopb.MsgId_C2S_LANDLORD_ROB:
+	case demopb.MsgId_C2S_ENTER_TABLE:
+		expected = demopb.MsgId_S2C_ENTER_TABLE
+		response = &demopb.EnterTableResponse{}
+	case demopb.MsgId_C2S_READY_TABLE, demopb.MsgId_C2S_LANDLORD_PLAY, demopb.MsgId_C2S_LANDLORD_CALL, demopb.MsgId_C2S_LANDLORD_ROB:
 		expected = demopb.MsgId_S2C_ACTION_ACK
 		response = &demopb.ActionAck{}
-	case demopb.MsgId_C2S_LANDLORD_SNAPSHOT:
-		expected = demopb.MsgId_S2C_LANDLORD_SNAPSHOT
-		response = &demopb.LandlordSnapshotResponse{}
+	case demopb.MsgId_C2S_GET_TABLE_SNAPSHOT:
+		expected = demopb.MsgId_S2C_GET_TABLE_SNAPSHOT
+		response = &demopb.GetTableSnapshotResponse{}
 	default:
 		t.Fatal("unsupported landlord response")
 	}
 	accessProcessResponse(t, client, id, expected, request, response)
-	var view *demopb.LandlordSnapshot
+	var snapshot *demopb.TableSnapshot
 	if action, ok := response.(interface {
-		GetSnapshot() *demopb.LandlordSnapshot
+		GetSnapshot() *demopb.TableSnapshot
 	}); ok {
-		view = action.GetSnapshot()
+		snapshot = action.GetSnapshot()
 	} else {
-		var snapshot demopb.LandlordSnapshotResponse
-		accessProcessResponse(t, client, demopb.MsgId_C2S_LANDLORD_SNAPSHOT, demopb.MsgId_S2C_LANDLORD_SNAPSHOT, &demopb.LandlordSnapshotRequest{}, &snapshot)
-		view = snapshot.GetSnapshot()
+		var response demopb.GetTableSnapshotResponse
+		accessProcessResponse(t, client, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, demopb.MsgId_S2C_GET_TABLE_SNAPSHOT, &demopb.GetTableSnapshotRequest{}, &response)
+		snapshot = response.GetSnapshot()
 	}
-	if view == nil {
+	if snapshot.GetLandlord() == nil {
 		t.Fatal("missing landlord snapshot")
 	}
+	view := landlordTestView{snapshot, snapshot.GetLandlord()}
 	deadline := time.Now().Add(5 * time.Second)
 	for (view.GetPhase() == "calling" || view.GetPhase() == "robbing" || view.GetPhase() == "playing") && !view.GetCanAct() {
 		if time.Now().After(deadline) {
 			t.Fatal("landlord animation did not finish")
 		}
 		time.Sleep(50 * time.Millisecond)
-		var snapshot demopb.LandlordSnapshotResponse
-		accessProcessResponse(t, client, demopb.MsgId_C2S_LANDLORD_SNAPSHOT, demopb.MsgId_S2C_LANDLORD_SNAPSHOT, &demopb.LandlordSnapshotRequest{}, &snapshot)
-		view = snapshot.GetSnapshot()
-		if view == nil {
+		var response demopb.GetTableSnapshotResponse
+		accessProcessResponse(t, client, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, demopb.MsgId_S2C_GET_TABLE_SNAPSHOT, &demopb.GetTableSnapshotRequest{}, &response)
+		snapshot = response.GetSnapshot()
+		if snapshot.GetLandlord() == nil {
 			t.Fatal("missing landlord snapshot")
 		}
+		view = landlordTestView{snapshot, snapshot.GetLandlord()}
 	}
 	return view
 }
@@ -104,7 +111,7 @@ func landlordDemoRank(card int64) int64 {
 }
 
 // playAccessLandlordRound 完成叫抢后停止结算服，再由客户端出完牌或在最后一次领出前全部断开。
-func playAccessLandlordRound(t *testing.T, gates []string, players []accessDemoPlayer, settlement accessNodeProcess, allOffline bool) ([]*accessClient, *demopb.LandlordSnapshot) {
+func playAccessLandlordRound(t *testing.T, gates []string, players []accessDemoPlayer, settlement accessNodeProcess, allOffline bool) ([]*accessClient, landlordTestView) {
 	t.Helper()
 	clients := make([]*accessClient, 3)
 	bySeat := map[int64]*accessClient{}
@@ -117,7 +124,7 @@ func playAccessLandlordRound(t *testing.T, gates []string, players []accessDemoP
 		if login.UserId != player.id {
 			t.Fatal("landlord login identity changed")
 		}
-		view := landlordProcessView(t, client, demopb.MsgId_C2S_LANDLORD_ENTER, &demopb.LandlordEnterRequest{})
+		view := landlordProcessView(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "landlord"})
 		if room == "" {
 			room = view.TableId
 		}
@@ -126,16 +133,16 @@ func playAccessLandlordRound(t *testing.T, gates []string, players []accessDemoP
 		}
 		bySeat[view.Seat] = client
 	}
-	var view *demopb.LandlordSnapshot
+	var view landlordTestView
 	for _, client := range clients {
-		view = landlordProcessView(t, client, demopb.MsgId_C2S_LANDLORD_READY, &demopb.LandlordReadyRequest{})
+		view = landlordProcessView(t, client, demopb.MsgId_C2S_READY_TABLE, &demopb.ReadyTableRequest{})
 	}
 	// 错误玩家提交当前轮次也不能改变叫抢状态。
 	wrong := accessRequest(t, bySeat[(view.TurnSeat+1)%3], demopb.MsgId_C2S_LANDLORD_CALL, &demopb.LandlordCallRequest{Turn: view.Turn, Yes: true})
 	if wrong.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
 		t.Fatal("wrong user called landlord")
 	}
-	after := landlordProcessView(t, clients[0], demopb.MsgId_C2S_LANDLORD_SNAPSHOT, &demopb.LandlordSnapshotRequest{})
+	after := landlordProcessView(t, clients[0], demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, &demopb.GetTableSnapshotRequest{})
 	if after.Turn != view.Turn || after.Multiplier != view.Multiplier {
 		t.Fatal("illegal call changed bidding")
 	}
@@ -153,7 +160,7 @@ func playAccessLandlordRound(t *testing.T, gates []string, players []accessDemoP
 	waitAccessProcessListenerClosed(t, settlement.address)
 	for actions := 0; view.Phase == "playing" && actions < 400; actions++ {
 		client := bySeat[view.TurnSeat]
-		view = landlordProcessView(t, client, demopb.MsgId_C2S_LANDLORD_SNAPSHOT, &demopb.LandlordSnapshotRequest{})
+		view = landlordProcessView(t, client, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, &demopb.GetTableSnapshotRequest{})
 		if allOffline && len(view.LastCards) == 0 && len(view.Hand) == 1 {
 			for _, member := range clients {
 				if member != client {
@@ -332,7 +339,7 @@ func verifyLandlordRecovery(t *testing.T, ctx context.Context, gates []string, p
 		}
 		if scenario.capBalances {
 			for index, client := range clients {
-				view := landlordProcessView(t, client, demopb.MsgId_C2S_LANDLORD_SNAPSHOT, &demopb.LandlordSnapshotRequest{})
+				view := landlordProcessView(t, client, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, &demopb.GetTableSnapshotRequest{})
 				uid := players[index].id
 				change, balance := actual[uid], before[uid]
 				version := balance.version
@@ -349,7 +356,7 @@ func verifyLandlordRecovery(t *testing.T, ctx context.Context, gates []string, p
 		}
 		for _, client := range clients {
 			if !scenario.restartLandlord {
-				accessProcessResponse(t, client, demopb.MsgId_C2S_LANDLORD_LEAVE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LandlordLeaveRequest{}, &demopb.ActionAck{})
+				accessProcessResponse(t, client, demopb.MsgId_C2S_LEAVE_TABLE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveTableRequest{}, &demopb.ActionAck{})
 			}
 			_ = client.Close()
 		}

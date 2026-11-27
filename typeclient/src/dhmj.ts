@@ -1,10 +1,10 @@
 import { create, toBinary } from "@bufbuild/protobuf";
 import type { DemoClient } from "./client.js";
 import { DhmjScene, dhmjView, type DhmjView } from "./dhmj_state.js";
+import { enterTable, getTableSnapshot, leaveTable, readyTable } from "./table.js";
 import {
-  ActionAckSchema, DhmjDiscardRequestSchema, EnterTableRequestSchema, EnterTableResponseSchema,
-  LeaveTableRequestSchema, DhmjPassSelfRequestSchema, ReadyTableRequestSchema, DhmjRespondRequestSchema,
-  DhmjSelfWinRequestSchema, GetTableSnapshotRequestSchema, GetTableSnapshotResponseSchema, MsgId,
+  ActionAckSchema, DhmjDiscardRequestSchema, DhmjPassSelfRequestSchema, DhmjRespondRequestSchema,
+  DhmjSelfWinRequestSchema, MsgId,
 } from "./gen/demo/v1/game_pb.js";
 
 const claimHu = 6n;
@@ -36,16 +36,12 @@ export async function runDhmj(client: DemoClient, print: (event: string, value: 
   const scene = new DhmjScene(print);
   client.onDhmjPush = event => scene.accept(event);
   try {
-    const entry = await client.request(MsgId.C2S_ENTER_TABLE,
-      toBinary(EnterTableRequestSchema, create(EnterTableRequestSchema, { game: "dhmj" })), MsgId.S2C_ENTER_TABLE, EnterTableResponseSchema);
-    const entered = dhmjView(entry.snapshot);
+    const entered = dhmjView(await enterTable(client, "dhmj"));
     print("dhmj_enter", entered);
     scene.restore(entered);
 
     const recover = async () => {
-      const reply = await client.request(MsgId.C2S_GET_TABLE_SNAPSHOT,
-        toBinary(GetTableSnapshotRequestSchema, create(GetTableSnapshotRequestSchema)), MsgId.S2C_GET_TABLE_SNAPSHOT, GetTableSnapshotResponseSchema);
-      const view = dhmjView(reply.snapshot);
+      const view = dhmjView(await getTableSnapshot(client));
       print("dhmj_recover", { revision: view.revision, phase: view.phase });
       scene.restore(view);
     };
@@ -66,7 +62,7 @@ export async function runDhmj(client: DemoClient, print: (event: string, value: 
       if (view.phase === "waiting" && !readySent && !view.players.find(p => p.seat === view.seat)?.ready) {
         readySent = true;
         try {
-          await sendAction(MsgId.C2S_READY_TABLE, toBinary(ReadyTableRequestSchema, create(ReadyTableRequestSchema)));
+          await readyTable(client);
         } catch (error) {
           await recover();
           const current = scene.view!;
@@ -89,7 +85,7 @@ export async function runDhmj(client: DemoClient, print: (event: string, value: 
       }
       if (!await scene.wait(client.closed)) await recover();
     }
-    await sendAction(MsgId.C2S_LEAVE_TABLE, toBinary(LeaveTableRequestSchema, create(LeaveTableRequestSchema)));
+    await leaveTable(client);
     print("dhmj_leave", {});
   } finally {
     client.onDhmjPush = undefined;

@@ -88,21 +88,6 @@ enum MsgId {
   }];
 
   // 斗地主请求与响应。
-  C2S_LANDLORD_ENTER = 1101 [(gsr.protocol.v1.message_route) = {
-    payload_type: ".demo.v1.LandlordEnterRequest"
-    direction: DIRECTION_CLIENT_TO_SERVER
-    kind: KIND_REQUEST
-  }];
-  S2C_LANDLORD_ENTER = 1102 [(gsr.protocol.v1.message_route) = {
-    payload_type: ".demo.v1.LandlordEnterResponse"
-    direction: DIRECTION_SERVER_TO_CLIENT
-    kind: KIND_RESPONSE
-  }];
-  C2S_LANDLORD_READY = 1111 [(gsr.protocol.v1.message_route) = {
-    payload_type: ".demo.v1.LandlordReadyRequest"
-    direction: DIRECTION_CLIENT_TO_SERVER
-    kind: KIND_REQUEST
-  }];
   C2S_LANDLORD_CALL = 1171 [(gsr.protocol.v1.message_route) = {
     payload_type: ".demo.v1.LandlordCallRequest"
     direction: DIRECTION_CLIENT_TO_SERVER
@@ -120,21 +105,6 @@ enum MsgId {
   }];
   C2S_LANDLORD_TRUSTEE = 1201 [(gsr.protocol.v1.message_route) = {
     payload_type: ".demo.v1.LandlordTrusteeRequest"
-    direction: DIRECTION_CLIENT_TO_SERVER
-    kind: KIND_REQUEST
-  }];
-  C2S_LANDLORD_SNAPSHOT = 1131 [(gsr.protocol.v1.message_route) = {
-    payload_type: ".demo.v1.LandlordSnapshotRequest"
-    direction: DIRECTION_CLIENT_TO_SERVER
-    kind: KIND_REQUEST
-  }];
-  S2C_LANDLORD_SNAPSHOT = 1132 [(gsr.protocol.v1.message_route) = {
-    payload_type: ".demo.v1.LandlordSnapshotResponse"
-    direction: DIRECTION_SERVER_TO_CLIENT
-    kind: KIND_RESPONSE
-  }];
-  C2S_LANDLORD_LEAVE = 1141 [(gsr.protocol.v1.message_route) = {
-    payload_type: ".demo.v1.LandlordLeaveRequest"
     direction: DIRECTION_CLIENT_TO_SERVER
     kind: KIND_REQUEST
   }];
@@ -385,14 +355,6 @@ message Snapshot {
 }
 
 // 斗地主请求与响应。
-message LandlordEnterRequest {}
-
-message LandlordEnterResponse {
-  LandlordSnapshot snapshot = 1;
-}
-
-message LandlordReadyRequest {}
-
 message LandlordCallRequest {
   uint64 turn = 1;
   bool yes = 2;
@@ -413,20 +375,8 @@ message LandlordTrusteeRequest {
   bool enabled = 1;
 }
 
-message LandlordSnapshotRequest {}
-
-message LandlordSnapshotResponse {
-  LandlordSnapshot snapshot = 1;
-}
-
-message LandlordLeaveRequest {}
-
 // 斗地主快照与局末结算。
 message LandlordSnapshot {
-  string table_id = 1;
-  string phase = 2;
-  int64 seat = 3;
-  repeated LandlordPlayer players = 4;
   repeated int64 hand = 5;
   repeated int64 bottom = 6;
   repeated int64 last_cards = 7;
@@ -440,16 +390,12 @@ message LandlordSnapshot {
   int64 multiplier = 15;
   int64 candidate_seat = 16;
   int64 redeals = 17;
-  uint64 revision = 18;
   int64 server_ms = 19;
   int64 start_ms = 20;
   bool can_act = 21;
 }
 
-message LandlordPlayer {
-  uint64 user_id = 1;
-  int64 seat = 2;
-  bool ready = 3;
+message LandlordPlayerState {
   int64 remaining = 4;
   int64 call_choice = 5;
   int64 rob_choice = 6;
@@ -588,6 +534,7 @@ message TableSnapshot {
   uint64 revision = 5;
   oneof state {
     DhmjSnapshot dhmj = 6;
+    LandlordSnapshot landlord = 7;
   }
 }
 
@@ -595,6 +542,7 @@ message TablePlayer {
   uint64 user_id = 1;
   int64 seat = 2;
   bool ready = 3;
+  LandlordPlayerState landlord = 4;
 }
 
 message DhmjDiscardRequest {

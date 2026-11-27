@@ -1,10 +1,9 @@
 import { create, toBinary } from "@bufbuild/protobuf";
-import { DemoClient } from "./client.js";
+import type { DemoClient } from "./client.js";
+import { landlordView } from "./landlord_state.js";
+import { enterTable, getTableSnapshot, leaveTable, readyTable } from "./table.js";
 import {
-  LandlordEnterRequestSchema, LandlordReadyRequestSchema, LandlordPlayRequestSchema,
-  LandlordSnapshotRequestSchema, LandlordLeaveRequestSchema, LandlordEnterResponseSchema,
-  LandlordSnapshotResponseSchema, LandlordCallRequestSchema, LandlordRobRequestSchema,
-  ActionAckSchema, MsgId,
+  ActionAckSchema, LandlordCallRequestSchema, LandlordPlayRequestSchema, LandlordRobRequestSchema, MsgId,
 } from "./gen/demo/v1/game_pb.js";
 
 type Printer = (event: string, value: unknown) => void;
@@ -15,19 +14,12 @@ function rank(card: bigint): number {
 
 // 演示机器人由牌桌事件驱动；只在事件缺口或等待超时时恢复场景。
 export async function runLandlord(client: DemoClient, print: Printer): Promise<void> {
-  const entry = await client.request(MsgId.C2S_LANDLORD_ENTER,
-    toBinary(LandlordEnterRequestSchema, create(LandlordEnterRequestSchema)), MsgId.S2C_LANDLORD_ENTER, LandlordEnterResponseSchema);
-  if (!entry.snapshot) throw new Error("missing landlord snapshot");
-  client.setLandlord(entry.snapshot);
-  print("landlord_enter", entry.snapshot);
+  const entry = landlordView(await enterTable(client, "landlord"));
+  client.setLandlord(entry);
+  print("landlord_enter", entry);
   let lastAction = "";
   let lastReadyTurn: bigint | undefined;
-  const recover = async () => {
-    const response = await client.request(MsgId.C2S_LANDLORD_SNAPSHOT,
-      toBinary(LandlordSnapshotRequestSchema, create(LandlordSnapshotRequestSchema)), MsgId.S2C_LANDLORD_SNAPSHOT, LandlordSnapshotResponseSchema);
-    if (!response.snapshot) throw new Error("missing landlord snapshot");
-    client.setLandlord(response.snapshot);
-  };
+  const recover = async () => client.setLandlord(landlordView(await getTableSnapshot(client)));
   for (;;) {
     if (client.landlordNeedsSync) {
       await recover();
@@ -44,8 +36,7 @@ export async function runLandlord(client: DemoClient, print: Printer): Promise<v
       const turn = snapshot.turn;
       lastReadyTurn = turn;
       try {
-        await client.request(MsgId.C2S_LANDLORD_READY,
-          toBinary(LandlordReadyRequestSchema, create(LandlordReadyRequestSchema)), MsgId.S2C_ACTION_ACK, ActionAckSchema);
+        await readyTable(client);
       } catch (error) {
         await recover();
         const current = client.landlord;
@@ -93,8 +84,7 @@ export async function runLandlord(client: DemoClient, print: Printer): Promise<v
       await recover();
     }
   }
-  await client.request(MsgId.C2S_LANDLORD_LEAVE,
-    toBinary(LandlordLeaveRequestSchema, create(LandlordLeaveRequestSchema)), MsgId.S2C_ACTION_ACK, ActionAckSchema);
+  await leaveTable(client);
   client.leaveLandlord();
   print("landlord_leave", {});
 }

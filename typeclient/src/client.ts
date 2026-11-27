@@ -1,9 +1,9 @@
 import { create, fromBinary, toBinary, type DescMessage, type MessageShape } from "@bufbuild/protobuf";
 import { EnvelopeSchema, ErrorResponseSchema, MsgId as CommonMsgId, type Envelope } from "./gen/gsr/common/v1/common_pb.js";
-import { type LandlordSnapshot, BalancePushSchema, BalanceSchema, MsgId, SnapshotPushSchema, type Balance, type Snapshot,
+import { BalancePushSchema, BalanceSchema, MsgId, SnapshotPushSchema, type Balance, type Snapshot,
   LandlordSeatPushSchema, LandlordReadyPushSchema, LandlordDealPushSchema, LandlordBidPushSchema, LandlordPlayPushSchema, LandlordSettlementPushSchema, LandlordTrusteePushSchema, LandlordTurnPushSchema,
 } from "./gen/demo/v1/game_pb.js";
-import { applyLandlordEvent, type LandlordEvent } from "./landlord_state.js";
+import { applyLandlordEvent, type LandlordEvent, type LandlordView } from "./landlord_state.js";
 import { decodeDhmjEvent, type DhmjEvent } from "./dhmj_state.js";
 import { authenticatedFrame, completeClientHandshake, createClientHandshake, type ClientAuthenticator } from "./secure_auth.js";
 
@@ -21,7 +21,7 @@ export class DemoClient {
   private authenticator?: ClientAuthenticator;
   private handshake?: { resolve: (bytes: Uint8Array) => void; reject: (error: Error) => void };
   snapshot?: Snapshot;
-  landlord?: LandlordSnapshot;
+  landlord?: LandlordView;
   private landlordEvents: LandlordEvent[] = [];
   private landlordOverflow = false;
   private landlordDiscardedThrough = 0n;
@@ -138,7 +138,7 @@ export class DemoClient {
   }
 
   // 进入和恢复使用完整场景；保留同时在途的较新事件，按序接续。
-  setLandlord(snapshot: LandlordSnapshot): void {
+  setLandlord(snapshot: LandlordView): void {
     if (this.landlord?.tableId === snapshot.tableId && this.landlord.revision > snapshot.revision) return;
     if (this.landlord && this.landlord.tableId !== snapshot.tableId) this.landlordDiscardedThrough = 0n;
     this.landlord = snapshot;

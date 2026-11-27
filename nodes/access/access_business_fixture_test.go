@@ -164,7 +164,13 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 			return true, nil
 		}
 		if command == landlordattack.TableSnapshotCommand && service.scenario == "landlord-snapshot-order" {
-			return map[string]any{"table_id": "room", "turn": uint64(1)}, nil
+			return map[string]any{
+				"table_id": "room", "seat": int64(0), "phase": "playing", "turn": uint64(1), "revision": uint64(1),
+				"players": []any{
+					map[string]any{"user_id": args[0], "seat": int64(0), "ready": true, "remaining": int64(4)},
+					map[string]any{"user_id": uint64(9), "seat": int64(2), "ready": true, "trustee": true, "remaining": int64(2)},
+				},
+			}, nil
 		}
 	case dhmjrpc.ServiceName:
 		if len(args) < 2 {

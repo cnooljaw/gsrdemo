@@ -93,24 +93,6 @@ var MessageCatalogDemoV1Game = []catalog.Entry{
 		NewMessage: func() proto.Message { return &BalancePush{} },
 	},
 	{
-		ID:         uint32(MsgId_C2S_LANDLORD_ENTER),
-		Direction:  catalog.ClientToServer,
-		Kind:       catalog.Request,
-		NewMessage: func() proto.Message { return &LandlordEnterRequest{} },
-	},
-	{
-		ID:         uint32(MsgId_S2C_LANDLORD_ENTER),
-		Direction:  catalog.ServerToClient,
-		Kind:       catalog.Response,
-		NewMessage: func() proto.Message { return &LandlordEnterResponse{} },
-	},
-	{
-		ID:         uint32(MsgId_C2S_LANDLORD_READY),
-		Direction:  catalog.ClientToServer,
-		Kind:       catalog.Request,
-		NewMessage: func() proto.Message { return &LandlordReadyRequest{} },
-	},
-	{
 		ID:         uint32(MsgId_C2S_LANDLORD_CALL),
 		Direction:  catalog.ClientToServer,
 		Kind:       catalog.Request,
@@ -133,24 +115,6 @@ var MessageCatalogDemoV1Game = []catalog.Entry{
 		Direction:  catalog.ClientToServer,
 		Kind:       catalog.Request,
 		NewMessage: func() proto.Message { return &LandlordTrusteeRequest{} },
-	},
-	{
-		ID:         uint32(MsgId_C2S_LANDLORD_SNAPSHOT),
-		Direction:  catalog.ClientToServer,
-		Kind:       catalog.Request,
-		NewMessage: func() proto.Message { return &LandlordSnapshotRequest{} },
-	},
-	{
-		ID:         uint32(MsgId_S2C_LANDLORD_SNAPSHOT),
-		Direction:  catalog.ServerToClient,
-		Kind:       catalog.Response,
-		NewMessage: func() proto.Message { return &LandlordSnapshotResponse{} },
-	},
-	{
-		ID:         uint32(MsgId_C2S_LANDLORD_LEAVE),
-		Direction:  catalog.ClientToServer,
-		Kind:       catalog.Request,
-		NewMessage: func() proto.Message { return &LandlordLeaveRequest{} },
 	},
 	{
 		ID:         uint32(MsgId_S2C_LANDLORD_SEAT_PUSH),

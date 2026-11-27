@@ -66,36 +66,29 @@ func (game *attackGame) deal(deck []int64, first int, now time.Time) {
 	game.Turn++
 }
 
+func (player landlordPlayer) userID() uint64 { return player.UserID }
+
+func (game *attackGame) findSeat(uid uint64) (int, bool) {
+	return table.FindSeat(game.Players[:], uid, landlordPlayer.userID)
+}
+
 // member 校验当前可操作的连接。离桌后保留的座位用于重登和结算。
 func (game *attackGame) member(uid uint64, login string) (int, error) {
-	for i, p := range game.Players {
-		if p.UserID == uid && p.LoginID == login && uid != 0 && p.AccessNode != "" && p.AgentName != "" {
-			return i, nil
+	if seat, found := game.findSeat(uid); uid != 0 && found {
+		player := game.Players[seat]
+		if player.LoginID == login && player.AccessNode != "" && player.AgentName != "" {
+			return seat, nil
 		}
 	}
 	return -1, errLandlordStale
 }
 
 func (game *attackGame) join(uid uint64, login, node, agent, membership string) error {
-	seat := -1
-	for i, p := range game.Players {
-		if p.UserID == uid {
-			seat = i
-			break
-		}
+	seat, found := game.findSeat(uid)
+	if !found && game.Phase == "waiting" {
+		seat, found = game.findSeat(0)
 	}
-	if seat < 0 {
-		if game.Phase != "waiting" {
-			return errLandlordBusy
-		}
-		for i, p := range game.Players {
-			if p.UserID == 0 {
-				seat = i
-				break
-			}
-		}
-	}
-	if seat < 0 {
+	if !found {
 		return errLandlordBusy
 	}
 	player := &game.Players[seat]

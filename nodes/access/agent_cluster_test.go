@@ -53,8 +53,8 @@ func TestAccessMoleRequestsUseCurrentIdentityAndPush(t *testing.T) {
 	}
 }
 
-// TestAccessLandlordSnapshotResponseBeforePush 保护等待牌桌查询时发出的推送不会先于该次响应。
-func TestAccessLandlordSnapshotResponseBeforePush(t *testing.T) {
+// TestAccessSharedTableSnapshot 保护同一请求按当前桌选择快照、保留座位状态，且回包先于查询期间到达的推送。
+func TestAccessSharedTableSnapshot(t *testing.T) {
 	barrier := newAccessEntryBarrier()
 	gateAddress, backend, _ := startAccessBusinessFixture(t, "landlord-snapshot-order", barrier)
 	t.Cleanup(barrier.release)
@@ -63,10 +63,10 @@ func TestAccessLandlordSnapshotResponseBeforePush(t *testing.T) {
 		t.Fatal(response)
 	}
 	location := accessFixtureRPC(t, backend, 99).(map[string]any)
-	if response := accessRequest(t, client, demopb.MsgId_C2S_LANDLORD_ENTER, &demopb.LandlordEnterRequest{}); response.MsgId != uint32(demopb.MsgId_S2C_LANDLORD_ENTER) {
+	if response := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "landlord"}); response.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) {
 		t.Fatal(response)
 	}
-	payload, err := proto.Marshal(&commonv1.Envelope{MsgId: uint32(demopb.MsgId_C2S_LANDLORD_SNAPSHOT), RequestId: 2})
+	payload, err := proto.Marshal(&commonv1.Envelope{MsgId: uint32(demopb.MsgId_C2S_GET_TABLE_SNAPSHOT), RequestId: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,10 +77,10 @@ func TestAccessLandlordSnapshotResponseBeforePush(t *testing.T) {
 	accessFixtureRPC(t, backend, 98, uint64(accessagent.LandlordPlayPushCommand), location["login_id"], map[string]any{"table_id": "room", "revision": uint64(2), "user_id": uint64(7), "turn": uint64(2)})
 	barrier.release()
 	response, push := readAccessEnvelope(t, client), readAccessEnvelope(t, client)
-	if response.RequestId != 2 || response.MsgId != uint32(demopb.MsgId_S2C_LANDLORD_SNAPSHOT) || push.RequestId != 0 || push.MsgId != uint32(demopb.MsgId_S2C_LANDLORD_PLAY_PUSH) {
+	if response.RequestId != 2 || response.MsgId != uint32(demopb.MsgId_S2C_GET_TABLE_SNAPSHOT) || push.RequestId != 0 || push.MsgId != uint32(demopb.MsgId_S2C_LANDLORD_PLAY_PUSH) {
 		t.Fatalf("消息顺序错误: response=%v push=%v", response, push)
 	}
-	var old demopb.LandlordSnapshotResponse
+	var old demopb.GetTableSnapshotResponse
 	var newer demopb.LandlordPlayPush
 	if err := proto.Unmarshal(response.Payload, &old); err != nil {
 		t.Fatal(err)
@@ -88,8 +88,25 @@ func TestAccessLandlordSnapshotResponseBeforePush(t *testing.T) {
 	if err := proto.Unmarshal(push.Payload, &newer); err != nil {
 		t.Fatal(err)
 	}
-	if old.GetSnapshot().GetTurn() != 1 || newer.GetTurn() != 2 {
+	snapshot := old.GetSnapshot()
+	if snapshot.GetTableId() != "room" || snapshot.GetRevision() != 1 || snapshot.GetLandlord().GetTurn() != 1 || newer.GetTurn() != 2 {
 		t.Fatalf("快照轮次错误: response=%v push=%v", &old, &newer)
+	}
+	players := snapshot.GetPlayers()
+	if len(players) != 2 || players[0].GetLandlord().GetRemaining() != 4 ||
+		players[1].GetSeat() != 2 || !players[1].GetReady() || !players[1].GetLandlord().GetTrustee() || players[1].GetLandlord().GetRemaining() != 2 {
+		t.Fatalf("斗地主快照没有保留对应座位的玩法状态：%v", players)
+	}
+	dhmj := &demopb.EnterTableRequest{Game: "dhmj"}
+	if got := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, dhmj); got.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
+		t.Fatalf("尚在斗地主桌时可以进入麻将：%v", got)
+	}
+	accessProcessResponse(t, client, demopb.MsgId_C2S_LEAVE_TABLE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveTableRequest{}, &demopb.ActionAck{})
+	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, dhmj, &demopb.EnterTableResponse{})
+	var current demopb.GetTableSnapshotResponse
+	accessProcessResponse(t, client, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, demopb.MsgId_S2C_GET_TABLE_SNAPSHOT, &demopb.GetTableSnapshotRequest{}, &current)
+	if current.GetSnapshot().GetTableId() != "dhmj-1" || current.GetSnapshot().GetDhmj() == nil {
+		t.Fatalf("切换后未按当前麻将桌取快照：%v", &current)
 	}
 }
 

@@ -1,8 +1,24 @@
-import { create } from "@bufbuild/protobuf";
 import {
-  LandlordPlayerSchema, type LandlordSnapshot, type LandlordSeatPush, type LandlordReadyPush,
+  type LandlordPlayerState, type LandlordSnapshot, type TableSnapshot, type TablePlayer, type LandlordSeatPush, type LandlordReadyPush,
   type LandlordDealPush, type LandlordBidPush, type LandlordPlayPush, type LandlordSettlementPush, type LandlordTrusteePush, type LandlordTurnPush,
 } from "./gen/demo/v1/game_pb.js";
+
+type LandlordPlayer = Pick<TablePlayer, "userId" | "seat" | "ready"> & Omit<LandlordPlayerState, "$typeName">;
+
+export type LandlordView = LandlordSnapshot & Pick<TableSnapshot, "tableId" | "seat" | "phase" | "revision"> & {
+  players: LandlordPlayer[];
+};
+
+export function landlordView(snapshot: TableSnapshot | undefined): LandlordView {
+  if (snapshot?.state.case !== "landlord") throw new Error("缺少斗地主桌快照");
+  const { tableId, seat, phase, revision } = snapshot;
+  const players = snapshot.players.map(({ userId, seat, ready, landlord }) => {
+    if (!landlord) throw new Error("缺少斗地主座位状态");
+    const { remaining, callChoice, robChoice, trustee } = landlord;
+    return { userId, seat, ready, remaining, callChoice, robChoice, trustee };
+  });
+  return { ...snapshot.state.value, tableId, seat, phase, revision, players };
+}
 
 export type LandlordEvent =
   | { kind: "seat"; value: LandlordSeatPush }
@@ -15,7 +31,7 @@ export type LandlordEvent =
   | { kind: "turn"; value: LandlordTurnPush };
 
 // 只应用已按牌桌和序号排序的事件；手牌只存在于本人场景中。
-export function applyLandlordEvent(view: LandlordSnapshot, event: LandlordEvent): void {
+export function applyLandlordEvent(view: LandlordView, event: LandlordEvent): void {
   const value = event.value;
   switch (event.kind) {
     case "seat": {
@@ -26,7 +42,10 @@ export function applyLandlordEvent(view: LandlordSnapshot, event: LandlordEvent)
         old.ready = event.value.ready;
       } else {
         view.players = view.players.filter(player => player.seat !== event.value.seat);
-        view.players.push(create(LandlordPlayerSchema, { userId: event.value.userId, seat: event.value.seat, ready: event.value.ready }));
+        view.players.push({
+          userId: event.value.userId, seat: event.value.seat, ready: event.value.ready,
+          remaining: 0n, callChoice: 0n, robChoice: 0n, trustee: false,
+        });
       }
       break;
     }

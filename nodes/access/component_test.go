@@ -21,20 +21,23 @@ import (
 func TestAgentRequiresLoginBeforeGame(t *testing.T) {
 	deps := componentDependencies{Identity: func() agentIdentity { return agentIdentity{} }, AllowEnter: func(string) error { return errLoginRequired }}
 	mole, landlord := newComMole(deps), newComLandlord(deps)
+	agent := &agent{games: []gameComponent{mole, landlord}}
 	calls := []func() error{
 		func() error { return mole.onEnter(nil, protocol.Context{}, &demopb.EnterRequest{}) },
 		func() error { return mole.onHit(nil, protocol.Context{}, &demopb.HitRequest{}) },
 		func() error { return mole.onSnapshot(nil, protocol.Context{}, &demopb.SnapshotRequest{}) },
 		func() error { return mole.onLeave(nil, protocol.Context{}, &demopb.LeaveRequest{}) },
-		func() error { return landlord.onEnter(nil, protocol.Context{}, &demopb.LandlordEnterRequest{}) },
-		func() error { return landlord.onReady(nil, protocol.Context{}, &demopb.LandlordReadyRequest{}) },
+		func() error {
+			return agent.onEnterTable(nil, protocol.Context{}, &demopb.EnterTableRequest{Game: "landlord"})
+		},
+		func() error { return agent.onReadyTable(nil, protocol.Context{}, &demopb.ReadyTableRequest{}) },
 		func() error { return landlord.onCall(nil, protocol.Context{}, &demopb.LandlordCallRequest{}) },
 		func() error { return landlord.onRob(nil, protocol.Context{}, &demopb.LandlordRobRequest{}) },
 		func() error { return landlord.onPlay(nil, protocol.Context{}, &demopb.LandlordPlayRequest{}) },
 		func() error {
-			return landlord.onSnapshot(nil, protocol.Context{}, &demopb.LandlordSnapshotRequest{})
+			return agent.onGetTableSnapshot(nil, protocol.Context{}, &demopb.GetTableSnapshotRequest{})
 		},
-		func() error { return landlord.onLeave(nil, protocol.Context{}, &demopb.LandlordLeaveRequest{}) },
+		func() error { return agent.onLeaveTable(nil, protocol.Context{}, &demopb.LeaveTableRequest{}) },
 	}
 	for index, call := range calls {
 		if err := call(); !errors.Is(err, errLoginRequired) {
@@ -116,8 +119,8 @@ func TestLandlordEnterDiscardsMissingTableByID(t *testing.T) {
 			return step.result, step.err
 		},
 	})
-	response, err := componentRequest(t, game, demopb.MsgId_C2S_LANDLORD_ENTER)
-	if err != nil || response.MsgId != uint32(demopb.MsgId_S2C_LANDLORD_ENTER) || calls != len(steps) ||
+	response, err := componentRequest(t, game, demopb.MsgId_C2S_ENTER_TABLE)
+	if err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) || calls != len(steps) ||
 		game.tableID != "table-b" || game.tableService != "service-b" {
 		t.Fatalf("未成功切到新桌：%v %v，调用次数 %d", response, err, calls)
 	}
@@ -147,14 +150,14 @@ func TestLandlordLeaveClearsMissingRoom(t *testing.T) {
 		runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.stale_login", "当前登录无效"),
 	} {
 		callErr = failure
-		response, err := componentRequest(t, game, demopb.MsgId_C2S_LANDLORD_LEAVE)
+		response, err := componentRequest(t, game, demopb.MsgId_C2S_LEAVE_TABLE)
 		if !errors.Is(err, failure) || !game.Entered() || !errors.Is(agent.allowEnter("mole"), errEnterRequired) ||
 			response.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
 			t.Fatalf("离开未确认却解除互斥：%v %v", response, err)
 		}
 	}
 	callErr = runtime.ErrServiceNotFound
-	response, err := componentRequest(t, game, demopb.MsgId_C2S_LANDLORD_LEAVE)
+	response, err := componentRequest(t, game, demopb.MsgId_C2S_LEAVE_TABLE)
 	if err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ACTION_ACK) || response.RequestId != 1 ||
 		game.Entered() || agent.allowEnter("mole") != nil || calls != 4 {
 		t.Fatalf("原牌桌已回收却无法切换游戏：%v %v，调用次数 %d", response, err, calls)
@@ -169,7 +172,7 @@ func TestGameSnapshotRepliesMatchCurrentRoute(t *testing.T) {
 		response demopb.MsgId
 	}{
 		{"mole snapshot", demopb.MsgId_C2S_SNAPSHOT, demopb.MsgId_S2C_SNAPSHOT},
-		{"landlord snapshot", demopb.MsgId_C2S_LANDLORD_SNAPSHOT, demopb.MsgId_S2C_LANDLORD_SNAPSHOT},
+		{"landlord snapshot", demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, demopb.MsgId_S2C_GET_TABLE_SNAPSHOT},
 	} {
 		t.Run(request.name, func(t *testing.T) {
 			for _, route := range []string{"other-room", "current-room"} {
@@ -215,7 +218,7 @@ func TestGameSnapshotRepliesMatchCurrentRoute(t *testing.T) {
 
 // TestLandlordActionsRequireConfirmation 保护桌内操作只有明确成功才能返回成功响应。
 func TestLandlordActionsRequireConfirmation(t *testing.T) {
-	for _, id := range []demopb.MsgId{demopb.MsgId_C2S_LANDLORD_READY, demopb.MsgId_C2S_LANDLORD_PLAY, demopb.MsgId_C2S_LANDLORD_CALL, demopb.MsgId_C2S_LANDLORD_ROB, demopb.MsgId_C2S_LANDLORD_TRUSTEE, demopb.MsgId_C2S_LANDLORD_LEAVE} {
+	for _, id := range []demopb.MsgId{demopb.MsgId_C2S_READY_TABLE, demopb.MsgId_C2S_LANDLORD_PLAY, demopb.MsgId_C2S_LANDLORD_CALL, demopb.MsgId_C2S_LANDLORD_ROB, demopb.MsgId_C2S_LANDLORD_TRUSTEE, demopb.MsgId_C2S_LEAVE_TABLE} {
 		for _, value := range []any{true, false, "invalid"} {
 			landlord := newComLandlord(componentDependencies{
 				Identity: func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} },
@@ -242,7 +245,17 @@ func TestLandlordActionsRequireConfirmation(t *testing.T) {
 // componentRequest 通过真实协议分发器调用组件，并读取唯一的成功或错误响应。
 func componentRequest(t *testing.T, game gameComponent, id demopb.MsgId) (*commonv1.Envelope, error) {
 	t.Helper()
-	return requestWithHandlers(t, game.ProtocolHandlers(), id, nil)
+	handlers := game.ProtocolHandlers()
+	var request proto.Message
+	switch id {
+	case demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_C2S_READY_TABLE, demopb.MsgId_C2S_LEAVE_TABLE, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT:
+		agent := &agent{games: []gameComponent{game}, session: agentSession{userID: 7}}
+		handlers = agent.tableProtocolHandlers()
+		if id == demopb.MsgId_C2S_ENTER_TABLE {
+			request = &demopb.EnterTableRequest{Game: game.Name()}
+		}
+	}
+	return requestWithHandlers(t, handlers, id, request)
 }
 
 func requestWithHandlers(t *testing.T, handlers map[uint32]any, id demopb.MsgId, request proto.Message) (*commonv1.Envelope, error) {
@@ -331,7 +344,7 @@ func TestGameReadsCurrentIdentity(t *testing.T) {
 			mole.tableID, landlord.tableID, landlord.tableService = "mole-room", "landlord-room", "landlord-service"
 			snapshot := func() error { return mole.onSnapshot(nil, protocol.Context{}, &demopb.SnapshotRequest{}) }
 			if name == "landlord" {
-				snapshot = func() error { return landlord.onSnapshot(nil, protocol.Context{}, &demopb.LandlordSnapshotRequest{}) }
+				snapshot = func() error { _, err := landlord.TableSnapshot(nil); return err }
 			}
 			if err := snapshot(); !errors.Is(err, errLoginRequired) {
 				t.Fatal(err)

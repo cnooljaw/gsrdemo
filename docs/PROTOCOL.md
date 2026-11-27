@@ -36,16 +36,16 @@
 
 ### 1.3 公共桌协议
 
-[Access Agent](../nodes/access/agent_table.go) 统一接收桌生命周期请求。当前开放 `game="dhmj"`。入桌按 `game` 找组件，后续请求按连接已进入的桌路由分发。
+[Access Agent](../nodes/access/agent_table.go) 统一接收桌生命周期请求。当前开放 `game="landlord"` 和 `game="dhmj"`。入桌按 `game` 找组件，后续请求按连接已进入的桌路由分发。
 
 | 操作 | 请求 ID → 响应 ID | 请求字段 | 成功响应 |
 | --- | --- | --- | --- |
 | `EnterTable` | 1301 → 1302 | `game string` | `EnterTableResponse.snapshot`，加入随机桌或恢复原座 |
-| `ReadyTable` | 1311 → 1005 | 空 | `ActionAck`，当前桌确认准备 |
+| `ReadyTable` | 1311 → 1005 | 空 | `ActionAck`，当前桌确认准备。准备和开局状态由事件通知 |
 | `GetTableSnapshot` | 1321 → 1322 | 空 | `GetTableSnapshotResponse.snapshot`，恢复当前可见场景 |
 | `LeaveTable` | 1331 → 1005 | 空 | `ActionAck`，当前桌确认离开并清理本连接路由 |
 
-`TableSnapshot` 包含 `table_id`、本人 `seat`、`phase`、在座 `players` 和事件 `revision`。每个玩家包含 `user_id`、`seat` 和 `ready`。玩法场景通过 `oneof state` 返回，麻将为 `dhmj DhmjSnapshot`。
+`TableSnapshot` 包含 `table_id`、本人 `seat`、`phase`、在座 `players` 和事件 `revision`。每个玩家包含 `user_id`、`seat` 和 `ready`。玩法场景通过 `oneof state` 返回，斗地主为 `landlord LandlordSnapshot`，麻将为 `dhmj DhmjSnapshot`。
 
 ### 1.4 地鼠协议
 
@@ -78,18 +78,14 @@ Enter 返回当前余额基线；即时 Hit 的 silver 可不含 confirmed。acc
 
 ### 1.5 斗地主协议
 
-处理入口：[comLandlord](../nodes/access/comlandlord.go)。下表的快照均为本人可见的 `LandlordSnapshot`。
+入桌、准备、离桌和快照使用[公共桌协议](#13-公共桌协议)。[comLandlord](../nodes/access/comlandlord.go) 按目录返回的 ServiceName 直呼牌桌。
 
 | 接口 | 请求 ID → 响应 ID | 请求字段 | 当前成功响应 |
 | --- | --- | --- | --- |
-| Enter | 1101 → 1102 | 空 | `snapshot`；随机入桌或重登回原桌 |
-| Ready | 1111 → 1005 | 空 | `ActionAck`；准备、发牌通过事件通知 |
 | Call | 1171 → 1005 | `turn uint64`、`yes bool` | `ActionAck`；叫/不叫结果广播全桌 |
 | Rob | 1181 → 1005 | `turn uint64`、`yes bool` | `ActionAck`；抢/不抢结果广播全桌 |
 | Play | 1121 → 1005 | `turn uint64`、`cards int64[]` | `ActionAck`；空 cards 表示不出，出牌事件广播全桌 |
 | Trustee | 1201 → 1005 | `enabled bool` | `ActionAck`；本人开启或取消托管，状态由事件广播 |
-| Snapshot | 1131 → 1132 | 空 | `snapshot`，当前阶段与本人手牌 |
-| Leave | 1141 → 1005 | 空 | `ActionAck`；牌桌已接纳离开且接入已清除桌路由，目录可稍后回收 |
 
 事件均带 `table_id` 和牌桌内递增的 `revision`，普通事件包括操作本人；具体字段以 [game.proto](../nodes/access/proto/demo/v1/game.proto) 为准。
 
@@ -106,10 +102,10 @@ Enter 返回当前余额基线；即时 Hit 的 silver 可不含 confirmed。acc
 
 | 快照字段组 | 字段与类型 | 含义 |
 | --- | --- | --- |
-| 标识与阶段 | `table_id string`、`phase string` | phase 为 waiting/calling/robbing/playing/finished |
-| 座位 | `seat/turn_seat/last_seat/landlord_seat/candidate_seat/winner_seat int64` | 座位从 0 开始；未确定的地主/候选/胜方为 -1，last_seat 无值时也为 -1 |
-| 轮次与时间 | `turn uint64`、`deadline_ms/start_ms/server_ms int64`、`can_act bool`、`redeals int64`、`revision uint64` | turn 用于操作校验，revision 为事件基线；动画等待时 can_act=false、start_ms 为预计开放时间；开放后 deadline_ms 为人工截止或托管自动执行时间；无对应时间点时为 0 |
-| 玩家 | `players[]`：`user_id uint64`、`seat/remaining/call_choice/rob_choice int64`、`ready/trustee bool` | 不暴露他人手牌；choice 为 0 未决定、-1 否、1 是 |
+| 阶段 | `TableSnapshot.phase string` | waiting/calling/robbing/playing/finished |
+| 座位 | `turn_seat/last_seat/landlord_seat/candidate_seat/winner_seat int64` | 座位从 0 开始；未确定的地主/候选/胜方为 -1，last_seat 无值时也为 -1 |
+| 轮次与时间 | `turn uint64`、`deadline_ms/start_ms/server_ms int64`、`can_act bool`、`redeals int64` | turn 用于操作校验；动画等待时 can_act=false、start_ms 为预计开放时间；开放后 deadline_ms 为人工截止或托管自动执行时间；无对应时间点时为 0 |
+| 玩家状态 | `TableSnapshot.players[].landlord` 含 `remaining/call_choice/rob_choice int64`、`trustee bool` | 按对应座位返回。choice 为 0 未决定、-1 否、1 是 |
 | 牌面 | `hand/bottom/last_cards int64[]` | hand 仅本人手牌；bottom 确定地主后公开；last_cards 为上一手牌 |
 | 倍率 | `multiplier int64` | 全桌统一倍率 |
 | 结算 | 可选 `settlement LandlordSettlement` | 无本局结算操作时不携带 |
@@ -117,9 +113,9 @@ Enter 返回当前余额基线；即时 Hit 的 silver 可不含 confirmed。acc
 
 牌编码为四种花色的 `0x01..0x0d`、`0x11..0x1d`、`0x21..0x2d`、`0x31..0x3d`，加小王 `0x4e`、大王 `0x4f`；比较顺序为 3..K、A、2、小王、大王。每张牌使用实际不重复编码。具体牌型、叫抢和超时规则见[斗地主设计](DESIGN.md#6-斗地主牌桌与局末结算)与 [cards.go](../nodes/landlord/cards.go)。
 
-进行中 Leave 只断开推送并保留牌位，超时动作继续。出牌事件先通知动作；局末结算确认后单独发送 Settlement，主动 Snapshot 仍可能读到 pending，其默认零余额不代表已确认余额。成功响应表示牌桌已执行动作，不表示广播一定送达；失败、断线或超时可能结果未知，不盲目重复出牌。
+进行中 `LeaveTable` 只断开推送并保留牌位，超时动作继续。出牌事件先通知动作；局末结算确认后单独发送 Settlement，主动 `GetTableSnapshot` 仍可能读到 pending，其默认零余额不代表已确认余额。成功响应表示牌桌已执行动作，不表示广播一定送达；失败、断线或超时可能结果未知，不盲目重复出牌。
 
-客户端以 Enter/Snapshot 的 revision 建立基线，对同桌事件按序应用，忽略已包含的旧事件，发现缺口请求 Snapshot；同一事件序号对每名在线玩家均有对应消息，发牌和结算的内容按本人生成。缓冲过多事件、场景不一致或等待预计更新超时也可恢复场景；最后一条事件丢失不能单靠序号发现。TS 演示客户端按事件驱动，恢复时最多保留 128 条在途事件。计时由牌桌服务器判定：发牌后等待 3 秒、首次或重新领出前等待 0.5 秒，客户端须等 Turn 推送或快照显示 `can_act=true` 才提交操作；托管玩家仍不能手动操作。客户端以服务器时间点与 `server_ms` 的差值及本地单调经过时间估计恢复等待，不依赖本机日历时间。`turn` 仍只用于操作校验，不充当事件序号。
+客户端以 `EnterTable` 或 `GetTableSnapshot` 返回的 revision 建立基线，对同桌事件按序应用，忽略已包含的旧事件，发现缺口请求快照；同一事件序号对每名在线玩家均有对应消息，发牌和结算的内容按本人生成。缓冲过多事件、场景不一致或等待预计更新超时也可恢复场景；最后一条事件丢失不能单靠序号发现。TS 演示客户端按事件驱动，恢复时最多保留 128 条在途事件。计时由牌桌服务器判定：发牌后等待 3 秒、首次或重新领出前等待 0.5 秒，客户端须等 Turn 推送或快照显示 `can_act=true` 才提交操作；托管玩家仍不能手动操作。客户端以服务器时间点与 `server_ms` 的差值及本地单调经过时间估计恢复等待，不依赖本机日历时间。`turn` 仍只用于操作校验，不充当事件序号。
 
 ### 1.6 定海麻将协议
 
@@ -264,7 +260,7 @@ Node 为 `landlord`，表中的跨节点请求由 access Agent 使用 Call 发�
 | `ServiceName` | `TableSnapshotCommand` | 4 | `U, L` | 本人桌快照 |
 | `ServiceName` | `TableLeaveCommand` | 5 | `U, L` | 本桌接纳离开或已无该用户时返回 true。局中离开会开启托管并保留座位。同一用户在桌但 LoginID 不匹配时返回 stale_login。收到 true 或原牌桌明确不存在时，Agent 清路由并返回 C/S `ActionAck`。回收边界见[设计](DESIGN.md#63-重试清理与恢复) |
 
-快照 map 与 C/S LandlordSnapshot 字段对应。access 核对 Join、Snapshot 回包的 `table_id`，并将 Ready、Call、Rob、Play、Trustee、Leave 的 `true` 转为 `ActionAck`。异常回包走[非法回包流程](DESIGN.md#33-失败替换与断线)。Join 超时可能已加入，只有明确目标不存在、已关闭或已崩溃才走 Discard 并重新选桌。目录和牌桌之间的本地消息见[节点内协作](#29-节点内协作)。
+Access 核对 Join、Snapshot 回包的 `table_id`，将快照 map 转成公共 `TableSnapshot` 及对应的斗地主字段。Ready、Call、Rob、Play、Trustee、Leave 的 `true` 转为 `ActionAck`。异常回包走[非法回包流程](DESIGN.md#33-失败替换与断线)。Join 超时可能已加入，只有明确目标不存在、已关闭或已崩溃才走 Discard 并重新选桌。目录和牌桌之间的本地消息见[节点内协作](#29-节点内协作)。
 
 Join 失败仍可能伴随旧成员回收的更新推送；该推送不代表本次进入成功，Call 继续返回原错误。成功 Join 广播入座事件，回收通知规则见[设计](DESIGN.md#63-重试清理与恢复)。
 
@@ -521,10 +517,10 @@ MoleService 归批后，向 Submission 本地 Send submissionBatchCommand（原�
 ### 3.4 斗地主一局与三人结算
 
 ```text
-C2S_LANDLORD_ENTER（1101）→ Call landlord.ResolveCommand
+EnterTable(game="landlord") → Call landlord.ResolveCommand
   → 用返回的 service_name Call landlordattack.TableJoinCommand
-  → 牌桌核对 Online 和本地成员实例 → S2C_LANDLORD_ENTER（1102）返回本人快照
-C2S_LANDLORD_READY（1111）→ Call landlordattack.TableReadyCommand
+  → 牌桌核对 Online 和本地成员实例 → EnterTableResponse 返回本人快照
+ReadyTable → Call landlordattack.TableReadyCommand
   → 牌桌 Call settlementread.GetBalanceCommand 做准入，广播准备，全员就绪时发牌
   ← S2C_ACTION_ACK（1005）
 

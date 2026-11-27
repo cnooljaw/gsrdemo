@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -22,6 +23,19 @@ func clientMessage(value any, message proto.Message) error {
 		return errInvalidBackendReply
 	}
 	return nil
+}
+
+// tableSnapshotFields 拆出公共桌信息，游戏字段随 Protobuf oneof 返回。
+func tableSnapshotFields(fields map[string]any, game string) (header, detail map[string]any) {
+	detail = maps.Clone(fields)
+	header = map[string]any{game: detail}
+	for _, key := range []string{"table_id", "seat", "phase", "players", "revision"} {
+		if value, ok := detail[key]; ok {
+			header[key] = value
+			delete(detail, key)
+		}
+	}
+	return header, detail
 }
 
 func clientSnapshot(value any) (*demopb.Snapshot, error) {

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"maps"
-
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/protocol"
 	"github.com/cnooljaw/gsr/runtime"
@@ -261,14 +259,7 @@ func dhmjSnapshot(value any, userID uint64) (*demopb.TableSnapshot, error) {
 	if !ok || !hasSeat || seat < 0 || seat >= 4 {
 		return nil, errInvalidBackendReply
 	}
-	detail := maps.Clone(fields)
-	header := map[string]any{"dhmj": detail}
-	for _, key := range []string{"table_id", "seat", "phase", "players", "revision"} {
-		if value, exists := detail[key]; exists {
-			header[key] = value
-			delete(detail, key)
-		}
-	}
+	header, detail := tableSnapshotFields(fields, "dhmj")
 	// Cluster 使用每个座位一个牌列表，Protobuf 用消息包住每组牌。
 	if fields["phase"] == "playing" || fields["phase"] == "finished" {
 		lists, ok := fields["discards"].([]any)
