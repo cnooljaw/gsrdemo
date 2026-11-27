@@ -145,13 +145,13 @@ func TestReservationExpiryPreservesGameAndPendingSettlement(t *testing.T) {
 			if _, err := directory.handleResolve(nil, 1, "new-login"); err != nil {
 				t.Fatal(err)
 			}
-			directory.tables[service.game.Name].Pending[1] = time.Now().Add(-time.Second)
+			directory.tables[service.game.tableID].Pending[1] = time.Now().Add(-time.Second)
 			before := service.game.view(1)
 			self := &tableCleanupContext{directory: directory}
 			if err := service.handleTick(self); err != nil {
 				t.Fatal(err)
 			}
-			if self.exited || self.releaseCalls != 0 || !reflect.DeepEqual(before, service.game.view(1)) || directory.routes[1] != original || directory.tables[service.game.Name].Count != 3 {
+			if self.exited || self.releaseCalls != 0 || !reflect.DeepEqual(before, service.game.view(1)) || directory.routes[1] != original || directory.tables[service.game.tableID].Count != 3 {
 				t.Fatal("过期回收改变了真实成员、手牌或原目录")
 			}
 			if phase == "finished" && !service.settlement.pending() {

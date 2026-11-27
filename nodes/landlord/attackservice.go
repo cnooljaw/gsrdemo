@@ -11,21 +11,22 @@ import (
 	"github.com/cnooljaw/gsr/runtime"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 	"github.com/cnooljaw/gsrdemo/common/rpc/settlementread"
+	"github.com/cnooljaw/gsrdemo/common/table"
 )
 
 // 每桌独立实例使用目录返回的名称；恢复实例不注册远程名称。
 //
 //rpc:service landlordattack public
 const (
-	roomJoinCommand     runtime.CommandID = 1
-	roomReadyCommand    runtime.CommandID = 2
-	roomPlayCommand     runtime.CommandID = 3
-	roomSnapshotCommand runtime.CommandID = 4
-	roomLeaveCommand    runtime.CommandID = 5
-	roomBidCommand      runtime.CommandID = 6
-	roomRobCommand      runtime.CommandID = 7
-	roomTickCommand     runtime.CommandID = 8
-	roomTrusteeCommand  runtime.CommandID = 9
+	tableJoinCommand     runtime.CommandID = 1
+	tableReadyCommand    runtime.CommandID = 2
+	tablePlayCommand     runtime.CommandID = 3
+	tableSnapshotCommand runtime.CommandID = 4
+	tableLeaveCommand    runtime.CommandID = 5
+	tableBidCommand      runtime.CommandID = 6
+	tableRobCommand      runtime.CommandID = 7
+	tableTickCommand     runtime.CommandID = 8
+	tableTrusteeCommand  runtime.CommandID = 9
 )
 
 const releaseRetryDelay = time.Second
@@ -44,29 +45,29 @@ type attackService struct {
 
 var _ gsr.Service = (*attackService)(nil)
 
-func newAttackService(name string, journal landlordJournal, pending *landlordOperation, settlementNode cluster.NodeID) *attackService {
+func newAttackService(tableID table.ID, journal landlordJournal, pending *landlordOperation, settlementNode cluster.NodeID) *attackService {
 	service := &attackService{
-		game:       newAttackGame(name),
+		game:       newAttackGame(tableID),
 		settlement: roundSettlement{journal: journal, operation: pending, node: settlementNode},
 		recovery:   pending != nil,
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
-		roomJoinCommand:     service.handleJoin,
-		roomReadyCommand:    service.handleReady,
-		roomPlayCommand:     service.handlePlay,
-		roomBidCommand:      service.handleCallLandlord,
-		roomRobCommand:      service.handleRobLandlord,
-		roomSnapshotCommand: service.handleSnapshot,
-		roomLeaveCommand:    service.handleLeave,
-		roomTickCommand:     service.handleTick,
-		roomTrusteeCommand:  service.handleTrustee,
+		tableJoinCommand:     service.handleJoin,
+		tableReadyCommand:    service.handleReady,
+		tablePlayCommand:     service.handlePlay,
+		tableBidCommand:      service.handleCallLandlord,
+		tableRobCommand:      service.handleRobLandlord,
+		tableSnapshotCommand: service.handleSnapshot,
+		tableLeaveCommand:    service.handleLeave,
+		tableTickCommand:     service.handleTick,
+		tableTrusteeCommand:  service.handleTrustee,
 	})
 	return service
 }
 
 func (service *attackService) OnStart(ctx context.Context, self gsr.ServiceContext) error {
 	if !service.recovery {
-		if err := self.Node().RegisterService(cluster.ServiceName(service.game.Name), self.Self()); err != nil {
+		if err := self.Node().RegisterService(tableServiceName(service.game.tableID), self.Self()); err != nil {
 			return err
 		}
 	}
@@ -150,7 +151,7 @@ func (service *attackService) reconcileReservations(self gsr.ServiceContext) (bo
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
-	value, err := self.CallName(ctx, landlordName, reconcileReservationsCommand, service.game.Name, members)
+	value, err := self.CallName(ctx, landlordName, reconcileReservationsCommand, string(service.game.tableID), members)
 	if err != nil {
 		return false, err
 	}
@@ -184,7 +185,7 @@ func (service *attackService) releaseDetachedPlayers(self gsr.ServiceContext) (b
 func (service *attackService) releaseRoute(self gsr.ServiceContext, player landlordPlayer) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
-	value, err := self.CallName(ctx, landlordName, releaseCommand, player.UserID, player.LoginID, service.game.Name, player.Membership, service.game.Phase == "waiting")
+	value, err := self.CallName(ctx, landlordName, releaseCommand, player.UserID, player.LoginID, string(service.game.tableID), player.Membership, service.game.Phase == "waiting")
 	if err != nil {
 		service.releaseRetryAt = time.Now().Add(releaseRetryDelay)
 		return false, err
@@ -236,7 +237,7 @@ func (service *attackService) handleJoin(self gsr.CommandContext, uid uint64, lo
 		return nil, errLandlordStale
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-	allowed, err := self.CallName(ctx, landlordName, checkRouteCommand, uid, login, service.game.Name, membership)
+	allowed, err := self.CallName(ctx, landlordName, checkRouteCommand, uid, login, string(service.game.tableID), membership)
 	cancel()
 	if err != nil {
 		return nil, err
@@ -291,7 +292,7 @@ func (service *attackService) handleReady(self gsr.CommandContext, uid uint64, l
 		if err != nil {
 			return false, err
 		}
-		if err := self.SendName(landlordName, sealCommand, next.Name, true); err != nil {
+		if err := self.SendName(landlordName, sealCommand, string(next.tableID), true); err != nil {
 			return false, err
 		}
 		next.deal(deck, rand.IntN(3), time.Now())

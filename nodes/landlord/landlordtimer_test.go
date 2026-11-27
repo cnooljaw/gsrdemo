@@ -11,7 +11,7 @@ func TestAnimationRejectsPlayerAction(t *testing.T) {
 	game, _ := testBidding(t)
 	game.Players[0].AccessNode, game.Players[0].AgentName = "access", "agent"
 	self := &tableCleanupContext{}
-	service := newAttackService(game.Name, landlordJournal{}, nil, "settlement")
+	service := newAttackService(game.tableID, landlordJournal{}, nil, "settlement")
 	service.game = *game
 	service.game.waitTurn(time.Now(), dealDelay)
 	if _, err := service.handleCallLandlord(self, 1, "login", service.game.Turn, true); !errors.Is(err, errLandlordTurn) {

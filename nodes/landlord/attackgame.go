@@ -4,6 +4,8 @@ import (
 	"math/rand/v2"
 	"slices"
 	"time"
+
+	"github.com/cnooljaw/gsrdemo/common/table"
 )
 
 const turnPeriod = 20 * time.Second
@@ -26,7 +28,8 @@ type landlordPlayer struct {
 
 // attackGame 是本桌私有值对象，只归 AttackService 管理。
 type attackGame struct {
-	Name, Phase                          string
+	tableID                              table.ID
+	Phase                                string
 	Players                              [3]landlordPlayer
 	Bottom, Last                         []int64
 	Seat, LastSeat, Passes, Winner       int
@@ -39,8 +42,8 @@ type attackGame struct {
 	WaitUntil                            time.Time
 }
 
-func newAttackGame(name string) attackGame {
-	return attackGame{Name: name, Phase: "waiting", LastSeat: -1, Winner: -1, Landlord: -1, Caller: -1, Candidate: -1, Multiplier: 1}
+func newAttackGame(tableID table.ID) attackGame {
+	return attackGame{tableID: tableID, Phase: "waiting", LastSeat: -1, Winner: -1, Landlord: -1, Caller: -1, Candidate: -1, Multiplier: 1}
 }
 
 // deal 不重置 Turn；旧手牌的迟到叫抢不能作用到重发后的牌。
@@ -405,7 +408,7 @@ func (game *attackGame) view(userID uint64) map[string]any {
 	if !game.WaitUntil.IsZero() {
 		start = game.WaitUntil.UnixMilli()
 	}
-	return map[string]any{"room_name": game.Name, "phase": game.Phase, "seat": seat, "players": players, "hand": hand,
+	return map[string]any{"table_id": string(game.tableID), "phase": game.Phase, "seat": seat, "players": players, "hand": hand,
 		"bottom": bottom, "last_cards": cardList(game.Last), "last_seat": int64(game.LastSeat), "turn_seat": int64(game.Seat),
 		"turn": game.Turn, "deadline_ms": deadline, "start_ms": start, "can_act": game.canAct(), "landlord_seat": int64(game.Landlord), "candidate_seat": int64(game.Candidate), "multiplier": game.Multiplier, "redeals": int64(game.Redeals), "winner_seat": int64(game.Winner)}
 }

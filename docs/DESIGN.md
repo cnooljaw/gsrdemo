@@ -53,10 +53,10 @@ GSR、nbgameserver、ServerLogic/hlddz 和 GoServerActorFsm 的相邻仓库只�
 | settlement | `settlementwrite`、`settlementread` | 固定池名 `settlement-write`、`settlement-read`，成员由 GSR 选择 |
 | access | `accessagent` | 登录位置中的动态 AgentName |
 | mole | `mole`、`moleentry` | 均为固定入口；`TableID` 随业务参数传递 |
-| landlord | `landlord`、`landlordattack` | 固定目录名称 `landlord`，动态牌桌使用目录返回的 RoomName |
+| landlord | `landlord`、`landlordattack` | 固定目录名称 `landlord`，目录返回牌桌的 `service_name` 用于跨节点 Call，`TableID` 用于业务校验 |
 | dhmj | `dhmj` | 固定目录名称 `dhmj`，目录通过本地 ServiceID 调用牌桌，`TableID` 用于识别同一桌业务状态 |
 
-固定入口生成 `ServiceName`，动态实例只生成命令，不生成实例名或 ServiceID。业务节点地址从配置或已验证的位置记录取得，池成员数只影响节点组装。公开标记不代替 Handler 的来源、身份和参数校验。
+固定入口生成 `ServiceName`，动态实例的命令独立生成。地鼠、斗地主和麻将的快照与事件使用同一个桌标识概念，Go 业务状态使用 [table.ID](../common/table/id.go)，跨节点与客户端字段使用字符串 `table_id`。业务节点地址从配置或已验证的位置记录取得，池成员数只影响节点组装。公开标记不代替 Handler 的来源、身份和参数校验。
 
 新增游戏从职责确认、命令定义与生成，到同包组件接入和实际验证的顺序，见 [新增游戏的接入顺序](GO-CODE-STYLE.md#332-新增游戏的接入顺序)。
 
@@ -202,7 +202,7 @@ MoleService 的 `handleSettlementReceipt → accounting.applyReceipt` 更新较�
 
 目录和牌桌分别整体生成 `landlord`、`landlordattack` 契约，节点内协作仍引用源常量。恢复实例复用牌桌实现，但不注册远程名称；私有 `landlordPulse` 的计时命令不生成共享契约。牌桌 Tick 即使有共享编号，也继续拒绝远程来源。
 
-Resolve 为本次进入生成 Membership，预留固定有效 30 秒；再次 Resolve 更新当前预留和期限，不重复增加人数。目录在每桌 `Pending` 中只存最多三份期限，真实成员仍由牌桌拥有。Join 核对 Online、当前 Membership 及期限，过期预留不能用于迟到 Join。
+Resolve 返回 `table_id`、`service_name` 和本次进入的 Membership，预留固定有效 30 秒；再次 Resolve 更新当前预留和期限，不重复增加人数。目录在每桌 `Pending` 中只存最多三份期限，真实成员仍由牌桌拥有。Join 核对 Online、当前 Membership 及期限，过期预留不能用于迟到 Join。
 
 牌桌由 Pulse 唤醒后，通过本地 `reconcileReservationsCommand` 报送三人的身份值快照。实际成员与当前预留一致时，目录解除期限，即使 Call 回执丢失也仍生效。到期且未入座时条件释放。新登录未完成且到期时，目录恢复实际成员的原路由，保留原手牌和待结算身份。目录只检查当前桌的待预留，不反向 Call 牌桌。恢复服务不参与入座预留核对。
 

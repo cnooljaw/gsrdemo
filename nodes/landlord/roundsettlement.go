@@ -62,7 +62,7 @@ type landlordOperation struct {
 }
 
 func operationForGame(game attackGame) *landlordOperation {
-	operation := &landlordOperation{ID: "landlord-" + game.Name, Status: "pending", Multiplier: game.Multiplier, Landlord: game.Landlord, Winner: game.Winner}
+	operation := &landlordOperation{ID: "landlord-" + string(game.tableID), Status: "pending", Multiplier: game.Multiplier, Landlord: game.Landlord, Winner: game.Winner}
 	for i, p := range game.Players {
 		operation.Changes[i] = operation.change(i, p.UserID)
 	}

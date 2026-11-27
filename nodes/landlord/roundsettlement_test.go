@@ -48,7 +48,7 @@ func TestRoundPreparationKeepsOriginalRequest(t *testing.T) {
 	game.Phase, game.Winner = "finished", game.Landlord
 	round.prepareOperation(*game)
 	want := round.operation.wire()
-	game.Name, game.Multiplier, game.Players[0].UserID = "another-table", 8, 100
+	game.tableID, game.Multiplier, game.Players[0].UserID = "another-table", 8, 100
 	round.prepareOperation(*game)
 	if !round.pending() || !reflect.DeepEqual(want, round.operation.wire()) {
 		t.Fatal("待提交的原 ID 或资金内容被后续游戏修改覆盖")

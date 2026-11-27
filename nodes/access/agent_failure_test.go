@@ -148,14 +148,14 @@ func TestGameInvalidEnterReplyKeepsCleanupRoute(t *testing.T) {
 						}
 						return snapshot, nil
 					case node == "landlord" && service == landlordrpc.ServiceName && command == landlordrpc.ResolveCommand:
-						return map[string]any{"room_name": "original-room", "membership": "member"}, nil
-					case node == "landlord" && service == "original-room" && command == landlordattack.RoomJoinCommand:
+						return map[string]any{"table_id": "original-room", "service_name": "original-service", "membership": "member"}, nil
+					case node == "landlord" && service == "original-service" && command == landlordattack.TableJoinCommand:
 						if name == "landlord wrong room" {
-							return map[string]any{"room_name": "other-room"}, nil
+							return map[string]any{"table_id": "other-room"}, nil
 						}
 						return map[string]any{}, nil
 					case node == "mole" && service == molerpc.ServiceName && command == molerpc.MoleLeaveCommand,
-						node == "landlord" && service == "original-room" && command == landlordattack.RoomLeaveCommand:
+						node == "landlord" && service == "original-service" && command == landlordattack.TableLeaveCommand:
 						leaves++
 						if len(args) != 2 || args[0] != uint64(7) || args[1] != "current" {
 							t.Fatalf("清理身份错误: %v", args)

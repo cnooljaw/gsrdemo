@@ -62,11 +62,11 @@ func (self *tableCleanupContext) CallName(_ context.Context, name cluster.Servic
 func occupiedLandlordTable() (*attackService, *landlordService) {
 	service := newAttackService("table-cleanup", landlordJournal{}, nil, "settlement")
 	directory := newLandlordService(landlordJournal{}, "settlement")
-	directory.setTable(service.game.Name, landlordTable{Count: 3})
+	directory.setTable(service.game.tableID, landlordTable{Count: 3})
 	for i := range service.game.Players {
 		uid, membership := uint64(i+1), fmt.Sprintf("member-%d", i)
 		service.game.Players[i] = landlordPlayer{UserID: uid, LoginID: "login", AccessNode: "access", AgentName: "agent", Membership: membership}
-		directory.routes[uid] = landlordRoute{service.game.Name, "login", membership}
+		directory.routes[uid] = landlordRoute{service.game.tableID, "login", membership}
 	}
 	return service, directory
 }
@@ -81,9 +81,9 @@ func directoryForLandlordTables(tables ...*attackService) *landlordService {
 				continue
 			}
 			table.Count++
-			directory.routes[player.UserID] = landlordRoute{service.game.Name, player.LoginID, player.Membership}
+			directory.routes[player.UserID] = landlordRoute{service.game.tableID, player.LoginID, player.Membership}
 		}
-		directory.setTable(service.game.Name, table)
+		directory.setTable(service.game.tableID, table)
 	}
 	return directory
 }
@@ -92,7 +92,7 @@ func detachedTable(t *testing.T) (*attackService, *tableCleanupContext) {
 	t.Helper()
 	service, directory := occupiedLandlordTable()
 	service.game.Phase, service.game.Landlord = "playing", 0
-	directory.setTable(service.game.Name, landlordTable{Count: 3, Sealed: true})
+	directory.setTable(service.game.tableID, landlordTable{Count: 3, Sealed: true})
 	self := &tableCleanupContext{directory: directory}
 	for _, player := range service.game.Players {
 		if left, err := service.handleLeave(self, player.UserID, "login"); err != nil || !left {
@@ -141,7 +141,7 @@ func TestLeaveIsIdempotentForReleasedSeat(t *testing.T) {
 	if left, err := service.handleLeave(self, 1, "login"); err != nil || !left {
 		t.Fatalf("首次离开失败：%v %v", left, err)
 	}
-	if service.game.Players[0].UserID != 0 || directory.tables[service.game.Name].Count != 2 {
+	if service.game.Players[0].UserID != 0 || directory.tables[service.game.tableID].Count != 2 {
 		t.Fatal("首次离开未释放原座位或影响了同桌玩家")
 	}
 	revision := service.revision
@@ -203,7 +203,7 @@ func TestLeaveFailureIsRetriedByPulse(t *testing.T) {
 			if err := service.handleTick(self); err != nil {
 				t.Fatal(err)
 			}
-			if self.releaseCalls != 2 || service.game.Players[0].UserID != 0 || directory.tables[service.game.Name].Count != 2 || len(directory.routes) != 2 {
+			if self.releaseCalls != 2 || service.game.Players[0].UserID != 0 || directory.tables[service.game.tableID].Count != 2 || len(directory.routes) != 2 {
 				t.Fatal("Pulse 未回收原成员，或重复减了目录人数")
 			}
 		})
@@ -237,7 +237,7 @@ func TestDetachedMemberWaitsForNewJoin(t *testing.T) {
 	service.game.Phase, service.game.Winner = "finished", 0
 	service.settlement.prepareOperation(service.game)
 	service.settlement.operation.Status = "committed"
-	self.directory.routes[1] = landlordRoute{service.game.Name, "new-login", "new-membership"}
+	self.directory.routes[1] = landlordRoute{service.game.tableID, "new-login", "new-membership"}
 	if err := service.handleTick(self); err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +264,7 @@ func TestDetachedTableKeepsPendingParticipants(t *testing.T) {
 func TestEmptyTableWaitsOnlyForValidReservations(t *testing.T) {
 	service := newAttackService("new-table", landlordJournal{}, nil, "settlement")
 	directory := newLandlordService(landlordJournal{}, "settlement")
-	directory.setTable(service.game.Name, landlordTable{})
+	directory.setTable(service.game.tableID, landlordTable{})
 	if _, err := directory.handleResolve(nil, 1, "login"); err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func TestEmptyTableWaitsOnlyForValidReservations(t *testing.T) {
 	if err := service.handleTick(self); err != nil || self.exited {
 		t.Fatalf("有效预留仍在时空桌退出: %v", err)
 	}
-	directory.tables[service.game.Name].Pending[1] = time.Now().Add(-time.Second)
+	directory.tables[service.game.tableID].Pending[1] = time.Now().Add(-time.Second)
 	service.reservationCheckAt = time.Time{}
 	if err := service.handleTick(self); err != nil || !self.exited || len(directory.routes) != 0 || len(directory.tables) != 0 {
 		t.Fatalf("过期预留没有释放空桌: %v", err)

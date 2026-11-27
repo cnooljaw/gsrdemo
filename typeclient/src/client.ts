@@ -139,12 +139,12 @@ export class DemoClient {
 
   // 进入和恢复使用完整场景；保留同时在途的较新事件，按序接续。
   setLandlord(snapshot: LandlordSnapshot): void {
-    if (this.landlord?.roomName === snapshot.roomName && this.landlord.revision > snapshot.revision) return;
-    if (this.landlord && this.landlord.roomName !== snapshot.roomName) this.landlordDiscardedThrough = 0n;
+    if (this.landlord?.tableId === snapshot.tableId && this.landlord.revision > snapshot.revision) return;
+    if (this.landlord && this.landlord.tableId !== snapshot.tableId) this.landlordDiscardedThrough = 0n;
     this.landlord = snapshot;
     this.landlordClock = performance.now();
     this.landlordOverflow = snapshot.revision < this.landlordDiscardedThrough;
-    this.landlordEvents = this.landlordEvents.filter(event => event.value.roomName === snapshot.roomName && event.value.revision > snapshot.revision);
+    this.landlordEvents = this.landlordEvents.filter(event => event.value.tableId === snapshot.tableId && event.value.revision > snapshot.revision);
     this.drainLandlordEvents();
     this.landlordWake?.();
   }
@@ -168,7 +168,7 @@ export class DemoClient {
   }
 
   get landlordNeedsSync(): boolean {
-    return this.landlordOverflow || !!(this.landlord && this.landlordEvents.some(event => event.value.roomName === this.landlord!.roomName && event.value.revision > this.landlord!.revision + 1n));
+    return this.landlordOverflow || !!(this.landlord && this.landlordEvents.some(event => event.value.tableId === this.landlord!.tableId && event.value.revision > this.landlord!.revision + 1n));
   }
 
   async waitLandlord(revision: bigint, timeoutMs: number): Promise<boolean> {
@@ -181,8 +181,8 @@ export class DemoClient {
   }
 
   private receiveLandlordEvent(event: LandlordEvent): void {
-    if (!event.value.roomName || event.value.revision === 0n) throw new Error("invalid landlord event");
-    if (this.landlord && event.value.roomName !== this.landlord.roomName) return;
+    if (!event.value.tableId || event.value.revision === 0n) throw new Error("invalid landlord event");
+    if (this.landlord && event.value.tableId !== this.landlord.tableId) return;
     if (this.landlord && event.value.revision <= this.landlord.revision) return;
     if (this.landlordEvents.length >= 128) {
       for (const item of this.landlordEvents) {
@@ -191,7 +191,7 @@ export class DemoClient {
       if (event.value.revision > this.landlordDiscardedThrough) this.landlordDiscardedThrough = event.value.revision;
       this.landlordEvents = [];
       this.landlordOverflow = true;
-    } else if (!this.landlordEvents.some(item => item.value.roomName === event.value.roomName && item.value.revision === event.value.revision)) {
+    } else if (!this.landlordEvents.some(item => item.value.tableId === event.value.tableId && item.value.revision === event.value.revision)) {
       this.landlordEvents.push(event);
     }
     this.drainLandlordEvents();
@@ -202,7 +202,7 @@ export class DemoClient {
     const view = this.landlord;
     if (!view || this.landlordOverflow) return;
     for (;;) {
-      const index = this.landlordEvents.findIndex(event => event.value.roomName === view.roomName && event.value.revision === view.revision + 1n);
+      const index = this.landlordEvents.findIndex(event => event.value.tableId === view.tableId && event.value.revision === view.revision + 1n);
       if (index < 0) break;
       const [event] = this.landlordEvents.splice(index, 1);
       try {

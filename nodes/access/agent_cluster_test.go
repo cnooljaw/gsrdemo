@@ -74,7 +74,7 @@ func TestAccessLandlordSnapshotResponseBeforePush(t *testing.T) {
 		t.Fatal(err)
 	}
 	barrier.wait(t)
-	accessFixtureRPC(t, backend, 98, uint64(accessagent.LandlordPlayPushCommand), location["login_id"], map[string]any{"room_name": "room", "revision": uint64(2), "user_id": uint64(7), "turn": uint64(2)})
+	accessFixtureRPC(t, backend, 98, uint64(accessagent.LandlordPlayPushCommand), location["login_id"], map[string]any{"table_id": "room", "revision": uint64(2), "user_id": uint64(7), "turn": uint64(2)})
 	barrier.release()
 	response, push := readAccessEnvelope(t, client), readAccessEnvelope(t, client)
 	if response.RequestId != 2 || response.MsgId != uint32(demopb.MsgId_S2C_LANDLORD_SNAPSHOT) || push.RequestId != 0 || push.MsgId != uint32(demopb.MsgId_S2C_LANDLORD_PLAY_PUSH) {

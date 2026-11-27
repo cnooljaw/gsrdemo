@@ -70,8 +70,8 @@ func (service *accessBackendFixture) OnStart(context.Context, gsr.ServiceContext
 func (service *accessBackendFixture) OnStop(context.Context) error { return nil }
 
 func (service *accessBackendFixture) Handle(self gsr.CommandContext, command runtime.CommandID, args ...any) (any, error) {
-	entry := service.role == moleentry.ServiceName || service.role == "room" && command == landlordattack.RoomJoinCommand
-	snapshot := service.scenario == "landlord-snapshot-order" && service.role == "room" && command == landlordattack.RoomSnapshotCommand
+	entry := service.role == moleentry.ServiceName || service.role == "room-service" && command == landlordattack.TableJoinCommand
+	snapshot := service.scenario == "landlord-snapshot-order" && service.role == "room-service" && command == landlordattack.TableSnapshotCommand
 	if service.barrier != nil && (service.scenario != "landlord-snapshot-order" && entry || snapshot) {
 		select {
 		case service.barrier.started <- struct{}{}:
@@ -150,21 +150,21 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 		}
 		return snapshot, nil
 	case landlordrpc.ServiceName:
-		return map[string]any{"room_name": "room", "membership": "member"}, nil
-	case "room":
-		if command == landlordattack.RoomJoinCommand {
+		return map[string]any{"table_id": "room", "service_name": "room-service", "membership": "member"}, nil
+	case "room-service":
+		if command == landlordattack.TableJoinCommand {
 			service.hits <- []any{"join-landlord"}
 			if service.scenario == "enter-timeout-landlord" {
 				return nil, runtime.ErrCallTimeout
 			}
-			return map[string]any{"room_name": "room"}, nil
+			return map[string]any{"table_id": "room"}, nil
 		}
-		if command == landlordattack.RoomLeaveCommand {
+		if command == landlordattack.TableLeaveCommand {
 			service.hits <- []any{"leave-landlord", args[0], args[1]}
 			return true, nil
 		}
-		if command == landlordattack.RoomSnapshotCommand && service.scenario == "landlord-snapshot-order" {
-			return map[string]any{"room_name": "room", "turn": uint64(1)}, nil
+		if command == landlordattack.TableSnapshotCommand && service.scenario == "landlord-snapshot-order" {
+			return map[string]any{"table_id": "room", "turn": uint64(1)}, nil
 		}
 	case dhmjrpc.ServiceName:
 		if len(args) < 2 {
@@ -258,7 +258,7 @@ type accessFixtureMain struct {
 var _ gsr.Service = (*accessFixtureMain)(nil)
 
 func (service *accessFixtureMain) OnStart(ctx context.Context, self gsr.ServiceContext) error {
-	for _, role := range []string{authrpc.ServiceName, tokenrpc.ServiceName, onlinerpc.ServiceName, moleentry.ServiceName, molerpc.ServiceName, landlordrpc.ServiceName, "room", dhmjrpc.ServiceName} {
+	for _, role := range []string{authrpc.ServiceName, tokenrpc.ServiceName, onlinerpc.ServiceName, moleentry.ServiceName, molerpc.ServiceName, landlordrpc.ServiceName, "room-service", dhmjrpc.ServiceName} {
 		id, err := self.CreateService(ctx, &accessBackendFixture{role: role, hits: service.hits, scenario: service.scenario, barrier: service.barrier})
 		if err != nil {
 			return err

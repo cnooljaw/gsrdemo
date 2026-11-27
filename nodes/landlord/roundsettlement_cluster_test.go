@@ -204,16 +204,16 @@ func TestLandlordReceiptSurvivesCleanupFailure(t *testing.T) {
 			if scenario.timeout {
 				game.Deadline = time.Now().Add(-time.Second)
 			}
-			service := newAttackService(game.Name, journal, nil, "settlement")
+			service := newAttackService(game.tableID, journal, nil, "settlement")
 			service.game = *game
 			startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{
-				game.Name: &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordTables(service),
+				string(tableServiceName(game.tableID)): &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordTables(service),
 			})
 			var view map[string]any
 			if scenario.timeout {
 				deadline := time.Now().Add(2 * time.Second)
 				for {
-					view = landlordTestValue(t, routes, "landlord", game.Name, landlordattack.RoomSnapshotCommand, uid, "login").(map[string]any)
+					view = landlordTestValue(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TableSnapshotCommand, uid, "login").(map[string]any)
 					if view["phase"] == "finished" {
 						break
 					}
@@ -223,10 +223,10 @@ func TestLandlordReceiptSurvivesCleanupFailure(t *testing.T) {
 					time.Sleep(20 * time.Millisecond)
 				}
 			} else {
-				if landlordTestValue(t, routes, "landlord", game.Name, landlordattack.RoomPlayCommand, uid, "login", turn, []any{int64(3)}) != true {
+				if landlordTestValue(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TablePlayCommand, uid, "login", turn, []any{int64(3)}) != true {
 					t.Fatal("出牌未确认")
 				}
-				view = landlordTestValue(t, routes, "landlord", game.Name, landlordattack.RoomSnapshotCommand, uid, "login").(map[string]any)
+				view = landlordTestValue(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TableSnapshotCommand, uid, "login").(map[string]any)
 			}
 			if receipt := view["settlement"].(map[string]any); receipt["status"] != status || receipt["balance"] != int64(10000) {
 				t.Fatalf("有效回执被 Redis 清理失败掩盖: %v", receipt)
@@ -246,19 +246,19 @@ func TestLandlordReceiptSurvivesCleanupFailure(t *testing.T) {
 				time.Sleep(10 * time.Millisecond)
 			}
 			for uid := uint64(1); uid <= 3; uid++ {
-				landlordTestValue(t, routes, "landlord", game.Name, landlordattack.RoomLeaveCommand, uid, "login")
+				landlordTestValue(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TableLeaveCommand, uid, "login")
 			}
 			// 所有玩家已离开，清理期间桌仍存在，且终态不退回 pending。
-			if receipt := landlordTestValue(t, routes, "landlord", game.Name, 99).(map[string]any); receipt["status"] != status {
+			if receipt := landlordTestValue(t, routes, "landlord", string(tableServiceName(game.tableID)), 99).(map[string]any); receipt["status"] != status {
 				t.Fatal(receipt)
 			}
-			if !journal.client.HExists(context.Background(), journal.key, "landlord-"+game.Name).Val() {
+			if !journal.client.HExists(context.Background(), journal.key, "landlord-"+string(game.tableID)).Val() {
 				t.Fatal("失败的清理丢掉恢复记录")
 			}
 			fault.blocked.Store(false)
 			deadline = time.Now().Add(3 * time.Second)
 			for {
-				_, err := landlordTestRPC(t, routes, "landlord", game.Name, 99)
+				_, err := landlordTestRPC(t, routes, "landlord", string(tableServiceName(game.tableID)), 99)
 				if err != nil {
 					break
 				}
@@ -286,15 +286,15 @@ func TestSlowCleanupKeepsSnapshotResponsive(t *testing.T) {
 		game.Players[i].AccessNode, game.Players[i].AgentName = "access", "agent"
 	}
 	game.Phase, game.Winner = "finished", game.Landlord
-	service := newAttackService(game.Name, journal, nil, "settlement")
+	service := newAttackService(game.tableID, journal, nil, "settlement")
 	service.game = *game
 	service.settlement.prepareOperation(*game)
 	service.settlement.operation.Status = "committed"
 	service.settlement.cleanupPending = true
 	routes := map[cluster.NodeID]string{}
-	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{game.Name: &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordTables(service)})
+	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{string(tableServiceName(game.tableID)): &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordTables(service)})
 	time.Sleep(2 * time.Second)
-	_, err := landlordTestRPC(t, routes, "landlord", game.Name, landlordattack.RoomSnapshotCommand, uint64(1), "login")
+	_, err := landlordTestRPC(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TableSnapshotCommand, uint64(1), "login")
 	if err != nil {
 		t.Fatalf("Redis 清理每秒超时，250ms Tick 积压导致本桌快照超时: %v", err)
 	}
@@ -317,19 +317,19 @@ func TestLandlordJournalOutageRetriesOriginalOperation(t *testing.T) {
 	finished := *game
 	finished.Phase, finished.Winner = "finished", finished.Seat
 	want := operationForGame(finished).wire()
-	service := newAttackService(game.Name, journal, nil, "settlement")
+	service := newAttackService(game.tableID, journal, nil, "settlement")
 	service.game = *game
-	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{game.Name: &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordTables(service)})
-	landlordTestValue(t, routes, "landlord", game.Name, landlordattack.RoomPlayCommand,
+	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{string(tableServiceName(game.tableID)): &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordTables(service)})
+	landlordTestValue(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TablePlayCommand,
 		game.Players[game.Seat].UserID, "login", game.Turn, []any{int64(3)})
-	view := landlordTestValue(t, routes, "landlord", game.Name, landlordattack.RoomSnapshotCommand, uint64(1), "login").(map[string]any)
+	view := landlordTestValue(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TableSnapshotCommand, uint64(1), "login").(map[string]any)
 	if view["settlement"].(map[string]any)["status"] != "pending" || backend.calls.Load() != 0 || journal.client.HLen(context.Background(), journal.key).Val() != 0 {
 		t.Fatal("保存失败仍调用结算或伪造终态")
 	}
 	fault.unavailable.Store(false)
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		view = landlordTestValue(t, routes, "landlord", game.Name, landlordattack.RoomSnapshotCommand, uint64(1), "login").(map[string]any)
+		view = landlordTestValue(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TableSnapshotCommand, uint64(1), "login").(map[string]any)
 		if view["settlement"].(map[string]any)["status"] == "committed" {
 			break
 		}
@@ -371,13 +371,13 @@ func TestLandlordUnconfirmedCallRetriesOriginalOperation(t *testing.T) {
 				game.Players[i].AccessNode, game.Players[i].AgentName = "access", "agent"
 			}
 			game.Players[game.Seat].Hand = []int64{3}
-			service := newAttackService(game.Name, journal, nil, "settlement")
+			service := newAttackService(game.tableID, journal, nil, "settlement")
 			service.game = *game
-			startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{game.Name: &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordTables(service)})
-			landlordTestValue(t, routes, "landlord", game.Name, landlordattack.RoomPlayCommand,
+			startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{string(tableServiceName(game.tableID)): &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordTables(service)})
+			landlordTestValue(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TablePlayCommand,
 				game.Players[game.Seat].UserID, "login", game.Turn, []any{int64(3)})
-			view := landlordTestValue(t, routes, "landlord", game.Name, landlordattack.RoomSnapshotCommand, uint64(1), "login").(map[string]any)
-			if view["settlement"].(map[string]any)["status"] != "pending" || !journal.client.HExists(context.Background(), journal.key, "landlord-"+game.Name).Val() {
+			view := landlordTestValue(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TableSnapshotCommand, uint64(1), "login").(map[string]any)
+			if view["settlement"].(map[string]any)["status"] != "pending" || !journal.client.HExists(context.Background(), journal.key, "landlord-"+string(game.tableID)).Val() {
 				t.Fatal("未确认结果被当作终态或丢失原请求")
 			}
 			if scenario.permanent {
@@ -393,7 +393,7 @@ func TestLandlordUnconfirmedCallRetriesOriginalOperation(t *testing.T) {
 			}
 			deadline := time.Now().Add(3 * time.Second)
 			for {
-				view = landlordTestValue(t, routes, "landlord", game.Name, landlordattack.RoomSnapshotCommand, uint64(1), "login").(map[string]any)
+				view = landlordTestValue(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TableSnapshotCommand, uint64(1), "login").(map[string]any)
 				if view["settlement"].(map[string]any)["status"] == "committed" {
 					break
 				}
@@ -424,17 +424,17 @@ func TestLandlordSettlementCallTimeoutKeepsOtherTablesResponsive(t *testing.T) {
 		game.Players[i].AccessNode, game.Players[i].AgentName = "access", "agent"
 	}
 	game.Players[game.Seat].Hand = []int64{3}
-	service := newAttackService(game.Name, journal, nil, "settlement")
+	service := newAttackService(game.tableID, journal, nil, "settlement")
 	service.game = *game
 	other := newAttackService("other-table", journal, nil, "settlement")
 	other.game = *testLandlordGame(t)
-	other.game.Name = "other-table"
+	other.game.tableID = "other-table"
 	for i := range other.game.Players {
 		other.game.Players[i].UserID += 10
 		other.game.Players[i].AccessNode, other.game.Players[i].AgentName = "access", "agent"
 	}
 	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{
-		game.Name: &landlordSettlementProbe{service}, other.game.Name: &landlordSettlementProbe{other},
+		string(tableServiceName(game.tableID)): &landlordSettlementProbe{service}, string(tableServiceName(other.game.tableID)): &landlordSettlementProbe{other},
 		landlordrpc.ServiceName: directoryForLandlordTables(service, other),
 	})
 	type response struct {
@@ -444,7 +444,7 @@ func TestLandlordSettlementCallTimeoutKeepsOtherTablesResponsive(t *testing.T) {
 	done := make(chan response, 1)
 	go func() {
 		defer close(done)
-		value, err := landlordTestRPC(t, routes, "landlord", game.Name, landlordattack.RoomPlayCommand,
+		value, err := landlordTestRPC(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TablePlayCommand,
 			game.Players[game.Seat].UserID, "login", game.Turn, []any{int64(3)})
 		done <- response{value, err}
 	}()
@@ -458,7 +458,7 @@ func TestLandlordSettlementCallTimeoutKeepsOtherTablesResponsive(t *testing.T) {
 		t.Fatal("局末 Call 未到达结算")
 	}
 	begin := time.Now()
-	landlordTestValue(t, routes, "landlord", other.game.Name, landlordattack.RoomSnapshotCommand, uint64(11), "login")
+	landlordTestValue(t, routes, "landlord", string(tableServiceName(other.game.tableID)), landlordattack.TableSnapshotCommand, uint64(11), "login")
 	if time.Since(begin) >= 500*time.Millisecond {
 		t.Fatal("其他桌被结算等待阻塞")
 	}
@@ -472,7 +472,7 @@ func TestLandlordSettlementCallTimeoutKeepsOtherTablesResponsive(t *testing.T) {
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		view := landlordTestValue(t, routes, "landlord", game.Name, landlordattack.RoomSnapshotCommand, uint64(1), "login").(map[string]any)
+		view := landlordTestValue(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TableSnapshotCommand, uint64(1), "login").(map[string]any)
 		if view["settlement"].(map[string]any)["status"] == "committed" {
 			break
 		}

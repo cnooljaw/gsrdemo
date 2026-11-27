@@ -8,7 +8,7 @@ import { LandlordSnapshotSchema, LandlordSettlementSchema, MsgId } from "./gen/d
 // 保护重新进入正在进行的牌局时不发送 Ready，也没有 90 秒整局限制。
 test("斗地主重入继续当前阶段", async () => {
   const calls: number[] = [];
-  const snapshot = create(LandlordSnapshotSchema, { roomName: "table", phase: "playing", seat: 1n, turnSeat: 0n, turn: 7n, players: [{ userId: 1n, seat: 1n }] });
+  const snapshot = create(LandlordSnapshotSchema, { tableId: "table", phase: "playing", seat: 1n, turnSeat: 0n, turn: 7n, players: [{ userId: 1n, seat: 1n }] });
   const client = {
     landlord: snapshot,
     landlordNeedsSync: false,
@@ -42,7 +42,7 @@ test("斗地主重入继续当前阶段", async () => {
 // 保护动作结果未知时只恢复场景，不重发相同 Turn 的出牌。
 test("斗地主动作失败后恢复而不重复提交", async () => {
   const calls: number[] = [];
-  const snapshot = create(LandlordSnapshotSchema, { roomName: "table", phase: "playing", seat: 0n, turnSeat: 0n, turn: 3n, canAct: true, hand: [3n], players: [{ userId: 1n, seat: 0n }] });
+  const snapshot = create(LandlordSnapshotSchema, { tableId: "table", phase: "playing", seat: 0n, turnSeat: 0n, turn: 3n, canAct: true, hand: [3n], players: [{ userId: 1n, seat: 0n }] });
   const client = {
     landlord: snapshot,
     landlordNeedsSync: false,
@@ -70,7 +70,7 @@ test("斗地主动作失败后恢复而不重复提交", async () => {
 // 保护三次无人叫地主后机器人重新准备，并且在事件尚未到达时不重复准备。
 test("斗地主回到等待阶段后重新准备一次", async () => {
   const calls: number[] = [];
-  const snapshot = create(LandlordSnapshotSchema, { roomName: "table", phase: "calling", seat: 0n, turn: 3n, players: [{ userId: 1n, seat: 0n, ready: true }] });
+  const snapshot = create(LandlordSnapshotSchema, { tableId: "table", phase: "calling", seat: 0n, turn: 3n, players: [{ userId: 1n, seat: 0n, ready: true }] });
   let waits = 0;
   const client = {
     landlord: snapshot,
@@ -105,8 +105,8 @@ test("斗地主回到等待阶段后重新准备一次", async () => {
 test("斗地主准备结果未知时通过场景确认", async () => {
   for (const accepted of [true, false]) {
     const calls: number[] = [];
-    const snapshot = create(LandlordSnapshotSchema, { roomName: "table", phase: "waiting", seat: 0n, turn: 3n, players: [{ userId: 1n, seat: 0n }] });
-    const recovered = create(LandlordSnapshotSchema, { roomName: "table", phase: "waiting", seat: 0n, turn: 3n, players: [{ userId: 1n, seat: 0n, ready: accepted }] });
+    const snapshot = create(LandlordSnapshotSchema, { tableId: "table", phase: "waiting", seat: 0n, turn: 3n, players: [{ userId: 1n, seat: 0n }] });
+    const recovered = create(LandlordSnapshotSchema, { tableId: "table", phase: "waiting", seat: 0n, turn: 3n, players: [{ userId: 1n, seat: 0n, ready: accepted }] });
     const client = {
       landlord: snapshot,
       landlordNeedsSync: false,

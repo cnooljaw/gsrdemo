@@ -9,6 +9,7 @@ import (
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
+	gametable "github.com/cnooljaw/gsrdemo/common/table"
 )
 
 // 斗地主目录使用固定逻辑名称，全部命令由该 Service 统一维护。
@@ -29,14 +30,17 @@ const reservationTimeout = 30 * time.Second
 
 var (
 	errLandlordInput = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.invalid_request", "invalid landlord request")
-	errLandlordStale = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.stale_login", "login or room membership is not current")
+	errLandlordStale = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.stale_login", "login or table membership is not current")
 	errLandlordTurn  = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.invalid_turn", "turn is not current")
 	errLandlordCards = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.invalid_cards", "cards cannot be played")
-	errLandlordBusy  = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.busy", "room is not available")
+	errLandlordBusy  = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.busy", "table is not available")
 	errLandlordFunds = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.insufficient_silver", "wallet requires at least 20 silver")
 )
 
-type landlordRoute struct{ Room, LoginID, Membership string }
+type landlordRoute struct {
+	TableID             gametable.ID
+	LoginID, Membership string
+}
 type landlordTable struct {
 	Count   int
 	Sealed  bool
@@ -52,8 +56,8 @@ type landlordMember struct {
 // landlordService 只拥有随机凑桌的预留目录，不等待 Online、钱包、出牌或结算。
 type landlordService struct {
 	routes          map[uint64]landlordRoute
-	tables          map[string]landlordTable
-	availableTables [3]map[string]struct{} // 按占位数索引未封桌的可加入牌桌，人数包含有效预留。
+	tables          map[gametable.ID]landlordTable
+	availableTables [3]map[gametable.ID]struct{} // 按占位数索引未封桌的可加入牌桌，人数包含有效预留。
 	journal         landlordJournal
 	settlementNode  cluster.NodeID
 	dispatcher      *gsr.Dispatcher
@@ -62,9 +66,9 @@ type landlordService struct {
 var _ gsr.Service = (*landlordService)(nil)
 
 func newLandlordService(journal landlordJournal, settlementNode cluster.NodeID) *landlordService {
-	service := &landlordService{routes: map[uint64]landlordRoute{}, tables: map[string]landlordTable{}, journal: journal, settlementNode: settlementNode}
+	service := &landlordService{routes: map[uint64]landlordRoute{}, tables: map[gametable.ID]landlordTable{}, journal: journal, settlementNode: settlementNode}
 	for count := range service.availableTables {
-		service.availableTables[count] = make(map[string]struct{})
+		service.availableTables[count] = make(map[gametable.ID]struct{})
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		resolveCommand:               service.handleResolve,
@@ -109,31 +113,35 @@ func validIdentity(value string) bool {
 	return true
 }
 
+func tableServiceName(id gametable.ID) cluster.ServiceName {
+	return cluster.ServiceName("landlord-" + string(id))
+}
+
 // availableTable 优先补两人桌、再补一人桌；空闲桌最后选择，同占位数任选。
-func (service *landlordService) availableTable() string {
+func (service *landlordService) availableTable() gametable.ID {
 	for count := len(service.availableTables) - 1; count >= 0; count-- {
-		for room := range service.availableTables[count] {
-			return room
+		for tableID := range service.availableTables[count] {
+			return tableID
 		}
 	}
 	return ""
 }
 
 // setTable 在目录回调内一起更新牌桌和派生索引，预留也计入占位数。
-func (service *landlordService) setTable(room string, table landlordTable) {
-	if old, exists := service.tables[room]; exists && old.Count >= 0 && old.Count < len(service.availableTables) {
-		delete(service.availableTables[old.Count], room)
+func (service *landlordService) setTable(tableID gametable.ID, table landlordTable) {
+	if old, exists := service.tables[tableID]; exists && old.Count >= 0 && old.Count < len(service.availableTables) {
+		delete(service.availableTables[old.Count], tableID)
 	}
-	service.tables[room] = table
+	service.tables[tableID] = table
 	if !table.Sealed && table.Count >= 0 && table.Count < len(service.availableTables) {
-		service.availableTables[table.Count][room] = struct{}{}
+		service.availableTables[table.Count][tableID] = struct{}{}
 	}
 }
-func (service *landlordService) deleteTable(room string) {
-	if table, exists := service.tables[room]; exists && table.Count >= 0 && table.Count < len(service.availableTables) {
-		delete(service.availableTables[table.Count], room)
+func (service *landlordService) deleteTable(tableID gametable.ID) {
+	if table, exists := service.tables[tableID]; exists && table.Count >= 0 && table.Count < len(service.availableTables) {
+		delete(service.availableTables[table.Count], tableID)
 	}
-	delete(service.tables, room)
+	delete(service.tables, tableID)
 }
 
 func (service *landlordService) handleResolve(self gsr.CommandContext, uid uint64, login string) (map[string]any, error) {
@@ -145,30 +153,31 @@ func (service *landlordService) handleResolve(self gsr.CommandContext, uid uint6
 		if len(service.routes) >= 3000 {
 			return nil, errLandlordBusy
 		}
-		route.Room = service.availableTable()
-		if route.Room == "" {
+		route.TableID = service.availableTable()
+		if route.TableID == "" {
 			if len(service.tables) >= 1000 {
 				return nil, errLandlordBusy
 			}
-			name, err := identifier("table-")
+			id, err := identifier("table-")
 			if err != nil {
 				return nil, err
 			}
+			tableID := gametable.ID(id)
 			ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-			_, err = self.CreateService(ctx, newAttackService(name, service.journal, nil, service.settlementNode))
+			_, err = self.CreateService(ctx, newAttackService(tableID, service.journal, nil, service.settlementNode))
 			cancel()
 			if err != nil {
 				return nil, err
 			}
-			route.Room = name
-			service.setTable(name, landlordTable{})
+			route.TableID = tableID
+			service.setTable(tableID, landlordTable{})
 		}
 	}
 	membership, err := identifier("seat-")
 	if err != nil {
 		return nil, err
 	}
-	table := service.tables[route.Room]
+	table := service.tables[route.TableID]
 	if !exists {
 		table.Count++
 	}
@@ -178,67 +187,72 @@ func (service *landlordService) handleResolve(self gsr.CommandContext, uid uint6
 		table.Pending = make(map[uint64]time.Time)
 	}
 	table.Pending[uid] = time.Now().Add(reservationTimeout)
-	service.setTable(route.Room, table)
-	return map[string]any{"room_name": route.Room, "membership": membership}, nil
+	service.setTable(route.TableID, table)
+	return map[string]any{"table_id": string(route.TableID), "service_name": string(tableServiceName(route.TableID)), "membership": membership}, nil
 }
 
-func (service *landlordService) handleCheck(_ gsr.CommandContext, uid uint64, login, room, membership string) (bool, error) {
-	if service.routes[uid] != (landlordRoute{room, login, membership}) {
+func (service *landlordService) handleCheck(_ gsr.CommandContext, uid uint64, login, id, membership string) (bool, error) {
+	tableID := gametable.ID(id)
+	if service.routes[uid] != (landlordRoute{tableID, login, membership}) {
 		return false, nil
 	}
-	deadline := service.tables[room].Pending[uid]
+	deadline := service.tables[tableID].Pending[uid]
 	return deadline.IsZero() || time.Now().Before(deadline), nil
 }
 
-func (service *landlordService) handleSeal(_ gsr.CommandContext, room string, sealed bool) error {
-	table, ok := service.tables[room]
+func (service *landlordService) handleSeal(_ gsr.CommandContext, id string, sealed bool) error {
+	tableID := gametable.ID(id)
+	table, ok := service.tables[tableID]
 	if !ok {
 		return errLandlordStale
 	}
 	table.Sealed = sealed
-	service.setTable(room, table)
+	service.setTable(tableID, table)
 	return nil
 }
 
 // handleRelease 确认旧成员可移除；同桌的新预留尚未 Join 时返回 false，保留原座位供重连。
-func (service *landlordService) handleRelease(_ gsr.CommandContext, uid uint64, login, room, membership string, waiting bool) (bool, error) {
+func (service *landlordService) handleRelease(_ gsr.CommandContext, uid uint64, login, id, membership string, waiting bool) (bool, error) {
+	tableID := gametable.ID(id)
 	route, exists := service.routes[uid]
-	if !exists || route.Room != room {
+	if !exists || route.TableID != tableID {
 		return true, nil
 	}
-	if route != (landlordRoute{room, login, membership}) {
+	if route != (landlordRoute{tableID, login, membership}) {
 		return false, nil
 	}
 	delete(service.routes, uid)
-	table := service.tables[room]
+	table := service.tables[tableID]
 	table.Count--
 	delete(table.Pending, uid)
 	if waiting {
 		table.Sealed = false
 	}
 	if table.Count == 0 {
-		service.deleteTable(room)
+		service.deleteTable(tableID)
 	} else {
-		service.setTable(room, table)
+		service.setTable(tableID, table)
 	}
 	return true, nil
 }
 
-func (service *landlordService) handleDiscard(_ gsr.CommandContext, room string) error {
-	service.deleteTable(room)
+func (service *landlordService) handleDiscard(_ gsr.CommandContext, id string) error {
+	tableID := gametable.ID(id)
+	service.deleteTable(tableID)
 	for uid, route := range service.routes {
-		if route.Room == room {
+		if route.TableID == tableID {
 			delete(service.routes, uid)
 		}
 	}
 	return nil
 }
 
-func (service *landlordService) handleReconcileReservations(self gsr.CommandContext, room string, members [3]landlordMember) (bool, error) {
+func (service *landlordService) handleReconcileReservations(self gsr.CommandContext, id string, members [3]landlordMember) (bool, error) {
+	tableID := gametable.ID(id)
 	if self.Source() == 0 {
 		return false, runtime.ErrUnknownCommand
 	}
-	if !validIdentity(room) {
+	if !validIdentity(id) {
 		return false, errLandlordInput
 	}
 	seen := make(map[uint64]bool, 3)
@@ -251,17 +265,17 @@ func (service *landlordService) handleReconcileReservations(self gsr.CommandCont
 		}
 		seen[member.UserID] = true
 	}
-	return service.reconcileReservations(room, members, time.Now()), nil
+	return service.reconcileReservations(tableID, members, time.Now()), nil
 }
 
-func (service *landlordService) reconcileReservations(room string, members [3]landlordMember, now time.Time) bool {
-	table, exists := service.tables[room]
+func (service *landlordService) reconcileReservations(tableID gametable.ID, members [3]landlordMember, now time.Time) bool {
+	table, exists := service.tables[tableID]
 	if !exists {
 		return false
 	}
 	for uid, deadline := range table.Pending {
 		route := service.routes[uid]
-		if route.Room != room {
+		if route.TableID != tableID {
 			delete(table.Pending, uid)
 			continue
 		}
@@ -281,7 +295,7 @@ func (service *landlordService) reconcileReservations(room string, members [3]la
 		}
 		if current.UserID != 0 {
 			// 未完成的新登录不能永久挡住原成员的离开，也不能清掉原手牌。
-			service.routes[uid] = landlordRoute{room, current.LoginID, current.Membership}
+			service.routes[uid] = landlordRoute{tableID, current.LoginID, current.Membership}
 		} else {
 			delete(service.routes, uid)
 			table.Count--
@@ -289,10 +303,10 @@ func (service *landlordService) reconcileReservations(room string, members [3]la
 		delete(table.Pending, uid)
 	}
 	if table.Count == 0 {
-		service.deleteTable(room)
+		service.deleteTable(tableID)
 		return false
 	}
-	service.setTable(room, table)
+	service.setTable(tableID, table)
 	return true
 }
 

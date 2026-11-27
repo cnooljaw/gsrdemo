@@ -19,7 +19,7 @@ type landlordCLIEvent struct {
 	Value json.RawMessage `json:"value"`
 }
 type landlordCLIView struct {
-	Room    string   `json:"roomName"`
+	TableID string   `json:"tableId"`
 	Phase   string   `json:"phase"`
 	Hand    []string `json:"hand"`
 	Players []struct {
@@ -50,9 +50,9 @@ func verifyLandlordCLI(t *testing.T, ctx context.Context, players []accessDemoPl
 				continue
 			}
 			var view landlordCLIView
-			if json.Unmarshal(event.Value, &view) == nil && view.Room != "" && !rooms[view.Room] {
-				rooms[view.Room] = true
-				*ids = append(*ids, "landlord-"+view.Room)
+			if json.Unmarshal(event.Value, &view) == nil && view.TableID != "" && !rooms[view.TableID] {
+				rooms[view.TableID] = true
+				*ids = append(*ids, "landlord-"+view.TableID)
 			}
 		}
 	}

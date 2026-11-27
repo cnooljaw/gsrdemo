@@ -421,7 +421,7 @@ message LandlordLeaveRequest {}
 
 // 斗地主快照与局末结算。
 message LandlordSnapshot {
-  string room_name = 1;
+  string table_id = 1;
   string phase = 2;
   int64 seat = 3;
   repeated LandlordPlayer players = 4;
@@ -466,7 +466,7 @@ message LandlordSettlement {
 
 // 牌桌事件的 revision 在同一牌桌内递增；发牌与结算内容按接收者分别生成。
 message LandlordSeatPush {
-  string room_name = 1;
+  string table_id = 1;
   uint64 revision = 2;
   uint64 user_id = 3;
   int64 seat = 4;
@@ -475,7 +475,7 @@ message LandlordSeatPush {
 }
 
 message LandlordReadyPush {
-  string room_name = 1;
+  string table_id = 1;
   uint64 revision = 2;
   uint64 user_id = 3;
   int64 seat = 4;
@@ -483,7 +483,7 @@ message LandlordReadyPush {
 }
 
 message LandlordDealPush {
-  string room_name = 1;
+  string table_id = 1;
   uint64 revision = 2;
   repeated int64 hand = 3;
   uint64 turn = 4;
@@ -495,7 +495,7 @@ message LandlordDealPush {
 }
 
 message LandlordBidPush {
-  string room_name = 1;
+  string table_id = 1;
   uint64 revision = 2;
   uint64 user_id = 3;
   bool rob = 4;
@@ -515,7 +515,7 @@ message LandlordBidPush {
 }
 
 message LandlordPlayPush {
-  string room_name = 1;
+  string table_id = 1;
   uint64 revision = 2;
   uint64 user_id = 3;
   repeated int64 cards = 4;
@@ -534,13 +534,13 @@ message LandlordPlayPush {
 }
 
 message LandlordSettlementPush {
-  string room_name = 1;
+  string table_id = 1;
   uint64 revision = 2;
   LandlordSettlement settlement = 3;
 }
 
 message LandlordTrusteePush {
-  string room_name = 1;
+  string table_id = 1;
   uint64 revision = 2;
   uint64 user_id = 3;
   bool trustee = 4;
@@ -550,7 +550,7 @@ message LandlordTrusteePush {
 }
 
 message LandlordTurnPush {
-  string room_name = 1;
+  string table_id = 1;
   uint64 revision = 2;
   string phase = 3;
   uint64 turn = 4;

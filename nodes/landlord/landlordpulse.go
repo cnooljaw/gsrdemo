@@ -35,7 +35,7 @@ func (pulse *landlordPulse) Handle(self gsr.CommandContext, cmd runtime.CommandI
 	if _, err := self.After(250*time.Millisecond, landlordPulseTickCommand); err != nil {
 		return nil, err
 	}
-	err := self.Send(pulse.target, roomTickCommand)
+	err := self.Send(pulse.target, tableTickCommand)
 	if err != nil && !errors.Is(err, runtime.ErrMailboxFull) {
 		self.Exit()
 		return nil, err

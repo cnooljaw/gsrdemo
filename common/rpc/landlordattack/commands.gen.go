@@ -4,13 +4,13 @@
 package landlordattack
 
 const (
-	RoomJoinCommand     = 1
-	RoomReadyCommand    = 2
-	RoomPlayCommand     = 3
-	RoomSnapshotCommand = 4
-	RoomLeaveCommand    = 5
-	RoomBidCommand      = 6
-	RoomRobCommand      = 7
-	RoomTickCommand     = 8
-	RoomTrusteeCommand  = 9
+	TableJoinCommand     = 1
+	TableReadyCommand    = 2
+	TablePlayCommand     = 3
+	TableSnapshotCommand = 4
+	TableLeaveCommand    = 5
+	TableBidCommand      = 6
+	TableRobCommand      = 7
+	TableTickCommand     = 8
+	TableTrusteeCommand  = 9
 )

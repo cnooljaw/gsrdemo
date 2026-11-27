@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"testing"
+
+	"github.com/cnooljaw/gsrdemo/common/table"
 )
 
 // BenchmarkLandlordResolveFullTables 比较满桌数量对预留再释放的影响，不包含牌桌创建、通信或存储。
@@ -11,7 +13,7 @@ func BenchmarkLandlordResolveFullTables(b *testing.B) {
 		b.Run(fmt.Sprintf("tables=%d", count), func(b *testing.B) {
 			service := newLandlordService(landlordJournal{}, "settlement")
 			for index := 0; index < count; index++ {
-				service.setTable(fmt.Sprintf("full-%d", index), landlordTable{Count: 3})
+				service.setTable(table.ID(fmt.Sprintf("full-%d", index)), landlordTable{Count: 3})
 			}
 			service.setTable("available", landlordTable{Count: 2})
 			b.ReportAllocs()
@@ -21,7 +23,7 @@ func BenchmarkLandlordResolveFullTables(b *testing.B) {
 				if err != nil {
 					b.Fatal(err)
 				}
-				if route["room_name"] != "available" {
+				if route["table_id"] != "available" {
 					b.Fatal("没有补可加入桌")
 				}
 				released, err := service.handleRelease(nil, 1, "login", "available", route["membership"].(string), true)

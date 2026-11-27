@@ -119,9 +119,9 @@ func playAccessLandlordRound(t *testing.T, gates []string, players []accessDemoP
 		}
 		view := landlordProcessView(t, client, demopb.MsgId_C2S_LANDLORD_ENTER, &demopb.LandlordEnterRequest{})
 		if room == "" {
-			room = view.RoomName
+			room = view.TableId
 		}
-		if room != view.RoomName {
+		if room != view.TableId {
 			t.Fatal("recovery users not seated together")
 		}
 		bySeat[view.Seat] = client

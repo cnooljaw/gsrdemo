@@ -18,7 +18,7 @@ func (service *attackService) broadcast(self gsr.ServiceContext, command runtime
 			continue
 		}
 		payload := makePayload(player)
-		payload["room_name"], payload["revision"] = service.game.Name, service.revision
+		payload["table_id"], payload["revision"] = string(service.game.tableID), service.revision
 		payload["server_ms"] = serverMS
 		if err := self.Cluster().Send(cluster.NodeID(player.AccessNode), cluster.ServiceName(player.AgentName), command, player.LoginID, payload); err != nil {
 			_ = self.Logger().Error("斗地主事件未接纳，客户端可恢复场景", "error", err.Error())

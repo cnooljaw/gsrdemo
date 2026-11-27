@@ -9,13 +9,15 @@ import (
 	"github.com/cnooljaw/gsr/runtime"
 	landlordrpc "github.com/cnooljaw/gsrdemo/common/rpc/landlord"
 	"github.com/cnooljaw/gsrdemo/common/rpc/landlordattack"
+	"github.com/cnooljaw/gsrdemo/common/table"
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 )
 
 // comLandlord 处理本游戏接入协议，只持有路由，由所属 Agent 串行调用。
 type comLandlord struct {
-	deps componentDependencies
-	room cluster.ServiceName
+	deps         componentDependencies
+	tableID      table.ID
+	tableService cluster.ServiceName
 }
 
 var _ gameComponent = (*comLandlord)(nil)
@@ -32,7 +34,7 @@ func (landlord *comLandlord) Name() string {
 
 // Entered 从本游戏路由判断是否已进入，不另存状态。
 func (landlord *comLandlord) Entered() bool {
-	return landlord.room != ""
+	return landlord.tableID != ""
 }
 
 func (landlord *comLandlord) onEnter(self gsr.CommandContext, reply protocol.Context, _ *demopb.LandlordEnterRequest) error {
@@ -49,33 +51,34 @@ func (landlord *comLandlord) onEnter(self gsr.CommandContext, reply protocol.Con
 		if !ok {
 			return errInvalidBackendReply
 		}
-		room, roomOK := fields["room_name"].(string)
+		id, idOK := fields["table_id"].(string)
+		service, serviceOK := fields["service_name"].(string)
 		membership, memberOK := fields["membership"].(string)
-		if !roomOK || !memberOK || room == "" || membership == "" {
+		if !idOK || id == "" || !serviceOK || service == "" || !memberOK || membership == "" {
 			return errInvalidBackendReply
 		}
-		value, err = landlord.deps.Call(self, "landlord", cluster.ServiceName(room), landlordattack.RoomJoinCommand, identity.UserID, identity.LoginID, string(identity.AccessNode), string(identity.AgentName), membership)
+		value, err = landlord.deps.Call(self, "landlord", cluster.ServiceName(service), landlordattack.TableJoinCommand, identity.UserID, identity.LoginID, string(identity.AccessNode), string(identity.AgentName), membership)
 		if err != nil {
-			// 只有明确房间消失才丢弃目录；超时可能已加入，不能随机换桌。
+			// 只有明确牌桌消失才丢弃目录；超时可能已加入，不能随机换桌。
 			if errors.Is(err, runtime.ErrServiceNotFound) || errors.Is(err, runtime.ErrServiceClosed) || errors.Is(err, runtime.ErrServicePanicked) {
-				if _, discardErr := landlord.deps.Call(self, "landlord", landlordrpc.ServiceName, landlordrpc.DiscardCommand, room); discardErr != nil {
+				if _, discardErr := landlord.deps.Call(self, "landlord", landlordrpc.ServiceName, landlordrpc.DiscardCommand, id); discardErr != nil {
 					return discardErr
 				}
 				continue
 			}
 			if enterOutcomeUnknown(err) {
 				// Join 可能已经完成，保留已知目标供 Agent 关闭后尽力 Leave。
-				landlord.room = cluster.ServiceName(room)
+				landlord.tableID, landlord.tableService = table.ID(id), cluster.ServiceName(service)
 			}
 			return enterFailure(err)
 		}
 		// Join 已返回，快照非法也必须保留已知目标，供断线时尝试 Leave。
-		landlord.room = cluster.ServiceName(room)
+		landlord.tableID, landlord.tableService = table.ID(id), cluster.ServiceName(service)
 		snapshot, err := landlordSnapshot(value)
 		if err != nil {
 			return err
 		}
-		if snapshot.RoomName != room {
+		if snapshot.TableId != id {
 			return errInvalidBackendReply
 		}
 		return reply.Response(uint32(demopb.MsgId_S2C_LANDLORD_ENTER), &demopb.LandlordEnterResponse{Snapshot: snapshot})
@@ -83,25 +86,25 @@ func (landlord *comLandlord) onEnter(self gsr.CommandContext, reply protocol.Con
 	return runtime.ErrServiceNotFound
 }
 
-func (landlord *comLandlord) callRoom(self gsr.CommandContext, reply protocol.Context, command runtime.CommandID, args ...any) error {
+func (landlord *comLandlord) callTable(self gsr.CommandContext, reply protocol.Context, command runtime.CommandID, args ...any) error {
 	identity := landlord.deps.Identity()
 	if err := identity.RequireLogin(); err != nil {
 		return err
 	}
-	if landlord.room == "" {
+	if !landlord.Entered() {
 		return errEnterRequired
 	}
 	values := append([]any{identity.UserID, identity.LoginID}, args...)
-	value, err := landlord.deps.Call(self, "landlord", landlord.room, command, values...)
+	value, err := landlord.deps.Call(self, "landlord", landlord.tableService, command, values...)
 	if err != nil {
 		return err
 	}
-	if command == landlordattack.RoomSnapshotCommand {
+	if command == landlordattack.TableSnapshotCommand {
 		snapshot, err := landlordSnapshot(value)
 		if err != nil {
 			return err
 		}
-		if cluster.ServiceName(snapshot.RoomName) != landlord.room {
+		if table.ID(snapshot.TableId) != landlord.tableID {
 			return errInvalidBackendReply
 		}
 		return reply.Response(uint32(demopb.MsgId_S2C_LANDLORD_SNAPSHOT), &demopb.LandlordSnapshotResponse{Snapshot: snapshot})
@@ -113,7 +116,7 @@ func (landlord *comLandlord) callRoom(self gsr.CommandContext, reply protocol.Co
 }
 
 func (landlord *comLandlord) onReady(self gsr.CommandContext, reply protocol.Context, _ *demopb.LandlordReadyRequest) error {
-	return landlord.callRoom(self, reply, landlordattack.RoomReadyCommand)
+	return landlord.callTable(self, reply, landlordattack.TableReadyCommand)
 }
 
 func (landlord *comLandlord) onPlay(self gsr.CommandContext, reply protocol.Context, request *demopb.LandlordPlayRequest) error {
@@ -121,15 +124,15 @@ func (landlord *comLandlord) onPlay(self gsr.CommandContext, reply protocol.Cont
 	for i, c := range request.Cards {
 		cards[i] = c
 	}
-	return landlord.callRoom(self, reply, landlordattack.RoomPlayCommand, request.Turn, cards)
+	return landlord.callTable(self, reply, landlordattack.TablePlayCommand, request.Turn, cards)
 }
 
 func (landlord *comLandlord) onTrustee(self gsr.CommandContext, reply protocol.Context, request *demopb.LandlordTrusteeRequest) error {
-	return landlord.callRoom(self, reply, landlordattack.RoomTrusteeCommand, request.Enabled)
+	return landlord.callTable(self, reply, landlordattack.TableTrusteeCommand, request.Enabled)
 }
 
 func (landlord *comLandlord) onSnapshot(self gsr.CommandContext, reply protocol.Context, _ *demopb.LandlordSnapshotRequest) error {
-	return landlord.callRoom(self, reply, landlordattack.RoomSnapshotCommand)
+	return landlord.callTable(self, reply, landlordattack.TableSnapshotCommand)
 }
 
 func (landlord *comLandlord) onLeave(self gsr.CommandContext, reply protocol.Context, _ *demopb.LandlordLeaveRequest) error {
@@ -137,17 +140,17 @@ func (landlord *comLandlord) onLeave(self gsr.CommandContext, reply protocol.Con
 	if err := identity.RequireLogin(); err != nil {
 		return err
 	}
-	if landlord.room == "" {
+	if !landlord.Entered() {
 		return errEnterRequired
 	}
-	value, err := landlord.deps.Call(self, "landlord", landlord.room, landlordattack.RoomLeaveCommand, identity.UserID, identity.LoginID)
+	value, err := landlord.deps.Call(self, "landlord", landlord.tableService, landlordattack.TableLeaveCommand, identity.UserID, identity.LoginID)
 	if err != nil && !errors.Is(err, runtime.ErrServiceNotFound) {
 		return err
 	}
 	if err == nil && value != true {
 		return errInvalidBackendReply
 	}
-	landlord.room = ""
+	landlord.tableID, landlord.tableService = "", ""
 	return reply.Response(uint32(demopb.MsgId_S2C_ACTION_ACK), &demopb.ActionAck{})
 }
 
@@ -156,18 +159,18 @@ func landlordSnapshot(value any) (*demopb.LandlordSnapshot, error) {
 	if err := clientMessage(value, snapshot); err != nil {
 		return nil, err
 	}
-	if snapshot.RoomName == "" {
+	if snapshot.TableId == "" {
 		return nil, errInvalidBackendReply
 	}
 	return snapshot, nil
 }
 
 func (landlord *comLandlord) onCall(self gsr.CommandContext, reply protocol.Context, request *demopb.LandlordCallRequest) error {
-	return landlord.callRoom(self, reply, landlordattack.RoomBidCommand, request.Turn, request.Yes)
+	return landlord.callTable(self, reply, landlordattack.TableBidCommand, request.Turn, request.Yes)
 }
 
 func (landlord *comLandlord) onRob(self gsr.CommandContext, reply protocol.Context, request *demopb.LandlordRobRequest) error {
-	return landlord.callRoom(self, reply, landlordattack.RoomRobCommand, request.Turn, request.Yes)
+	return landlord.callTable(self, reply, landlordattack.TableRobCommand, request.Turn, request.Yes)
 }
 
 // ProtocolHandlers 返回本游戏的客户端协议入口。
@@ -200,11 +203,11 @@ func (landlord *comLandlord) CommandHandlers() map[runtime.CommandID]any {
 
 // Disconnect 尽力离开并清空路由；失败由所属 Agent 记录，组件不关闭连接。
 func (landlord *comLandlord) Disconnect(self gsr.ServiceContext) error {
-	defer func() { landlord.room = "" }()
-	if landlord.room == "" {
+	defer func() { landlord.tableID, landlord.tableService = "", "" }()
+	if !landlord.Entered() {
 		return nil
 	}
 	identity := landlord.deps.Identity()
-	_, err := landlord.deps.Call(self, "landlord", landlord.room, landlordattack.RoomLeaveCommand, identity.UserID, identity.LoginID)
+	_, err := landlord.deps.Call(self, "landlord", landlord.tableService, landlordattack.TableLeaveCommand, identity.UserID, identity.LoginID)
 	return err
 }

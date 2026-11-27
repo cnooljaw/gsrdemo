@@ -13,6 +13,7 @@ import (
 	landlordrpc "github.com/cnooljaw/gsrdemo/common/rpc/landlord"
 	"github.com/cnooljaw/gsrdemo/common/rpc/landlordattack"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
+	"github.com/cnooljaw/gsrdemo/common/table"
 )
 
 // reservationDirectoryProbe 只在 owner 回调内推进预留期限，避免测试等待三十秒或跨 Service 改状态。
@@ -22,8 +23,8 @@ var _ gsr.Service = (*reservationDirectoryProbe)(nil)
 
 func (probe *reservationDirectoryProbe) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
 	if cmd == 98 || cmd == 99 {
-		room := args[0].(string)
-		table, exists := probe.tables[room]
+		id := table.ID(args[0].(string))
+		table, exists := probe.tables[id]
 		if cmd == 99 {
 			for uid := range table.Pending {
 				table.Pending[uid] = time.Now().Add(-time.Second)
@@ -50,7 +51,7 @@ func (*reservationTableProbe) OnStart(ctx context.Context, self gsr.ServiceConte
 
 func (probe *reservationTableProbe) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
 	value, err := probe.attackService.Handle(self, cmd, args...)
-	if cmd == landlordattack.RoomJoinCommand && err == nil && probe.joinDelay != 0 {
+	if cmd == landlordattack.TableJoinCommand && err == nil && probe.joinDelay != 0 {
 		close(probe.joined)
 		time.Sleep(probe.joinDelay)
 	}
@@ -90,7 +91,7 @@ func TestUnjoinedReservationReclaimsLiveTable(t *testing.T) {
 			routes, room, memberships, _ := startReservationTable(t, 3, login, 0)
 			if rejected {
 				for uid := uint64(1); uid <= 3; uid++ {
-					_, err := landlordTestRPC(t, routes, "landlord", room, landlordattack.RoomJoinCommand, uid, login, "access-01", "agent", memberships[uid])
+					_, err := landlordTestRPC(t, routes, "landlord", room, landlordattack.TableJoinCommand, uid, login, "access-01", "agent", memberships[uid])
 					if !errors.Is(err, errLandlordStale) {
 						t.Fatalf("未明确拒绝旧登录: %v", err)
 					}
@@ -98,14 +99,14 @@ func TestUnjoinedReservationReclaimsLiveTable(t *testing.T) {
 			}
 			landlordTestValue(t, routes, "landlord", landlordrpc.ServiceName, 99, room)
 			if !rejected {
-				_, err := landlordTestRPC(t, routes, "landlord", room, landlordattack.RoomJoinCommand, uint64(1), login, "access-01", "agent", memberships[1])
+				_, err := landlordTestRPC(t, routes, "landlord", room, landlordattack.TableJoinCommand, uint64(1), login, "access-01", "agent", memberships[1])
 				if !errors.Is(err, errLandlordStale) && !errors.Is(err, runtime.ErrServiceNotFound) && !errors.Is(err, runtime.ErrServiceClosed) {
 					t.Fatalf("迟到 Join 没有被拒绝: %v", err)
 				}
 			}
 			deadline := time.Now().Add(3 * time.Second)
 			for {
-				_, err := landlordTestRPC(t, routes, "landlord", room, landlordattack.RoomSnapshotCommand, uint64(1), login)
+				_, err := landlordTestRPC(t, routes, "landlord", room, landlordattack.TableSnapshotCommand, uint64(1), login)
 				if errors.Is(err, runtime.ErrServiceNotFound) || errors.Is(err, runtime.ErrServiceClosed) {
 					break
 				}
@@ -128,7 +129,7 @@ func TestTimedOutJoinKeepsActualMember(t *testing.T) {
 	routes, room, memberships, joined := startReservationTable(t, 1, "login", 1500*time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	caller := &landlordTestCaller{ctx: ctx, cancel: cancel, node: "landlord", name: room, cmd: landlordattack.RoomJoinCommand,
+	caller := &landlordTestCaller{ctx: ctx, cancel: cancel, node: "landlord", name: room, cmd: landlordattack.TableJoinCommand,
 		args: []any{uint64(1), "login", "access-01", "agent", memberships[1]}}
 	if err := gsr.Run(ctx, gsr.Config{Logging: logging.Config{Directory: t.TempDir()}, Cluster: gsr.ClusterConfig{Nodes: routes}}, caller); err != nil {
 		t.Fatal(err)
@@ -142,7 +143,7 @@ func TestTimedOutJoinKeepsActualMember(t *testing.T) {
 		t.Fatal("测试 Join 未在超时前实际完成")
 	}
 	landlordTestValue(t, routes, "landlord", landlordrpc.ServiceName, 99, room)
-	view := landlordTestValue(t, routes, "landlord", room, landlordattack.RoomSnapshotCommand, uint64(1), "login").(map[string]any)
+	view := landlordTestValue(t, routes, "landlord", room, landlordattack.TableSnapshotCommand, uint64(1), "login").(map[string]any)
 	if len(view["players"].([]any)) != 1 {
 		t.Fatal("Call 超时后的真实成员被删除")
 	}

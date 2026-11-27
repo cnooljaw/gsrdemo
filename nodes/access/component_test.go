@@ -10,6 +10,7 @@ import (
 	"github.com/cnooljaw/gsr/protocol"
 	commonv1 "github.com/cnooljaw/gsr/protocol/gen/go/gsr/common/v1"
 	"github.com/cnooljaw/gsr/runtime"
+	landlordrpc "github.com/cnooljaw/gsrdemo/common/rpc/landlord"
 	"github.com/cnooljaw/gsrdemo/common/rpc/landlordattack"
 	molerpc "github.com/cnooljaw/gsrdemo/common/rpc/mole"
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
@@ -82,6 +83,46 @@ func TestMoleLeaveRequiresConfirmation(t *testing.T) {
 	}
 }
 
+// TestLandlordEnterDiscardsMissingTableByID 保护已消失牌桌按桌 ID 清理，重选后使用新地址入桌。
+func TestLandlordEnterDiscardsMissingTableByID(t *testing.T) {
+	steps := []struct {
+		service cluster.ServiceName
+		command runtime.CommandID
+		result  any
+		err     error
+	}{
+		{landlordrpc.ServiceName, landlordrpc.ResolveCommand, map[string]any{"table_id": "table-a", "service_name": "service-a", "membership": "seat-a"}, nil},
+		{"service-a", landlordattack.TableJoinCommand, nil, runtime.ErrServiceNotFound},
+		{landlordrpc.ServiceName, landlordrpc.DiscardCommand, nil, nil},
+		{landlordrpc.ServiceName, landlordrpc.ResolveCommand, map[string]any{"table_id": "table-b", "service_name": "service-b", "membership": "seat-b"}, nil},
+		{"service-b", landlordattack.TableJoinCommand, map[string]any{"table_id": "table-b"}, nil},
+	}
+	calls := 0
+	game := newComLandlord(componentDependencies{
+		Identity:   func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} },
+		AllowEnter: func(string) error { return nil },
+		Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, command runtime.CommandID, args ...any) (any, error) {
+			if calls >= len(steps) {
+				t.Fatalf("意外调用 %s/%s/%d", node, service, command)
+			}
+			step := steps[calls]
+			calls++
+			if node != "landlord" || service != step.service || command != step.command {
+				t.Fatalf("第 %d 次调用寻址错误：%s/%s/%d", calls, node, service, command)
+			}
+			if command == landlordrpc.DiscardCommand && service == landlordrpc.ServiceName && (len(args) != 1 || args[0] != "table-a") {
+				t.Fatalf("清理目录应按旧桌 ID：%v", args)
+			}
+			return step.result, step.err
+		},
+	})
+	response, err := componentRequest(t, game, demopb.MsgId_C2S_LANDLORD_ENTER)
+	if err != nil || response.MsgId != uint32(demopb.MsgId_S2C_LANDLORD_ENTER) || calls != len(steps) ||
+		game.tableID != "table-b" || game.tableService != "service-b" {
+		t.Fatalf("未成功切到新桌：%v %v，调用次数 %d", response, err, calls)
+	}
+}
+
 // TestLandlordLeaveClearsMissingRoom 保护只在原桌明确不存在后解除离开超时留下的进入互斥。
 func TestLandlordLeaveClearsMissingRoom(t *testing.T) {
 	var callErr error
@@ -90,7 +131,7 @@ func TestLandlordLeaveClearsMissingRoom(t *testing.T) {
 	game := newComLandlord(componentDependencies{
 		Identity: agent.session.snapshot,
 		Call: func(_ gsr.ServiceContext, node cluster.NodeID, room cluster.ServiceName, cmd runtime.CommandID, args ...any) (any, error) {
-			if node != "landlord" || room != "old-room" || cmd != landlordattack.RoomLeaveCommand ||
+			if node != "landlord" || room != "old-room" || cmd != landlordattack.TableLeaveCommand ||
 				len(args) != 2 || args[0] != uint64(7) || args[1] != "current" {
 				t.Fatalf("离开请求未使用原桌和当前登录：%s/%s/%d %v", node, room, cmd, args)
 			}
@@ -98,7 +139,7 @@ func TestLandlordLeaveClearsMissingRoom(t *testing.T) {
 			return nil, callErr
 		},
 	})
-	game.room = "old-room"
+	game.tableID, game.tableService = "old-table", "old-room"
 	agent.games = []gameComponent{game}
 	for _, failure := range []error{
 		runtime.ErrCallTimeout,
@@ -133,14 +174,10 @@ func TestGameSnapshotRepliesMatchCurrentRoute(t *testing.T) {
 		t.Run(request.name, func(t *testing.T) {
 			for _, route := range []string{"other-room", "current-room"} {
 				t.Run(route, func(t *testing.T) {
-					field := "room_name"
-					if request.id == demopb.MsgId_C2S_SNAPSHOT {
-						field = "table_id"
-					}
 					deps := componentDependencies{
 						Identity: func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} },
 						Call: func(_ gsr.ServiceContext, _ cluster.NodeID, service cluster.ServiceName, _ runtime.CommandID, args ...any) (any, error) {
-							expectedService := cluster.ServiceName("current-room")
+							expectedService := cluster.ServiceName("current-service")
 							if request.id == demopb.MsgId_C2S_SNAPSHOT {
 								expectedService = molerpc.ServiceName
 								if len(args) != 3 || args[2] != "current-room" {
@@ -150,11 +187,11 @@ func TestGameSnapshotRepliesMatchCurrentRoute(t *testing.T) {
 							if service != expectedService || len(args) < 2 || args[0] != uint64(7) || args[1] != "current" {
 								t.Fatalf("请求未使用当前路由和身份: %s %v", service, args)
 							}
-							return map[string]any{field: route}, nil
+							return map[string]any{"table_id": route}, nil
 						},
 					}
 					mole, landlord := newComMole(deps), newComLandlord(deps)
-					mole.tableID, landlord.room = "current-room", "current-room"
+					mole.tableID, landlord.tableID, landlord.tableService = "current-room", "current-room", "current-service"
 					var game gameComponent = landlord
 					if request.id == demopb.MsgId_C2S_SNAPSHOT {
 						game = mole
@@ -167,7 +204,7 @@ func TestGameSnapshotRepliesMatchCurrentRoute(t *testing.T) {
 					} else if err != nil || response.MsgId != uint32(request.response) || response.RequestId != 1 {
 						t.Fatalf("当前房间快照未正常返回: %v %v", response, err)
 					}
-					if mole.tableID != "current-room" || landlord.room != "current-room" {
+					if mole.tableID != "current-room" || landlord.tableID != "current-room" || landlord.tableService != "current-service" {
 						t.Fatal("回包替换了当前路由")
 					}
 				})
@@ -183,13 +220,13 @@ func TestLandlordActionsRequireConfirmation(t *testing.T) {
 			landlord := newComLandlord(componentDependencies{
 				Identity: func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} },
 				Call: func(_ gsr.ServiceContext, _ cluster.NodeID, service cluster.ServiceName, _ runtime.CommandID, args ...any) (any, error) {
-					if service != "current-room" || args[0] != uint64(7) || args[1] != "current" {
+					if service != "current-service" || args[0] != uint64(7) || args[1] != "current" {
 						t.Fatalf("错误身份或房间: %s %v", service, args)
 					}
 					return value, nil
 				},
 			})
-			landlord.room = "current-room"
+			landlord.tableID, landlord.tableService = "current-room", "current-service"
 			response, err := componentRequest(t, landlord, id)
 			if value == true {
 				if err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ACTION_ACK) || response.RequestId != 1 || len(response.Payload) != 0 {
@@ -282,7 +319,7 @@ func TestGameReadsCurrentIdentity(t *testing.T) {
 				return nil, runtime.ErrCallTimeout
 			}}
 			mole, landlord := newComMole(deps), newComLandlord(deps)
-			mole.tableID, landlord.room = "mole-room", "landlord-room"
+			mole.tableID, landlord.tableID, landlord.tableService = "mole-room", "landlord-room", "landlord-service"
 			snapshot := func() error { return mole.onSnapshot(nil, protocol.Context{}, &demopb.SnapshotRequest{}) }
 			if name == "landlord" {
 				snapshot = func() error { return landlord.onSnapshot(nil, protocol.Context{}, &demopb.LandlordSnapshotRequest{}) }
@@ -315,7 +352,7 @@ func TestGameDisconnectClearsRouteOnFailure(t *testing.T) {
 		return nil, runtime.ErrCallTimeout
 	}}
 	mole, landlord := newComMole(deps), newComLandlord(deps)
-	mole.tableID, landlord.room = "attack", "room"
+	mole.tableID, landlord.tableID, landlord.tableService = "attack", "room", "room-service"
 	for _, game := range []gameComponent{mole, landlord} {
 		if !game.Entered() {
 			t.Fatal("缺少测试路由")

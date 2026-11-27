@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/cnooljaw/gsr"
-	"github.com/cnooljaw/gsr/cluster"
+	"github.com/cnooljaw/gsrdemo/common/table"
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -10,15 +10,15 @@ import (
 // pushEvent 按连接身份和牌桌路由过滤迟到事件，再将规范内部值转换为客户端消息。
 func (landlord *comLandlord) pushEvent(login string, payload map[string]any, id demopb.MsgId, message proto.Message) error {
 	identity := landlord.deps.Identity()
-	if identity.UserID == 0 || login != identity.LoginID || landlord.room == "" {
+	if identity.UserID == 0 || login != identity.LoginID || !landlord.Entered() {
 		return nil
 	}
-	room, roomOK := payload["room_name"].(string)
+	tableID, tableOK := payload["table_id"].(string)
 	revision, revisionOK := payload["revision"].(uint64)
-	if !roomOK || room == "" || !revisionOK || revision == 0 {
+	if !tableOK || tableID == "" || !revisionOK || revision == 0 {
 		return errInvalidBackendReply
 	}
-	if cluster.ServiceName(room) != landlord.room {
+	if table.ID(tableID) != landlord.tableID {
 		return nil
 	}
 	switch message.(type) {
