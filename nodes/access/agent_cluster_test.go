@@ -9,7 +9,7 @@ import (
 	commonv1 "github.com/cnooljaw/gsr/protocol/gen/go/gsr/common/v1"
 	"github.com/cnooljaw/gsr/runtime"
 	"github.com/cnooljaw/gsrdemo/common/rpc/accessagent"
-	dhmjrpc "github.com/cnooljaw/gsrdemo/common/rpc/dhmj"
+	"github.com/cnooljaw/gsrdemo/common/rpc/dhmjattack"
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 	"github.com/gorilla/websocket"
 	"google.golang.org/protobuf/proto"
@@ -267,12 +267,12 @@ func TestAccessDhmjActionRequests(t *testing.T) {
 		command runtime.CommandID
 		args    []any
 	}{
-		{demopb.MsgId_C2S_DHMJ_DISCARD, &demopb.DhmjDiscardRequest{Turn: turn, Tile: 5}, dhmjrpc.DiscardCommand, []any{turn, int64(5)}},
-		{demopb.MsgId_C2S_DHMJ_RESPOND, &demopb.DhmjRespondRequest{WindowId: windowID, Action: 6}, dhmjrpc.RespondCommand, []any{windowID, int64(6)}},
-		{demopb.MsgId_C2S_DHMJ_SELF_WIN, &demopb.DhmjSelfWinRequest{Turn: turn}, dhmjrpc.SelfWinCommand, []any{turn}},
-		{demopb.MsgId_C2S_DHMJ_KONG, &demopb.DhmjKongRequest{Turn: turn, Tile: 7}, dhmjrpc.KongCommand, []any{turn, int64(7)}},
-		{demopb.MsgId_C2S_DHMJ_PASS_SELF, &demopb.DhmjPassSelfRequest{Turn: turn}, dhmjrpc.PassSelfCommand, []any{turn}},
-		{demopb.MsgId_C2S_DHMJ_TRUSTEE, &demopb.DhmjTrusteeRequest{Enabled: true}, dhmjrpc.TrusteeCommand, []any{true}},
+		{demopb.MsgId_C2S_DHMJ_DISCARD, &demopb.DhmjDiscardRequest{Turn: turn, Tile: 5}, dhmjattack.TableDiscardCommand, []any{turn, int64(5)}},
+		{demopb.MsgId_C2S_DHMJ_RESPOND, &demopb.DhmjRespondRequest{WindowId: windowID, Action: 6}, dhmjattack.TableRespondCommand, []any{windowID, int64(6)}},
+		{demopb.MsgId_C2S_DHMJ_SELF_WIN, &demopb.DhmjSelfWinRequest{Turn: turn}, dhmjattack.TableSelfWinCommand, []any{turn}},
+		{demopb.MsgId_C2S_DHMJ_KONG, &demopb.DhmjKongRequest{Turn: turn, Tile: 7}, dhmjattack.TableKongCommand, []any{turn, int64(7)}},
+		{demopb.MsgId_C2S_DHMJ_PASS_SELF, &demopb.DhmjPassSelfRequest{Turn: turn}, dhmjattack.TablePassSelfCommand, []any{turn}},
+		{demopb.MsgId_C2S_DHMJ_TRUSTEE, &demopb.DhmjTrusteeRequest{Enabled: true}, dhmjattack.TableTrusteeCommand, []any{true}},
 	} {
 		got := accessRequest(t, client, action.id, action.request)
 		if got.MsgId != uint32(demopb.MsgId_S2C_ACTION_ACK) || got.RequestId != 1 || len(got.Payload) != 0 {

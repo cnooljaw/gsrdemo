@@ -17,6 +17,7 @@ import (
 	"github.com/cnooljaw/gsr/runtime"
 	authrpc "github.com/cnooljaw/gsrdemo/common/rpc/auth"
 	dhmjrpc "github.com/cnooljaw/gsrdemo/common/rpc/dhmj"
+	"github.com/cnooljaw/gsrdemo/common/rpc/dhmjattack"
 	landlordrpc "github.com/cnooljaw/gsrdemo/common/rpc/landlord"
 	"github.com/cnooljaw/gsrdemo/common/rpc/landlordattack"
 	molerpc "github.com/cnooljaw/gsrdemo/common/rpc/mole"
@@ -188,7 +189,7 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 		switch command {
 		case dhmjrpc.JoinCommand, dhmjrpc.SnapshotCommand:
 			return map[string]any{
-				"table_id": "dhmj-1", "seat": int64(0), "phase": "playing",
+				"table_id": "dhmj-1", "service_name": "dhmj-table-dhmj-1", "seat": int64(0), "phase": "playing",
 				"revision": uint64(8),
 				"players":  []any{map[string]any{"seat": int64(0), "user_id": args[0], "ready": true}},
 				"hand":     []any{int64(1), int64(2)},
@@ -196,15 +197,18 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 			}, nil
 		case dhmjrpc.ReadyCommand:
 			return true, nil
-		case dhmjrpc.DiscardCommand, dhmjrpc.RespondCommand, dhmjrpc.SelfWinCommand,
-			dhmjrpc.KongCommand, dhmjrpc.PassSelfCommand, dhmjrpc.TrusteeCommand:
-			service.hits <- append([]any{command}, args...)
-			if command == dhmjrpc.DiscardCommand && len(args) == 4 && args[2] == uint64(0) {
-				return nil, runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.invalid_turn", "无效轮次")
-			}
-			return true, nil
 		case dhmjrpc.LeaveCommand:
 			service.current = nil
+			return true, nil
+		}
+	case "dhmj-table-dhmj-1":
+		switch command {
+		case dhmjattack.TableDiscardCommand, dhmjattack.TableRespondCommand, dhmjattack.TableSelfWinCommand,
+			dhmjattack.TableKongCommand, dhmjattack.TablePassSelfCommand, dhmjattack.TableTrusteeCommand:
+			service.hits <- append([]any{command}, args...)
+			if command == dhmjattack.TableDiscardCommand && len(args) == 4 && args[2] == uint64(0) {
+				return nil, runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.invalid_turn", "无效轮次")
+			}
 			return true, nil
 		}
 	case molerpc.ServiceName:
@@ -264,7 +268,7 @@ type accessFixtureMain struct {
 var _ gsr.Service = (*accessFixtureMain)(nil)
 
 func (service *accessFixtureMain) OnStart(ctx context.Context, self gsr.ServiceContext) error {
-	for _, role := range []string{authrpc.ServiceName, tokenrpc.ServiceName, onlinerpc.ServiceName, moleentry.ServiceName, molerpc.ServiceName, landlordrpc.ServiceName, "room-service", dhmjrpc.ServiceName} {
+	for _, role := range []string{authrpc.ServiceName, tokenrpc.ServiceName, onlinerpc.ServiceName, moleentry.ServiceName, molerpc.ServiceName, landlordrpc.ServiceName, "room-service", dhmjrpc.ServiceName, "dhmj-table-dhmj-1"} {
 		id, err := self.CreateService(ctx, &accessBackendFixture{role: role, hits: service.hits, scenario: service.scenario, barrier: service.barrier})
 		if err != nil {
 			return err

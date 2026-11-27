@@ -1,6 +1,6 @@
 # Dhmj · 四人定海麻将
 
-客户端使用[公共桌协议](../../docs/PROTOCOL.md#13-公共桌协议)，Access 调用固定目录。目录负责随机凑桌、准备和重登，为每桌分配 TableID。开局后目录通过本地 ServiceID 调用牌桌，每桌由独立 AttackService 串行持有手牌、响应窗口和托管状态。
+客户端使用[公共桌协议](../../docs/PROTOCOL.md#13-公共桌协议)。目录负责随机凑桌、准备和重登，入桌时给 Access 返回桌号和服务名。开局后 Access 直呼本桌 AttackService，牌桌串行处理玩法、校验当前登录。
 
 - [directory.go](directory.go) 管理座位与登录路由，转发同桌事件。开局接续等待区序号。局中离开保留座位并托管，重登确认解除托管后才更新在线路由。
 - [attackservice.go](attackservice.go) 处理牌桌操作和服务端计时。[turn.go](turn.go) 裁决弃牌响应，[selfaction.go](selfaction.go) 处理自摸与杠，[roundevents.go](roundevents.go) 按接收座位生成事件。

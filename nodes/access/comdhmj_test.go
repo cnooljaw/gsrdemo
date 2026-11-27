@@ -17,7 +17,7 @@ import (
 func TestDhmjComponentLifecycle(t *testing.T) {
 	identity := agentIdentity{UserID: 7, LoginID: "current", AccessNode: "access-01", AgentName: "agent-7"}
 	snapshot := map[string]any{
-		"table_id": "dhmj-1", "seat": int64(1), "phase": "playing",
+		"table_id": "dhmj-1", "service_name": "dhmj-table-dhmj-1", "seat": int64(1), "phase": "playing",
 		"dealer_seat": int64(0), "remaining": int64(0),
 		"players": []any{
 			map[string]any{"user_id": uint64(5), "seat": int64(0)},

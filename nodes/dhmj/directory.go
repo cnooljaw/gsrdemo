@@ -22,12 +22,6 @@ const (
 	readyCommand    runtime.CommandID = 2
 	snapshotCommand runtime.CommandID = 3
 	leaveCommand    runtime.CommandID = 4
-	discardCommand  runtime.CommandID = 5
-	respondCommand  runtime.CommandID = 6
-	selfWinCommand  runtime.CommandID = 7
-	kongCommand     runtime.CommandID = 8
-	passSelfCommand runtime.CommandID = 9
-	trusteeCommand  runtime.CommandID = 10
 )
 
 // 目录内部命令通过本地 ServiceID 校验来源。
@@ -64,6 +58,10 @@ type tablePlayer struct {
 
 func (player tablePlayer) userID() uint64 { return player.uid }
 
+func tableServiceName(id gametable.ID) cluster.ServiceName {
+	return cluster.ServiceName("dhmj-table-" + string(id))
+}
+
 type table struct {
 	id        gametable.ID
 	players   [seatCount]tablePlayer
@@ -89,9 +87,6 @@ func newDirectory(rules roomRules, journal settlementJournal) *directory {
 	d.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		joinCommand: d.handleJoin, readyCommand: d.handleReady,
 		snapshotCommand: d.handleSnapshot, leaveCommand: d.handleLeave,
-		discardCommand: d.handleDiscard, respondCommand: d.handleRespond,
-		selfWinCommand: d.handleSelfWin, kongCommand: d.handleKong,
-		passSelfCommand: d.handlePassSelf, trusteeCommand: d.handleTrustee,
 		tableSettledCommand: d.handleTableSettled, sweepTablesCommand: d.handleSweepTables,
 		tableEventCommand: d.handleTableEvent,
 	})
@@ -135,16 +130,18 @@ func (d *directory) joinPlayer(self gsr.CommandContext, uid uint64, login string
 	player := &table.players[seat]
 	var view *tableView
 	if table.service != 0 {
-		command := tableSnapshotCommand
 		if table.settledAt.IsZero() && (!player.connected || player.login != login) {
-			command = tableRejoinCommand
-		}
-		view, err = table.readView(self, command, seat)
-		if err != nil {
-			if command == tableRejoinCommand && !player.connected &&
-				(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, runtime.ErrCallTimeout) || errors.Is(err, errInvalidReply)) {
-				table.sendOfflineTrustee(self, seat)
+			view, err = table.readView(self, tableRejoinCommand, seat, login)
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, runtime.ErrCallTimeout) || errors.Is(err, errInvalidReply) {
+				// 重登可能已换过登录。撤销未确认的操作权限，后续仍可重新进入。
+				player.connected = false
+				player.access, player.agent = "", ""
+				_ = table.sendOfflineTrustee(self, seat)
 			}
+		} else {
+			view, err = table.readView(self, tableSnapshotCommand, seat)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -242,7 +239,7 @@ func (d *directory) handleReady(self gsr.CommandContext, uid uint64, login strin
 	// 预留最后一位玩家的准备事件，创建成功后才发布。
 	service.game.revision = table.revision + 1
 	for i, player := range table.players {
-		service.users[i] = player.uid
+		service.users[i], service.logins[i] = player.uid, player.login
 	}
 	ctx, cancel = context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
@@ -271,10 +268,10 @@ func (d *directory) handleSnapshot(self gsr.CommandContext, uid uint64, login st
 	return table.snapshot(seat, view), nil
 }
 
-func (table *table) readView(self gsr.ServiceContext, command runtime.CommandID, seat int) (*tableView, error) {
+func (table *table) readView(self gsr.ServiceContext, command runtime.CommandID, args ...any) (*tableView, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
-	value, err := self.Call(ctx, table.service, command, seat)
+	value, err := self.Call(ctx, table.service, command, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -292,7 +289,7 @@ func (table *table) snapshot(seat int, view *tableView) map[string]any {
 			members = append(members, map[string]any{"user_id": player.uid, "seat": int64(i), "ready": player.ready})
 		}
 	}
-	reply := map[string]any{"table_id": string(table.id), "seat": int64(seat), "players": members}
+	reply := map[string]any{"table_id": string(table.id), "service_name": string(tableServiceName(table.id)), "seat": int64(seat), "players": members}
 	if view == nil {
 		reply["phase"] = "waiting"
 		reply["revision"] = table.revision
@@ -373,13 +370,18 @@ func (d *directory) handleLeave(self gsr.CommandContext, uid uint64, login strin
 		if member.login != login {
 			return false, errStaleLogin
 		}
+		if member.offlineTrusteePending {
+			err := table.sendOfflineTrustee(self, seat)
+			return err == nil, err
+		}
 		if !member.connected {
 			return true, nil
 		}
 		if table.service != 0 && table.settledAt.IsZero() {
 			table.players[seat].connected = false
 			table.players[seat].access, table.players[seat].agent = "", ""
-			table.sendOfflineTrustee(self, seat)
+			err := table.sendOfflineTrustee(self, seat)
+			return err == nil, err
 		} else {
 			d.releaseSeat(table, seat)
 			if table.service == 0 {
@@ -392,12 +394,16 @@ func (d *directory) handleLeave(self gsr.CommandContext, uid uint64, login strin
 	return false, errStaleLogin
 }
 
-func (table *table) sendOfflineTrustee(self gsr.CommandContext, seat int) {
+func (table *table) sendOfflineTrustee(self gsr.CommandContext, seat int) error {
 	err := self.Send(table.service, tableOfflineCommand, seat)
 	table.players[seat].offlineTrusteePending = errors.Is(err, runtime.ErrMailboxFull)
 	if err != nil && !table.players[seat].offlineTrusteePending {
 		_ = self.Logger().Error("定海麻将离线托管未接纳", "table_id", table.id, "seat", seat, "error", err.Error())
 	}
+	if errors.Is(err, runtime.ErrServiceNotFound) || errors.Is(err, runtime.ErrServiceClosed) || errors.Is(err, runtime.ErrServiceStopping) {
+		return nil
+	}
+	return err
 }
 
 func (table *table) pushSeat(self gsr.CommandContext, seat int, uid uint64, joined, ready bool, skipUID uint64) {
@@ -477,7 +483,7 @@ func (d *directory) handleSweepTables(self gsr.CommandContext) error {
 		}
 		for seat, player := range table.players {
 			if player.offlineTrusteePending {
-				table.sendOfflineTrustee(self, seat)
+				_ = table.sendOfflineTrustee(self, seat)
 			}
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/cnooljaw/gsr/runtime"
 	"github.com/cnooljaw/gsrdemo/common/rpc/accessagent"
 	dhmjrpc "github.com/cnooljaw/gsrdemo/common/rpc/dhmj"
+	"github.com/cnooljaw/gsrdemo/common/rpc/dhmjattack"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 	"github.com/cnooljaw/gsrdemo/common/rpc/settlementread"
 )
@@ -156,6 +157,10 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 			}
 			return value, nil
 		}
+		var serviceName cluster.ServiceName
+		callTable := func(cmd runtime.CommandID, args ...any) (any, error) {
+			return self.Cluster().Call(ctx, "dhmj", serviceName, cmd, args...)
+		}
 		bind := func(uid uint64, login string) error {
 			_, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.BindCommand, uid, login)
 			if err != nil {
@@ -194,11 +199,12 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 			scene := result.(map[string]any)
 			if uid == 1 {
 				tableID = scene["table_id"].(string)
+				serviceName = cluster.ServiceName(scene["service_name"].(string))
 			}
 			if err := checkSeats(uid, true, false, int(uid-1)); err != nil {
 				return err
 			}
-			if scene["table_id"] != tableID || scene["seat"] != int64(uid-1) || scene["phase"] != "waiting" ||
+			if scene["table_id"] != tableID || scene["service_name"] != string(serviceName) || scene["seat"] != int64(uid-1) || scene["phase"] != "waiting" ||
 				scene["revision"] != revision {
 				return errors.New("四人未依序入同一张等待桌")
 			}
@@ -216,7 +222,7 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 					return err
 				}
 			}
-			if _, err := call(dhmjrpc.DiscardCommand, uid, "login", uint64(1), int64(5)); err == nil {
+			if _, err := callTable(dhmjattack.TableDiscardCommand, uid, "login", uint64(1), int64(5)); err == nil {
 				return errors.New("等待中的牌桌接受了出牌")
 			}
 			if _, err := call(dhmjrpc.ReadyCommand, uid, "login"); err != nil {
@@ -259,6 +265,12 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 		if _, err := call(dhmjrpc.LeaveCommand, uint64(1), "login"); err != nil {
 			return err
 		}
+		if _, err := callTable(dhmjattack.TableTrusteeCommand, uint64(1), "login", false); !errors.Is(err, errStaleLogin) {
+			return fmt.Errorf("离桌后的旧登录可操作直呼牌桌：%v", err)
+		}
+		if _, err := callTable(tableRejoinCommand, 0, "login"); !errors.Is(err, runtime.ErrUnknownCommand) {
+			return fmt.Errorf("跨节点可调用内部重登命令：%v", err)
+		}
 		offline, err := call(dhmjrpc.SnapshotCommand, uint64(2), "login")
 		if err != nil {
 			return err
@@ -281,7 +293,7 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 			return errors.New("重登的快照仍为托管")
 		}
 		hand, ok := scene["hand"].([]any)
-		if scene["table_id"] != tableID || scene["seat"] != int64(0) || scene["phase"] != "playing" || !ok || len(hand) != 14 {
+		if scene["table_id"] != tableID || scene["service_name"] != string(serviceName) || scene["seat"] != int64(0) || scene["phase"] != "playing" || !ok || len(hand) != 14 {
 			return errors.New("重连未恢复原牌桌和本人暗手")
 		}
 		flowers := scene["seat_tiles"].([]any)[0].(map[string]any)["flowers"].([]any)
@@ -307,11 +319,11 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 			{1, "new-login", turn - 1, tile},
 			{1, "new-login", turn, tile + 256},
 		} {
-			if _, err := call(dhmjrpc.DiscardCommand, attempt.uid, attempt.login, attempt.turn, attempt.tile); err == nil {
+			if _, err := callTable(dhmjattack.TableDiscardCommand, attempt.uid, attempt.login, attempt.turn, attempt.tile); err == nil {
 				return errors.New("非法远程出牌被接受")
 			}
 		}
-		if value, err := call(dhmjrpc.DiscardCommand, uint64(1), "new-login", turn, tile); err != nil || value != true {
+		if value, err := callTable(dhmjattack.TableDiscardCommand, uint64(1), "new-login", turn, tile); err != nil || value != true {
 			return fmt.Errorf("当前座位出牌未执行：%v %w", value, err)
 		}
 		discardRevision := scene["revision"].(uint64) + 1

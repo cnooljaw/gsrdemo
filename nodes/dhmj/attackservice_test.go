@@ -68,7 +68,7 @@ func TestResumeManualControlRespectsDeadline(t *testing.T) {
 				var view tableView
 				var err error
 				if path == "重登" {
-					view, err = table.handleRejoin(self, 0)
+					view, err = table.handleRejoin(self, 0, "new-login")
 				} else {
 					if ok, err := table.handleTrustee(self, 0, false); !ok || err != nil {
 						t.Fatalf("主动取消未确认：%v %v", ok, err)
@@ -157,7 +157,7 @@ func (m *tableTestMain) Handle(self gsr.CommandContext, cmd runtime.CommandID, a
 	if cmd == testEnableTrusteeCommand {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		if _, err := self.Call(ctx, m.id, tableTrusteeCommand, 0, true); err != nil {
+		if _, err := self.Call(ctx, m.id, tableTrusteeCommand, uint64(7), "login", true); err != nil {
 			return nil, err
 		}
 		_, err := self.After(100*time.Millisecond, testObserveCommand)
@@ -199,6 +199,7 @@ func TestAttackServiceRunsOwnTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	table.users[0], table.logins[0] = 7, "login"
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	done := make(chan error, 1)

@@ -187,7 +187,7 @@ Access 支持推送 `1396 DhmjSettlementPush`，字段为 `table_id` 和本人 `
 
 | 项目 | 约定 |
 | --- | --- |
-| 定位 | `Node + ServiceName + CommandID`；节点来自 [nodes.yaml](../configs/nodes.yaml)，斗地主牌桌的 ServiceName 由目录返回，桌 ID 用于业务校验 |
+| 定位 | `Node + ServiceName + CommandID`；节点来自 [nodes.yaml](../configs/nodes.yaml)，斗地主和定海麻将的牌桌 ServiceName 由各自目录返回，桌 ID 用于业务校验 |
 | 命令归属 | CommandID 从属于 Service，不同 Service 可重复；公开命令由各自 Service 文件生成到 `common/rpc/<service>`，维护约定见 [Go 代码规范](GO-CODE-STYLE.md#331-service-命令与共享契约)，当前入口见 [Service 契约与寻址](DESIGN.md#23-service-契约与寻址) |
 | 生成边界 | 名称和编号同步的检查不能代替参数、结果和完整接线验证；Service 公私标记不提供网络隔离，具体规则见 [共享契约边界](GO-CODE-STYLE.md#331-service-命令与共享契约) |
 | 编码 | 直接使用 GSR Cluster ValueCodec；整数为规范 int64/uint64，集合为 map/list，不额外包装内部 Protobuf |
@@ -425,22 +425,22 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 ### 2.10 dhmj：定海麻将凑桌与准备
 
-Node 和 Service 均为 `dhmj`。目录持有座位、准备和登录路由，开局后按当前登录定位座位，用本地 ServiceID 调用牌桌。目录分配的 `table_id` 随快照和事件返回，用于校验归属并恢复同桌状态。下表请求均由 [comDhmj](../nodes/access/comdhmj.go) 使用 Call 发往目录，命令定义见[共享命令](../common/rpc/dhmj/commands.gen.go)。
+[comDhmj](../nodes/access/comdhmj.go) 使用 Call 访问 `dhmj` 节点。加入、准备、快照和离开使用固定目录 `dhmj`。目录返回 `table_id` 和当前桌的 `service_name`。客户端使用桌号识别同桌场景，服务名用于 Access 直呼本桌。命令定义见[目录契约](../common/rpc/dhmj/commands.gen.go)和[牌桌契约](../common/rpc/dhmjattack/commands.gen.go)。
 
-| Command 常量 | CommandID | 顺序参数 | 成功结果 |
-| --- | ---: | --- | --- |
-| `JoinCommand` | 1 | `U, L, N, A` | 校验 Online 后分配座位，重登恢复原座并更新当前登录。返回本人快照 |
-| `ReadyCommand` | 2 | `U, L` | true。钱包至少 3000，四人准备后创建牌桌 |
-| `SnapshotCommand` | 3 | `U, L` | 本人快照，字段见下方 |
-| `LeaveCommand` | 4 | `U, L` | true。等待中或结算已确认时释放在线座位。局中离开标记离线、保留座位并请求托管。重登期限见[麻将设计](DESIGN.md#10-定海麻将随机房与局末结算) |
-| `DiscardCommand` | 5 | `U, L, turn uint64, tile int64` | true。当前座位出牌 |
-| `RespondCommand` | 6 | `U, L, windowID uint64, action int64` | true。提交对当前窗口的选择，裁决可能仍在等待其他座位 |
-| `SelfWinCommand` | 7 | `U, L, turn uint64` | true。确认自摸 |
-| `KongCommand` | 8 | `U, L, turn uint64, tile int64` | true。暗杠或发起补杠，补杠可能开启抢杠窗口 |
-| `PassSelfCommand` | 9 | `U, L, turn uint64` | true。放弃当前自选动作，进入出牌轮次 |
-| `TrusteeCommand` | 10 | `U, L, enabled bool` | true。设置托管状态 |
+| Service | Command 常量 | CommandID | 顺序参数 | 成功结果 |
+| --- | --- | ---: | --- | --- |
+| `dhmj` | `JoinCommand` | 1 | `U, L, N, A` | 校验 Online 后分配座位，重登恢复原座并更新当前登录。返回本人快照 |
+| `dhmj` | `ReadyCommand` | 2 | `U, L` | true。钱包至少 3000，四人准备后创建牌桌 |
+| `dhmj` | `SnapshotCommand` | 3 | `U, L` | 本人快照，字段见下方 |
+| `dhmj` | `LeaveCommand` | 4 | `U, L` | true。等待中或结算已确认时释放在线座位。局中离开保留座位。牌桌接纳撤销本次登录操作权和托管的消息后确认。邮箱满时回错，目录 Pulse 补发。重登期限见[麻将设计](DESIGN.md#10-定海麻将随机房与局末结算) |
+| `ServiceName` | `TableDiscardCommand` | 2 | `U, L, turn uint64, tile int64` | true。当前座位出牌 |
+| `ServiceName` | `TableRespondCommand` | 3 | `U, L, windowID uint64, action int64` | true。提交对当前窗口的选择，裁决可能仍在等待其他座位 |
+| `ServiceName` | `TableSelfWinCommand` | 4 | `U, L, turn uint64` | true。确认自摸 |
+| `ServiceName` | `TableKongCommand` | 5 | `U, L, turn uint64, tile int64` | true。暗杠或发起补杠，补杠可能开启抢杠窗口 |
+| `ServiceName` | `TablePassSelfCommand` | 6 | `U, L, turn uint64` | true。放弃当前自选动作，进入出牌轮次 |
+| `ServiceName` | `TableTrusteeCommand` | 7 | `U, L, enabled bool` | true。设置托管状态 |
 
-Respond 动作编号为 1 右吃、2 中吃、3 左吃、4 直杠、5 碰、6 胡、7 过。两类轮次编号分别使用快照中的 `turn` 和 `window_id`。目录按当前登录查出牌桌和座位，调用者无需提供座位。
+Respond 动作编号为 1 右吃、2 中吃、3 左吃、4 直杠、5 碰、6 胡、7 过。两类轮次编号分别使用快照中的 `turn` 和 `window_id`。玩法动作由牌桌核对 UserID 和当前 LoginID 并定位座位。等待区的牌桌尚未注册服务名，玩法请求会失败。
 
 目录与牌桌通过本地 ServiceID 协作。下表列出终局、事件转发和座位回收用到的命令，注册见[目录](../nodes/dhmj/directory.go)和[牌桌](../nodes/dhmj/attackservice.go)。
 
@@ -449,14 +449,15 @@ Respond 动作编号为 1 右吃、2 中吃、3 左吃、4 直杠、5 碰、6 �
 | 牌桌 Pulse → 牌桌 | `tableTickCommand` | 8 | Send | 无 | 推进对局截止时间、终局结算与待记录清理 |
 | 牌桌 → 目录 | `tableEventCommand` | 13 | Send | `tableID table.ID, event roundEvent` | 目录核对来源，转发发牌、出牌、摸牌、补花、托管、轮次和裁决。私有牌面和选项只随本人消息发送 |
 | 牌桌 → 目录 | `tableSettledCommand` | 11 | Send | `tableID table.ID, operationID string, receipt [4]roundSilver` | 按发送者 ServiceID 核对牌桌，转发在线玩家的本人回执并开始计算离线座位的重登窗口 |
-| 目录 → 牌桌 | `tableOfflineCommand` | 10 | Send | `seat int` | 局中离线时开启托管，终局后直接完成 |
-| 目录 → 牌桌 | `tableRejoinCommand` | 11 | Call | `seat int` | 解除局中托管并在同次回调返回本人快照，终局后直接返回结算场景 |
+| 目录 → 牌桌 | `tableSnapshotCommand` | 1 | Call | `seat int` | 返回该座位的独立场景 |
+| 目录 → 牌桌 | `tableOfflineCommand` | 10 | Send | `seat int` | 清除座位操作权限，局中开启托管 |
+| 目录 → 牌桌 | `tableRejoinCommand` | 11 | Call | `seat int, login string` | 更新牌桌认可的登录，解除局中托管并返回本人快照 |
 | 目录 Pulse → 目录 | `sweepTablesCommand` | 12 | Send | 无 | 补发未接纳的离线托管，回收到期离线座位，重试关闭已空牌桌 |
 | 目录 → 牌桌 | `tableCloseCommand` | 9 | Send | 无 | 记录关闭意图，结算待记录清理完成后牌桌退出 |
 
 | 本人快照 | 字段 |
 | --- | --- |
-| 等待、进行中及结束 | `table_id string, seat int64, phase string, revision uint64, players list`。`players` 元素含 `user_id uint64, seat int64, ready bool` |
+| 等待、进行中及结束 | `table_id/service_name string, seat int64, phase string, revision uint64, players list`。`players` 元素含 `user_id uint64, seat int64, ready bool` |
 | 开局后公开状态 | `dealer_seat/remaining int64` 为庄家座位与牌墙余量，0 分别表示 0 号座位和牌墙耗尽。当前轮次用 `active_seat int64, turn/window_id uint64, window_tile/server_ms/deadline_ms int64`，无对应窗口或截止时为 0。`discards/hand_counts/trustees` 按座位返回弃牌、暗手数量和托管标志。`operation_phase string, rob_kong bool` 与轮次推送的阶段和抢杠标记一致 |
 | 开局后公开副露与花牌 | `seat_tiles list` 按 0～3 号座位排列，每项含 `flowers list`、`melds list`。副露项含 `kind string, source_seat int64, tiles list`，种类为 `eat`、`pong`、`direct_kong`、`concealed_kong`、`added_kong`。暗杠牌值公开，来源为本人座位；补杠保留原碰的来源。牌值为 int64 |
 | 开局后本人状态 | `hand` 为本人暗手。`offers` 为本人尚未提交的窗口可选动作编号，有选项时也可过。`self_action/can_self_win/can_discard bool` 表示本人能否自选、自摸或出牌。`concealed_kongs/added_kongs` 为暗杠、补杠候选牌值。牌值和动作编号均为 int64 |
@@ -539,9 +540,14 @@ C2S_LANDLORD_PLAY（1121）→ Call landlordattack.TablePlayCommand
     └─ 结果未知 → 保留同一 OperationID 和金额，按原请求重试
 ```
 
-### 3.5 定海麻将终局
+### 3.5 定海麻将牌桌操作与终局
 
 ```text
+EnterTable(game="dhmj") → Call dhmj.JoinCommand，取得本人快照及内部 service_name
+ReadyTable → Call dhmj.ReadyCommand，四人准备后创建并注册牌桌
+出牌 → 按 service_name Call dhmjattack.TableDiscardCommand
+  → 牌桌校验当前登录和轮次，返回 ActionAck
+
 终局裁决 → 牌桌本地 Send tableEventCommand 给目录
   → 目录 Send accessagent.DhmjRoundEndPushCommand
   → Agent 下发 S2C_DHMJ_ROUND_END_PUSH（1399）

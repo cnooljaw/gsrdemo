@@ -31,13 +31,20 @@ func (self *directoryTrusteeContext) Send(_ runtime.ServiceID, command runtime.C
 }
 
 func (self *directoryTrusteeContext) Call(_ context.Context, _ runtime.ServiceID, command runtime.CommandID, args ...any) (any, error) {
-	if (command != tableRejoinCommand && command != tableSnapshotCommand) || len(args) != 1 {
-		return nil, runtime.ErrUnknownCommand
+	switch command {
+	case tableRejoinCommand:
+		if len(args) == 2 && args[1] == "new" {
+			return tableView{}, self.callErr
+		}
+	case tableSnapshotCommand:
+		if len(args) == 1 {
+			return tableView{}, self.callErr
+		}
 	}
-	return tableView{}, self.callErr
+	return nil, runtime.ErrUnknownCommand
 }
 
-// TestOfflineTrusteeRetriesOnlyUntilRejoin 保护失败重登保留离线座位，确认重登后撤销待补发托管。
+// TestOfflineTrusteeRetriesOnlyUntilRejoin 保护托管未入邮箱时拒绝确认离桌，且只重试到确认重登。
 func TestOfflineTrusteeRetriesOnlyUntilRejoin(t *testing.T) {
 	d := newDirectory(defaultRoomRules, settlementJournal{})
 	d.pulse = 1
@@ -46,8 +53,8 @@ func TestOfflineTrusteeRetriesOnlyUntilRejoin(t *testing.T) {
 	table.service = 42
 	self := &directoryTrusteeContext{full: true}
 	for uid, login := range map[uint64]string{1: "old", 2: "second"} {
-		if left, err := d.handleLeave(self, uid, login); !left || err != nil {
-			t.Fatalf("离开未确认：%v %v", left, err)
+		if left, err := d.handleLeave(self, uid, login); left || !errors.Is(err, runtime.ErrMailboxFull) {
+			t.Fatalf("托管未入邮箱时错误确认离桌：%v %v", left, err)
 		}
 	}
 	if !table.players[0].offlineTrusteePending || !table.players[1].offlineTrusteePending {

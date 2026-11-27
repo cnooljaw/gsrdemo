@@ -10,17 +10,19 @@ import (
 	gametable "github.com/cnooljaw/gsrdemo/common/table"
 )
 
-// 牌桌命令只供本节点使用。目录核对登录并派发。
-//
-//rpc:service dhmjattack private
+//rpc:service dhmjattack public
 const (
-	tableSnapshotCommand runtime.CommandID = 1
 	tableDiscardCommand  runtime.CommandID = 2
 	tableRespondCommand  runtime.CommandID = 3
 	tableSelfWinCommand  runtime.CommandID = 4
 	tableKongCommand     runtime.CommandID = 5
 	tablePassSelfCommand runtime.CommandID = 6
 	tableTrusteeCommand  runtime.CommandID = 7
+)
+
+// 牌桌内部命令只允许本地来源。
+const (
+	tableSnapshotCommand runtime.CommandID = 1
 	tableTickCommand     runtime.CommandID = 8
 	tableCloseCommand    runtime.CommandID = 9
 	tableOfflineCommand  runtime.CommandID = 10
@@ -34,6 +36,7 @@ type attackService struct {
 	game        round
 	dispatcher  *gsr.Dispatcher
 	users       [seatCount]uint64
+	logins      [seatCount]string // 牌桌按当前登录授权玩法动作，空值表示离线。
 	rules       roomRules
 	journal     settlementJournal
 	settlement  *roundSettlement
@@ -55,12 +58,12 @@ func newAttackService(wall []byte, dealer int, roundWind byte) (*attackService, 
 	service := &attackService{game: game}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		tableSnapshotCommand: service.handleSnapshot,
-		tableDiscardCommand:  service.handleDiscard,
-		tableRespondCommand:  service.handleRespond,
-		tableSelfWinCommand:  service.handleSelfWin,
-		tableKongCommand:     service.handleKong,
-		tablePassSelfCommand: service.handlePassSelf,
-		tableTrusteeCommand:  service.handleTrustee,
+		tableDiscardCommand:  service.playerDiscard,
+		tableRespondCommand:  service.playerRespond,
+		tableSelfWinCommand:  service.playerSelfWin,
+		tableKongCommand:     service.playerKong,
+		tablePassSelfCommand: service.playerPassSelf,
+		tableTrusteeCommand:  service.playerTrustee,
 		tableTickCommand:     service.handleTick,
 		tableCloseCommand:    service.handleClose,
 		tableOfflineCommand:  service.handleOffline,
@@ -70,6 +73,11 @@ func newAttackService(wall []byte, dealer int, roundWind byte) (*attackService, 
 }
 
 func (service *attackService) OnStart(ctx context.Context, self gsr.ServiceContext) error {
+	if service.tableID != "" && service.directory != 0 {
+		if err := self.Node().RegisterService(tableServiceName(service.tableID), self.Self()); err != nil {
+			return err
+		}
+	}
 	service.game.startPlay(time.Now())
 	_, err := self.CreateService(ctx, &pulseService{target: self.Self(), command: tableTickCommand, period: pulsePeriod})
 	if err == nil {
@@ -82,7 +90,10 @@ func (*attackService) OnStop(context.Context) error { return nil }
 
 func (service *attackService) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
 	if self.Source() == 0 {
-		return nil, runtime.ErrUnknownCommand
+		switch cmd {
+		case tableSnapshotCommand, tableTickCommand, tableCloseCommand, tableOfflineCommand, tableRejoinCommand:
+			return nil, runtime.ErrUnknownCommand
+		}
 	}
 	return service.dispatcher.Handle(self, cmd, args...)
 }
@@ -151,10 +162,6 @@ func (service *attackService) handleSnapshot(_ gsr.CommandContext, seat int) (ta
 	return view, nil
 }
 
-func (service *attackService) handleDiscard(self gsr.CommandContext, seat int, turn uint64, tile byte) (bool, error) {
-	return service.actionResult(self, service.game.discard(seat, turn, tile, time.Now()))
-}
-
 func (service *attackService) sendEvents(self gsr.ServiceContext) {
 	state := service.game.currentTurn()
 	if state != service.lastTurn {
@@ -176,22 +183,6 @@ func (service *attackService) sendEvents(self gsr.ServiceContext) {
 	service.game.events = service.game.events[:0]
 }
 
-func (service *attackService) handleRespond(self gsr.CommandContext, seat int, windowID uint64, action responseAction) (bool, error) {
-	return service.actionResult(self, service.game.respond(seat, windowID, action, time.Now()))
-}
-
-func (service *attackService) handleSelfWin(self gsr.CommandContext, seat int, turn uint64) (bool, error) {
-	return service.actionResult(self, service.game.selfWin(seat, turn, time.Now()))
-}
-
-func (service *attackService) handleKong(self gsr.CommandContext, seat int, turn uint64, tile byte) (bool, error) {
-	return service.actionResult(self, service.game.declareKong(seat, turn, tile, time.Now()))
-}
-
-func (service *attackService) handlePassSelf(self gsr.CommandContext, seat int, turn uint64) (bool, error) {
-	return service.actionResult(self, service.game.passSelf(seat, turn, time.Now()))
-}
-
 func (service *attackService) handleTrustee(self gsr.CommandContext, seat int, enabled bool) (bool, error) {
 	game := &service.game
 	if enabled {
@@ -210,6 +201,7 @@ func (service *attackService) handleOffline(self gsr.CommandContext, seat int) e
 	if self.Source() != service.directory || !validSeat(seat) {
 		return runtime.ErrUnknownCommand
 	}
+	service.logins[seat] = ""
 	if service.game.end != nil {
 		return nil
 	}
@@ -218,10 +210,11 @@ func (service *attackService) handleOffline(self gsr.CommandContext, seat int) e
 	return nil
 }
 
-func (service *attackService) handleRejoin(self gsr.CommandContext, seat int) (tableView, error) {
-	if self.Source() != service.directory || !validSeat(seat) {
+func (service *attackService) handleRejoin(self gsr.CommandContext, seat int, login string) (tableView, error) {
+	if self.Source() != service.directory || !validSeat(seat) || login == "" {
 		return tableView{}, runtime.ErrUnknownCommand
 	}
+	service.logins[seat] = login
 	if service.game.end == nil {
 		service.game.resumeManualControl(seat, time.Now())
 		service.sendEvents(self)
