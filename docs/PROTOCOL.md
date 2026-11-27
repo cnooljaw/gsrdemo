@@ -131,7 +131,7 @@ Enter 返回当前余额基线；即时 Hit 的 silver 可不含 confirmed。acc
 
 Access 取当前连接的 UserID 和 LoginID，牌桌按服务器轮次、响应窗口和可选动作裁决。Respond 的动作编号见[麻将目录 RPC](#210-dhmj定海麻将凑桌与准备)。`ActionAck` 只确认当前请求，不附牌面或结算数据。收到 Respond 的成功回执后，客户端可清空原 `window_id` 的本人选项，窗口和截止时间由后续推送更新。若已进入新窗口，保留新窗口选项。请求超时后，可用 Snapshot 确认当前状态。
 
-Access 支持推送 `1396 DhmjSettlementPush`，字段为 `table_name` 和本人 `settlement`，`request_id` 为 0。麻将目录在结算确认后向各在线玩家发送本人回执。未收到推送时，可通过快照恢复结果。
+Access 支持推送 `1396 DhmjSettlementPush`，字段为 `table_name` 和本人 `settlement`，`request_id` 为 0。麻将目录在结算确认后向各在线玩家发送本人回执。漏收时，可在原牌桌和本人座位仍保留期间读取快照。座位回收与节点重启的边界见[麻将设计](DESIGN.md#10-定海麻将随机房与局末结算)和[持久化与故障汇总](DESIGN.md#8-持久化与故障边界汇总)。
 
 `1392 DhmjDiscardPush` 发给同桌在线玩家，`request_id` 为 0。字段为 `table_name string, revision/turn uint64, seat/tile int64`，`turn` 是本次出牌使用的轮次。等待区和开局后的牌局事件共用一条递增序号，第一位玩家进桌从 1 开始。快照始终返回当前 `revision`，客户端可忽略快照已包含的事件，发现缺口时可重新请求快照。
 
@@ -368,7 +368,7 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 ### 2.8 内部错误
 
-以下是服务端稳定 Domain Code 及相关 GSR 错误；C/S 只收到第 1.5 节的框架安全错误。参数类型/数量错误与未知命令沿用 GSR `runtime.invalid_command_arguments / runtime.unknown_command`。
+以下是服务端稳定 Domain Code 及相关 GSR 错误。框架返回给客户端的错误见[第 1.6 节](#16-错误)。参数类型或数量错误与未知命令沿用 GSR `runtime.invalid_command_arguments` 和 `runtime.unknown_command`。
 
 | 节点/能力 | 错误码 | 调用方处置 |
 | --- | --- | --- |

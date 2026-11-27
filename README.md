@@ -83,7 +83,21 @@ done
 unset demo_password
 ```
 
-此步骤只做一次；账号已存在会报错，不会覆盖密码。已有账号可用其 UserID 单独执行 `-init-wallet`：相同初始金额重复执行不会重复发放，改金额会拒绝。服务启动不自动注册账号或创建钱包。
+账号已有时，`-create-user` 会报错并保留原密码。如果命令中途停止，先在 MySQL 控制台查看已经创建的账号和 UserID。
+
+```sql
+SELECT CAST(username AS CHAR) AS username, user_id
+FROM gsrdemo_login.accounts
+WHERE username IN ('demo1', 'demo2', 'demo3', 'demo4')
+ORDER BY username;
+```
+
+对已有账号，在终端按查到的 UserID 补跑钱包初始化。同一初始金额重复执行只返回原结果，改金额会拒绝。再把上面循环的账号列表改成尚未创建的账号，使用原演示密码继续。
+
+```shell
+read -r 'demo_user_id?查询到的 UserID: '
+./bin/settlement -config configs/settlement-01.local.yaml -init-wallet "$demo_user_id" -silver 10000
+```
 
 ### 4. 初始化地鼠检查点（仅地鼠需要）
 
@@ -187,7 +201,7 @@ unset demo_password
 
 默认仍连接 access-01；需要跨接入时，在终端 B 的 node 命令后添加 `--url ws://127.0.0.1:7889/ws`。客户端自动随机入桌、准备、叫抢地主、出牌/不出，等待整局结算后离开。发牌后等待 3 秒，地主首次领出及两家不出后重新领出前等待 0.5 秒，均由服务器开放轮次；叫抢各等待 10 秒，出牌 20 秒。出牌超时进入托管，托管时服务器自动叫抢和出牌。三人都不叫最多重发两次；再次无人叫地主回到等待阶段后，演示机器人自动重新准备。演示机器人使用简单单张策略，服务端仍校验全部普通牌型。
 
-斗地主底分 10，每次抢地主、炸弹/王炸各翻倍。输出包含 `authenticated → login → landlord_enter → landlord_bid → landlord_action / landlord_event_play → landlord_settlement → landlord_leave`；`landlord_settlement` 携带本人的扣返、最终余额、版本和共同 OperationID，客户端直接使用该回执，不再追加查询账务。局末不先广播 pending；每桌先保存待结算请求到 Redis，再 Call 结算池，收到有效回执后向三人各推送一次最终结果，随后删除待记录，清理失败单独重试。Redis 只保留待处理请求，不积累成功流水；结算服恢复或地主节点重启后，已保存请求按原 ID 补交，避免重复入账。不恢复进行中的手牌。
+斗地主底分 10，每次抢地主、炸弹或王炸各翻倍。输出包含 `authenticated → login → landlord_enter → landlord_bid → landlord_action / landlord_event_play → landlord_settlement → landlord_leave`。`landlord_settlement` 携带本人的实际扣返、确认余额、版本和共同 OperationID。
 
 #### 定海麻将四人演示
 
@@ -200,6 +214,8 @@ unset demo_password
 ```
 
 CLI 自动准备，按牌桌事件更新手牌。能胡就胡，其余响应选择过，再按服务端轮次出牌。事件缺号、等待更新超时或动作结果未知时恢复快照。同一轮次或响应窗口的自动动作只提交一次。收到 `dhmj_settlement` 时打印本人实扣手续费、实付、实收、余额和版本，接着离桌并输出 `dhmj_leave`。
+
+斗地主和麻将的原牌桌仍在时，会继续重试已保存的结算请求，并向在线玩家推送本人结果。掉线玩家可在原座位仍保留时重登取快照。游戏节点重启后只补交已保存的账务请求，旧牌桌、手牌和个人回执的恢复边界见[持久化与故障汇总](docs/DESIGN.md#8-持久化与故障边界汇总)。
 
 ### 7. 停止演示
 

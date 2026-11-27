@@ -138,14 +138,14 @@ const (
 | 4. 生成 RPC 契约 | 执行 README 的 `generate rpc` 入口，核对 `common/rpc/<service>/commands.gen.go` 后再接调用方 | 跨节点引用生成常量，节点内部优先引用源定义；源定义和产物一并入库，不手改生成文件 |
 | 5. 接入客户端协议 | 按实际需要修改现有 `.proto`、生成 Go/TS 协议并接入客户端 | C/S 的 MsgID 与 Service 的 CommandID 分开；如增加 Agent 推送，命令归 `agent.go` 的同一公开命令块，并重新生成 RPC 契约 |
 | 6. 实现接入组件 | 在 access 根目录新增 `com<游戏>.go`，与 Agent 同为 `package main`；实现现有 `gameComponent` 并加入唯一 `games` 清单 | 参考 [commole](../nodes/access/commole.go)、[comlandlord](../nodes/access/comlandlord.go)；通过 `componentDependencies` 取当前身份，不保存父 Agent/self，不复制状态。进入 RPC 的错误交 `enterFailure` 分类并保留已知清理路由；关闭边界见 [DESIGN](DESIGN.md#33-失败替换与断线) |
-| 7. 补齐运行入口 | 新增节点时补 YAML、节点地址及现有工程脚本支持；按业务需要接入结算和已保存请求恢复 | 池化只影响组装，调用仍用逻辑名称；动态游戏实例使用业务返回的名称，禁止猜测实例名或池成员 ID |
+| 7. 补齐运行入口 | 新增 `configs/<节点>-01.yaml`，在 [nodes.yaml](../configs/nodes.yaml) 登记节点地址，更新 [dev.sh 的节点参数](../scripts/dev.sh#L31)和 [go.work.example](../go.work.example) | 用 `dev.sh build <节点>`、`dev.sh check <节点>`、`dev.sh run <节点>` 验证单节点入口。结算和待请求恢复按游戏实际需求接入 |
 | 8. 验证和同步文档 | 先查已有用例，按新增行为补关键失败测试，再按影响范围执行工程检查和实际通信验收 | 核对 Handler、参数和回执。验证离开结果未知、重复离开和旧 LoginID；支持托管时验证全员离线仍能推进、重登后恢复操作。涉及资金时核对原 ID、实际扣返和最终账务 |
 
 **从地鼠 Enter 看一条最小接线**：
 
 1. [game.proto](../nodes/access/proto/demo/v1/game.proto) 定义客户端消息，生成 Go/TS 类型；[comMole.ProtocolHandlers](../nodes/access/commole.go) 将 Enter MsgID 直接绑定 `onEnter`。
 2. `onEnter` 读取当前连接身份、检查进入准入，使用生成的 [moleentry 契约](../common/rpc/moleentry/commands.gen.go) Call 地鼠入口；入口和游戏 Service 的命令、Handler 与组装分别在 [MoleEntryService](../nodes/mole/moleentryservice.go)、[MoleService](../nodes/mole/moleservice.go) 和 [MainService](../nodes/mole/main_service.go)。
-3. `onEnter` 校验回包并保存组路由，再通过 `reply.Response` 返回客户端快照和余额；推送由组件的 `CommandHandlers` 注册，`Disconnect` 尽力离开。[Agent](../nodes/access/agent.go) 的 `games` 清单只需追加一次组件构造，统一完成注册和清理。
+3. `onEnter` 先提取并核对逻辑组标识，立即保存，再校验快照和余额。完整回包校验通过后才用 `reply.Response` 响应。若回包非法，已知路由供关闭连接时清理。地鼠的 `Disconnect` 即使缺组名，也会按 UserID 和 LoginID 尽力离开。推送由 `CommandHandlers` 注册，[Agent](../nodes/access/agent.go) 的 `games` 清单统一组装注册和清理。
 
 新游戏替换自己的协议、Service 和校验，不复制地鼠记账规则。客户端协议生成与 RPC 常量生成是两个独立步骤；以上只展示进入链路，超时、离开及资金边界须按该游戏实际设计补齐。
 
