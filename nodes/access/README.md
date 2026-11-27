@@ -4,6 +4,7 @@
 
 - [main_service.go](main_service.go) 创建 Gate 并组装 Agent。[agent.go](agent.go) 和 [agent_handlers.go](agent_handlers.go) 分别接入客户端 Protobuf 消息和节点内部命令。
 - [agent_login.go](agent_login.go) 处理密码认证与 Token 登录，登录成功后向 Online 绑定连接。替换旧连接和断线清理都按 LoginID 校验。
+- [agent_table.go](agent_table.go) 注册公共桌生命周期，按游戏名入桌，随后按当前桌路由。当前接入定海麻将。
 - [commole.go](commole.go)、[comlandlord.go](comlandlord.go)、[comdhmj.go](comdhmj.go) 定义各游戏的请求、推送与离开逻辑。Agent 用同一份组件清单完成注册、进入互斥和断线清理。
 - [agent_failure.go](agent_failure.go) 处理认证、登录和进入失败时的回包与关闭边界。
 

@@ -28,7 +28,7 @@ func mustMergeHandlers[ID ~uint32](groups ...map[ID]any) map[ID]any {
 func (agent *agent) mustBindHandlers(registry *protocol.Registry) {
 	names := make(map[string]bool, len(agent.games))
 	commands := []map[runtime.CommandID]any{agent.commonCommandHandlers()}
-	protocols := []map[uint32]any{agent.commonProtocolHandlers()}
+	protocols := []map[uint32]any{agent.commonProtocolHandlers(), agent.tableProtocolHandlers()}
 	for _, game := range agent.games {
 		name := game.Name()
 		if strings.TrimSpace(name) == "" || names[name] {

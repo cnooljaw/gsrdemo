@@ -242,13 +242,22 @@ func TestLandlordActionsRequireConfirmation(t *testing.T) {
 // componentRequest 通过真实协议分发器调用组件，并读取唯一的成功或错误响应。
 func componentRequest(t *testing.T, game gameComponent, id demopb.MsgId) (*commonv1.Envelope, error) {
 	t.Helper()
+	return requestWithHandlers(t, game.ProtocolHandlers(), id, nil)
+}
+
+func requestWithHandlers(t *testing.T, handlers map[uint32]any, id demopb.MsgId, request proto.Message) (*commonv1.Envelope, error) {
+	t.Helper()
 	registry, err := protocol.NewRegistry(demopb.MessageCatalogDemoV1Game)
 	if err != nil {
 		t.Fatal(err)
 	}
 	client := &accessPushClient{frames: make(chan []byte, 1)}
-	dispatcher := protocol.MustDispatcher[gsr.CommandContext](registry, client, game.ProtocolHandlers())
-	frame, err := proto.Marshal(&commonv1.Envelope{MsgId: uint32(id), RequestId: 1})
+	dispatcher := protocol.MustDispatcher[gsr.CommandContext](registry, client, handlers)
+	payload, err := proto.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame, err := proto.Marshal(&commonv1.Envelope{MsgId: uint32(id), RequestId: 1, Payload: payload})
 	if err != nil {
 		t.Fatal(err)
 	}

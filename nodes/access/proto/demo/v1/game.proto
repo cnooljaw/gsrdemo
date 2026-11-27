@@ -181,37 +181,39 @@ enum MsgId {
     kind: KIND_PUSH
   }];
 
-  // 定海麻将进桌、准备、恢复和离桌。
-  C2S_DHMJ_ENTER = 1301 [(gsr.protocol.v1.message_route) = {
-    payload_type: ".demo.v1.DhmjEnterRequest"
+  // 公共桌生命周期。
+  C2S_ENTER_TABLE = 1301 [(gsr.protocol.v1.message_route) = {
+    payload_type: ".demo.v1.EnterTableRequest"
     direction: DIRECTION_CLIENT_TO_SERVER
     kind: KIND_REQUEST
   }];
-  S2C_DHMJ_ENTER = 1302 [(gsr.protocol.v1.message_route) = {
-    payload_type: ".demo.v1.DhmjEnterResponse"
+  S2C_ENTER_TABLE = 1302 [(gsr.protocol.v1.message_route) = {
+    payload_type: ".demo.v1.EnterTableResponse"
     direction: DIRECTION_SERVER_TO_CLIENT
     kind: KIND_RESPONSE
   }];
-  C2S_DHMJ_READY = 1311 [(gsr.protocol.v1.message_route) = {
-    payload_type: ".demo.v1.DhmjReadyRequest"
+  C2S_READY_TABLE = 1311 [(gsr.protocol.v1.message_route) = {
+    payload_type: ".demo.v1.ReadyTableRequest"
     direction: DIRECTION_CLIENT_TO_SERVER
     kind: KIND_REQUEST
   }];
-  C2S_DHMJ_SNAPSHOT = 1321 [(gsr.protocol.v1.message_route) = {
-    payload_type: ".demo.v1.DhmjSnapshotRequest"
+  C2S_GET_TABLE_SNAPSHOT = 1321 [(gsr.protocol.v1.message_route) = {
+    payload_type: ".demo.v1.GetTableSnapshotRequest"
     direction: DIRECTION_CLIENT_TO_SERVER
     kind: KIND_REQUEST
   }];
-  S2C_DHMJ_SNAPSHOT = 1322 [(gsr.protocol.v1.message_route) = {
-    payload_type: ".demo.v1.DhmjSnapshotResponse"
+  S2C_GET_TABLE_SNAPSHOT = 1322 [(gsr.protocol.v1.message_route) = {
+    payload_type: ".demo.v1.GetTableSnapshotResponse"
     direction: DIRECTION_SERVER_TO_CLIENT
     kind: KIND_RESPONSE
   }];
-  C2S_DHMJ_LEAVE = 1331 [(gsr.protocol.v1.message_route) = {
-    payload_type: ".demo.v1.DhmjLeaveRequest"
+  C2S_LEAVE_TABLE = 1331 [(gsr.protocol.v1.message_route) = {
+    payload_type: ".demo.v1.LeaveTableRequest"
     direction: DIRECTION_CLIENT_TO_SERVER
     kind: KIND_REQUEST
   }];
+
+  // 定海麻将动作。
   C2S_DHMJ_DISCARD = 1341 [(gsr.protocol.v1.message_route) = {
     payload_type: ".demo.v1.DhmjDiscardRequest"
     direction: DIRECTION_CLIENT_TO_SERVER
@@ -560,21 +562,40 @@ message LandlordTurnPush {
 }
 
 
-message DhmjEnterRequest {}
-
-message DhmjEnterResponse {
-  DhmjSnapshot snapshot = 1;
+message EnterTableRequest {
+  string game = 1;
 }
 
-message DhmjReadyRequest {}
-
-message DhmjSnapshotRequest {}
-
-message DhmjSnapshotResponse {
-  DhmjSnapshot snapshot = 1;
+message EnterTableResponse {
+  TableSnapshot snapshot = 1;
 }
 
-message DhmjLeaveRequest {}
+message ReadyTableRequest {}
+
+message GetTableSnapshotRequest {}
+
+message GetTableSnapshotResponse {
+  TableSnapshot snapshot = 1;
+}
+
+message LeaveTableRequest {}
+
+message TableSnapshot {
+  string table_id = 1;
+  int64 seat = 2;
+  string phase = 3;
+  repeated TablePlayer players = 4;
+  uint64 revision = 5;
+  oneof state {
+    DhmjSnapshot dhmj = 6;
+  }
+}
+
+message TablePlayer {
+  uint64 user_id = 1;
+  int64 seat = 2;
+  bool ready = 3;
+}
 
 message DhmjDiscardRequest {
   uint64 turn = 1;
@@ -604,10 +625,6 @@ message DhmjTrusteeRequest {
 }
 
 message DhmjSnapshot {
-  string table_id = 1;
-  int64 seat = 2;
-  string phase = 3;
-  repeated DhmjPlayer players = 4;
   repeated int64 hand = 5;
   repeated DhmjDiscards discards = 6;
   repeated int64 hand_counts = 7;
@@ -625,19 +642,12 @@ message DhmjSnapshot {
   int64 deadline_ms = 19;
   DhmjSettlement settlement = 20;
   repeated DhmjSeatTiles seat_tiles = 21;
-  uint64 revision = 22;
   string operation_phase = 23;
   bool rob_kong = 24;
   bool can_discard = 25;
   DhmjRoundEnd round_end = 26;
   optional int64 dealer_seat = 27; // 开局后提供，0 是有效座位。
   optional int64 remaining = 28; // 开局后提供，0 表示牌墙已耗尽。
-}
-
-message DhmjPlayer {
-  uint64 user_id = 1;
-  int64 seat = 2;
-  bool ready = 3;
 }
 
 message DhmjDiscards {

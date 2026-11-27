@@ -21,7 +21,7 @@ type comDhmj struct {
 	cleanupJoin bool // Join 可能已执行，但没有取得可用快照。
 }
 
-var _ gameComponent = (*comDhmj)(nil)
+var _ tableGame = (*comDhmj)(nil)
 
 func newComDhmj(deps componentDependencies) *comDhmj {
 	return &comDhmj{deps: deps}
@@ -33,10 +33,6 @@ func (game *comDhmj) Entered() bool { return game.tableID != "" }
 
 func (game *comDhmj) ProtocolHandlers() map[uint32]any {
 	return map[uint32]any{
-		uint32(demopb.MsgId_C2S_DHMJ_ENTER):     game.onEnter,
-		uint32(demopb.MsgId_C2S_DHMJ_READY):     game.onReady,
-		uint32(demopb.MsgId_C2S_DHMJ_SNAPSHOT):  game.onSnapshot,
-		uint32(demopb.MsgId_C2S_DHMJ_LEAVE):     game.onLeave,
 		uint32(demopb.MsgId_C2S_DHMJ_DISCARD):   game.onDiscard,
 		uint32(demopb.MsgId_C2S_DHMJ_RESPOND):   game.onRespond,
 		uint32(demopb.MsgId_C2S_DHMJ_SELF_WIN):  game.onSelfWin,
@@ -153,10 +149,7 @@ func (game *comDhmj) handleSettlementPush(_ gsr.CommandContext, login string, pa
 	return game.deps.Push(uint32(demopb.MsgId_S2C_DHMJ_SETTLEMENT_PUSH), message)
 }
 
-func (game *comDhmj) onEnter(self gsr.CommandContext, reply protocol.Context, _ *demopb.DhmjEnterRequest) error {
-	if err := game.deps.AllowEnter(game.Name()); err != nil {
-		return err
-	}
+func (game *comDhmj) EnterTable(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
 	identity := game.deps.Identity()
 	value, err := game.deps.Call(self, dhmjNode, dhmjrpc.ServiceName, dhmjrpc.JoinCommand,
 		identity.UserID, identity.LoginID, string(identity.AccessNode), string(identity.AgentName))
@@ -164,19 +157,19 @@ func (game *comDhmj) onEnter(self gsr.CommandContext, reply protocol.Context, _ 
 		if enterOutcomeUnknown(err) {
 			game.cleanupJoin = true
 		}
-		return enterFailure(err)
+		return nil, enterFailure(err)
 	}
 	game.cleanupJoin = true
 	snapshot, err := dhmjSnapshot(value, identity.UserID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	game.tableID, game.seat, game.cleanupJoin = table.ID(snapshot.TableId), snapshot.Seat, false
-	return reply.Response(uint32(demopb.MsgId_S2C_DHMJ_ENTER), &demopb.DhmjEnterResponse{Snapshot: snapshot})
+	return snapshot, nil
 }
 
-func (game *comDhmj) onReady(self gsr.CommandContext, reply protocol.Context, _ *demopb.DhmjReadyRequest) error {
-	return game.replyAction(self, reply, dhmjrpc.ReadyCommand)
+func (game *comDhmj) ReadyTable(self gsr.CommandContext) error {
+	return game.callAction(self, dhmjrpc.ReadyCommand)
 }
 
 func (game *comDhmj) onDiscard(self gsr.CommandContext, reply protocol.Context, request *demopb.DhmjDiscardRequest) error {
@@ -203,25 +196,25 @@ func (game *comDhmj) onTrustee(self gsr.CommandContext, reply protocol.Context, 
 	return game.replyAction(self, reply, dhmjrpc.TrusteeCommand, request.Enabled)
 }
 
-func (game *comDhmj) onSnapshot(self gsr.CommandContext, reply protocol.Context, _ *demopb.DhmjSnapshotRequest) error {
+func (game *comDhmj) TableSnapshot(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
 	identity := game.deps.Identity()
 	value, err := game.callDirectory(self, identity, dhmjrpc.SnapshotCommand)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	snapshot, err := dhmjSnapshot(value, identity.UserID)
 	if err != nil || table.ID(snapshot.TableId) != game.tableID || snapshot.Seat != game.seat {
-		return errInvalidBackendReply
+		return nil, errInvalidBackendReply
 	}
-	return reply.Response(uint32(demopb.MsgId_S2C_DHMJ_SNAPSHOT), &demopb.DhmjSnapshotResponse{Snapshot: snapshot})
+	return snapshot, nil
 }
 
-func (game *comDhmj) onLeave(self gsr.CommandContext, reply protocol.Context, _ *demopb.DhmjLeaveRequest) error {
+func (game *comDhmj) LeaveTable(self gsr.CommandContext) error {
 	if err := game.callAction(self, dhmjrpc.LeaveCommand); err != nil {
 		return err
 	}
 	game.tableID = ""
-	return reply.Response(uint32(demopb.MsgId_S2C_ACTION_ACK), &demopb.ActionAck{})
+	return nil
 }
 
 func (game *comDhmj) replyAction(self gsr.CommandContext, reply protocol.Context, cmd runtime.CommandID, args ...any) error {
@@ -262,11 +255,19 @@ func (game *comDhmj) Disconnect(self gsr.ServiceContext) error {
 	return err
 }
 
-func dhmjSnapshot(value any, userID uint64) (*demopb.DhmjSnapshot, error) {
+func dhmjSnapshot(value any, userID uint64) (*demopb.TableSnapshot, error) {
 	fields, ok := value.(map[string]any)
 	seat, hasSeat := fields["seat"].(int64)
 	if !ok || !hasSeat || seat < 0 || seat >= 4 {
 		return nil, errInvalidBackendReply
+	}
+	detail := maps.Clone(fields)
+	header := map[string]any{"dhmj": detail}
+	for _, key := range []string{"table_id", "seat", "phase", "players", "revision"} {
+		if value, exists := detail[key]; exists {
+			header[key] = value
+			delete(detail, key)
+		}
 	}
 	// Cluster 使用每个座位一个牌列表，Protobuf 用消息包住每组牌。
 	if fields["phase"] == "playing" || fields["phase"] == "finished" {
@@ -282,11 +283,10 @@ func dhmjSnapshot(value any, userID uint64) (*demopb.DhmjSnapshot, error) {
 			}
 			discards[seat] = map[string]any{"tiles": list}
 		}
-		fields = maps.Clone(fields)
-		fields["discards"] = discards
+		detail["discards"] = discards
 	}
-	snapshot := &demopb.DhmjSnapshot{}
-	if err := clientMessage(fields, snapshot); err != nil {
+	snapshot := &demopb.TableSnapshot{}
+	if err := clientMessage(header, snapshot); err != nil {
 		return nil, err
 	}
 	switch snapshot.Phase {
@@ -297,10 +297,10 @@ func dhmjSnapshot(value any, userID uint64) (*demopb.DhmjSnapshot, error) {
 	if snapshot.TableId == "" {
 		return nil, errInvalidBackendReply
 	}
-	if snapshot.RoundEnd != nil && (snapshot.Phase != "finished" || !validDhmjRoundEnd(snapshot.RoundEnd)) {
+	if end := snapshot.GetDhmj().GetRoundEnd(); end != nil && (snapshot.Phase != "finished" || !validDhmjRoundEnd(end)) {
 		return nil, errInvalidBackendReply
 	}
-	if settlement := snapshot.Settlement; settlement != nil && settlement.UserId != 0 && settlement.UserId != userID {
+	if settlement := snapshot.GetDhmj().GetSettlement(); settlement != nil && settlement.UserId != 0 && settlement.UserId != userID {
 		return nil, errInvalidBackendReply
 	}
 	for _, player := range snapshot.Players {

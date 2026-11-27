@@ -62,6 +62,8 @@ type tablePlayer struct {
 	offlineTrusteePending bool
 }
 
+func (player tablePlayer) userID() uint64 { return player.uid }
+
 type table struct {
 	id        gametable.ID
 	players   [seatCount]tablePlayer
@@ -157,22 +159,19 @@ func (d *directory) joinPlayer(self gsr.CommandContext, uid uint64, login string
 func (d *directory) seatPlayer(uid uint64, login string) (*table, int, bool, error) {
 	if table := d.routes[uid]; table != nil {
 		d.expireSeats(table, time.Now())
-		for seat, member := range table.players {
-			if member.uid == uid {
-				return table, seat, false, nil
-			}
+		if seat, found := gametable.FindSeat(table.players[:], uid, tablePlayer.userID); found {
+			return table, seat, false, nil
 		}
 	}
+	player := tablePlayer{uid: uid, login: login, connected: true}
 	for _, table := range d.tables {
 		if table.service != 0 {
 			continue
 		}
-		for seat, member := range table.players {
-			if member.uid == 0 {
-				table.players[seat] = tablePlayer{uid: uid, login: login, connected: true}
-				d.routes[uid] = table
-				return table, seat, true, nil
-			}
+		if seat, found := gametable.FindSeat(table.players[:], 0, tablePlayer.userID); found {
+			table.players[seat] = player
+			d.routes[uid] = table
+			return table, seat, true, nil
 		}
 	}
 	if len(d.tables) >= maxTables {
@@ -180,7 +179,7 @@ func (d *directory) seatPlayer(uid uint64, login string) (*table, int, bool, err
 	}
 	d.nextTable++
 	table := &table{id: gametable.ID(fmt.Sprintf("dhmj-%d", d.nextTable))}
-	table.players[0] = tablePlayer{uid: uid, login: login, connected: true}
+	table.players[0] = player
 	d.tables[table.id], d.routes[uid] = table, table
 	return table, 0, true, nil
 }
@@ -188,8 +187,9 @@ func (d *directory) seatPlayer(uid uint64, login string) (*table, int, bool, err
 func (d *directory) currentSeat(uid uint64, login string) (*table, int, error) {
 	table := d.routes[uid]
 	if table != nil {
-		for seat, member := range table.players {
-			if member.uid == uid && member.login == login && member.connected {
+		if seat, found := gametable.FindSeat(table.players[:], uid, tablePlayer.userID); found {
+			player := table.players[seat]
+			if player.login == login && player.connected {
 				return table, seat, nil
 			}
 		}

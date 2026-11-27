@@ -30,7 +30,7 @@ func TestAccessDhmjSettlementOutageLiveMySQL(t *testing.T) {
 	})
 }
 
-func joinDhmjProcessTable(t *testing.T, gate string, player accessDemoPlayer) (*accessClient, *demopb.DhmjSnapshot) {
+func joinDhmjProcessTable(t *testing.T, gate string, player accessDemoPlayer) (*accessClient, *demopb.TableSnapshot) {
 	t.Helper()
 	client := dialAccess(t, gate)
 	var login demopb.LoginResponse
@@ -38,20 +38,20 @@ func joinDhmjProcessTable(t *testing.T, gate string, player accessDemoPlayer) (*
 	if login.GetUserId() != player.id {
 		t.Fatalf("登录身份错误：%d", login.GetUserId())
 	}
-	var enter demopb.DhmjEnterResponse
-	accessProcessResponse(t, client, demopb.MsgId_C2S_DHMJ_ENTER, demopb.MsgId_S2C_DHMJ_ENTER, &demopb.DhmjEnterRequest{}, &enter)
-	if enter.GetSnapshot() == nil {
+	var enter demopb.EnterTableResponse
+	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"}, &enter)
+	if enter.GetSnapshot().GetDhmj() == nil {
 		t.Fatal("进桌回执缺少快照")
 	}
 	return client, enter.GetSnapshot()
 }
 
-func dhmjProcessSnapshot(t *testing.T, client *accessClient) *demopb.DhmjSnapshot {
+func dhmjProcessSnapshot(t *testing.T, client *accessClient) *demopb.TableSnapshot {
 	t.Helper()
-	var response demopb.DhmjSnapshotResponse
-	accessProcessResponse(t, client, demopb.MsgId_C2S_DHMJ_SNAPSHOT, demopb.MsgId_S2C_DHMJ_SNAPSHOT,
-		&demopb.DhmjSnapshotRequest{}, &response)
-	if response.GetSnapshot() == nil {
+	var response demopb.GetTableSnapshotResponse
+	accessProcessResponse(t, client, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, demopb.MsgId_S2C_GET_TABLE_SNAPSHOT,
+		&demopb.GetTableSnapshotRequest{}, &response)
+	if response.GetSnapshot().GetDhmj() == nil {
 		t.Fatal("麻将回执缺少快照")
 	}
 	return response.GetSnapshot()
@@ -62,46 +62,46 @@ func dhmjProcessAction(t *testing.T, client *accessClient, id demopb.MsgId, requ
 	accessProcessResponse(t, client, id, demopb.MsgId_S2C_ACTION_ACK, request, &demopb.ActionAck{})
 }
 
-func finishDhmjWithSettlementOffline(t *testing.T, ctx context.Context, seats [4]*accessClient) *demopb.DhmjSnapshot {
+func finishDhmjWithSettlementOffline(t *testing.T, ctx context.Context, seats [4]*accessClient) *demopb.TableSnapshot {
 	t.Helper()
 	for ctx.Err() == nil {
 		view := dhmjProcessSnapshot(t, seats[0])
 		if view.GetPhase() == "finished" {
 			return view
 		}
-		if view.GetOperationPhase() == "respond" {
+		if view.GetDhmj().GetOperationPhase() == "respond" {
 			for _, client := range seats {
 				current := dhmjProcessSnapshot(t, client)
-				if current.GetWindowId() != view.GetWindowId() || current.GetOperationPhase() != "respond" {
+				if current.GetDhmj().GetWindowId() != view.GetDhmj().GetWindowId() || current.GetDhmj().GetOperationPhase() != "respond" {
 					break
 				}
-				if len(current.GetOffers()) == 0 {
+				if len(current.GetDhmj().GetOffers()) == 0 {
 					continue
 				}
 				action := int64(7) // 其余选项一律过，保留胡牌作为正常终局。
-				for _, offer := range current.GetOffers() {
+				for _, offer := range current.GetDhmj().GetOffers() {
 					if offer == 6 {
 						action = offer
 					}
 				}
-				dhmjProcessAction(t, client, demopb.MsgId_C2S_DHMJ_RESPOND, &demopb.DhmjRespondRequest{WindowId: current.GetWindowId(), Action: action})
+				dhmjProcessAction(t, client, demopb.MsgId_C2S_DHMJ_RESPOND, &demopb.DhmjRespondRequest{WindowId: current.GetDhmj().GetWindowId(), Action: action})
 			}
 			continue
 		}
-		active := view.GetActiveSeat()
+		active := view.GetDhmj().GetActiveSeat()
 		if active < 0 || active >= int64(len(seats)) {
 			t.Fatal("无效的麻将活动座位", active)
 		}
 		seat := seats[active]
 		own := dhmjProcessSnapshot(t, seat)
 		switch {
-		case own.GetCanSelfWin():
-			dhmjProcessAction(t, seat, demopb.MsgId_C2S_DHMJ_SELF_WIN, &demopb.DhmjSelfWinRequest{Turn: own.GetTurn()})
-		case own.GetSelfAction():
-			dhmjProcessAction(t, seat, demopb.MsgId_C2S_DHMJ_PASS_SELF, &demopb.DhmjPassSelfRequest{Turn: own.GetTurn()})
-		case own.GetCanDiscard():
+		case own.GetDhmj().GetCanSelfWin():
+			dhmjProcessAction(t, seat, demopb.MsgId_C2S_DHMJ_SELF_WIN, &demopb.DhmjSelfWinRequest{Turn: own.GetDhmj().GetTurn()})
+		case own.GetDhmj().GetSelfAction():
+			dhmjProcessAction(t, seat, demopb.MsgId_C2S_DHMJ_PASS_SELF, &demopb.DhmjPassSelfRequest{Turn: own.GetDhmj().GetTurn()})
+		case own.GetDhmj().GetCanDiscard():
 			var tile int64
-			for _, card := range own.GetHand() {
+			for _, card := range own.GetDhmj().GetHand() {
 				if card > 0 && card < 0x41 {
 					tile = card
 					break
@@ -110,9 +110,9 @@ func finishDhmjWithSettlementOffline(t *testing.T, ctx context.Context, seats [4
 			if tile == 0 {
 				t.Fatal("可出牌时没有普通牌")
 			}
-			dhmjProcessAction(t, seat, demopb.MsgId_C2S_DHMJ_DISCARD, &demopb.DhmjDiscardRequest{Turn: own.GetTurn(), Tile: tile})
+			dhmjProcessAction(t, seat, demopb.MsgId_C2S_DHMJ_DISCARD, &demopb.DhmjDiscardRequest{Turn: own.GetDhmj().GetTurn(), Tile: tile})
 		default:
-			t.Fatalf("无法推进麻将轮次：%s turn=%d", own.GetOperationPhase(), own.GetTurn())
+			t.Fatalf("无法推进麻将轮次：%s turn=%d", own.GetDhmj().GetOperationPhase(), own.GetDhmj().GetTurn())
 		}
 	}
 	t.Fatal("等待麻将终局超时")
@@ -136,13 +136,13 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 		}
 		seats[seat] = client
 		members[seat] = player
-		dhmjProcessAction(t, client, demopb.MsgId_C2S_DHMJ_READY, &demopb.DhmjReadyRequest{})
+		dhmjProcessAction(t, client, demopb.MsgId_C2S_READY_TABLE, &demopb.ReadyTableRequest{})
 	}
 	if err := settlement.process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	waitAccessProcessListenerClosed(t, settlement.address)
-	var finished *demopb.DhmjSnapshot
+	var finished *demopb.TableSnapshot
 	if mode == dhmjOutageAllOffline {
 		view := dhmjProcessSnapshot(t, seats[0])
 		if view.GetPhase() != "playing" {
@@ -155,7 +155,7 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 		}
 	} else {
 		finished = finishDhmjWithSettlementOffline(t, ctx, seats)
-		if finished.GetRoundEnd() == nil {
+		if finished.GetDhmj().GetRoundEnd() == nil {
 			t.Fatal("结算服停机影响了麻将裁决")
 		}
 	}
@@ -195,8 +195,8 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 		}
 		rejoined, restored := joinDhmjProcessTable(t, gate, members[seat])
 		seats[seat] = rejoined
-		if restored.GetTableId() != table || restored.GetSeat() != seat || !proto.Equal(finished.GetRoundEnd(), restored.GetRoundEnd()) ||
-			restored.GetSettlement().GetStatus() != "pending" || restored.GetSettlement().GetOperationId() != originalID {
+		if restored.GetTableId() != table || restored.GetSeat() != seat || !proto.Equal(finished.GetDhmj().GetRoundEnd(), restored.GetDhmj().GetRoundEnd()) ||
+			restored.GetDhmj().GetSettlement().GetStatus() != "pending" || restored.GetDhmj().GetSettlement().GetOperationId() != originalID {
 			t.Fatalf("重登没有恢复原局待结算：%v", restored)
 		}
 	}
@@ -218,14 +218,14 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 		if mode == dhmjOutageAllOffline {
 			rejoined, restored := joinDhmjProcessTable(t, gate, members[seat])
 			seats[seat] = rejoined
-			item := restored.GetSettlement()
+			item := restored.GetDhmj().GetSettlement()
 			if restored.GetTableId() != table || restored.GetSeat() != int64(seat) || restored.GetPhase() != "finished" ||
-				restored.GetRoundEnd() == nil || item.GetOperationId() != originalID || item.GetStatus() != "committed" ||
+				restored.GetDhmj().GetRoundEnd() == nil || item.GetOperationId() != originalID || item.GetStatus() != "committed" ||
 				item.GetUserId() != members[seat].id {
 				t.Fatalf("全员离线入账后未恢复原桌和本人结果：%v", restored)
 			}
-			if seat == 0 && (len(restored.GetTrustees()) != len(seats) || slices.Contains(restored.GetTrustees(), false)) {
-				t.Fatalf("终局缺少四人托管状态：%v", restored.GetTrustees())
+			if seat == 0 && (len(restored.GetDhmj().GetTrustees()) != len(seats) || slices.Contains(restored.GetDhmj().GetTrustees(), false)) {
+				t.Fatalf("终局缺少四人托管状态：%v", restored.GetDhmj().GetTrustees())
 			}
 			receipts[item.GetUserId()] = item
 			continue
@@ -266,6 +266,6 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 		t.Fatalf("原操作入账不唯一或实际扣返不符：%d %d/%d %v", operations, recordedDebit, recordedCredit, err)
 	}
 	for _, client := range seats {
-		dhmjProcessAction(t, client, demopb.MsgId_C2S_DHMJ_LEAVE, &demopb.DhmjLeaveRequest{})
+		dhmjProcessAction(t, client, demopb.MsgId_C2S_LEAVE_TABLE, &demopb.LeaveTableRequest{})
 	}
 }

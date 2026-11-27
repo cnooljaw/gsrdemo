@@ -192,7 +192,7 @@ func TestAccessDhmjReconnectAndLeave(t *testing.T) {
 		t.Fatal(got)
 	}
 	oldLogin := accessFixtureRPC(t, backend, 99).(map[string]any)["login_id"]
-	if got := accessRequest(t, old, demopb.MsgId_C2S_DHMJ_ENTER, &demopb.DhmjEnterRequest{}); got.MsgId != uint32(demopb.MsgId_S2C_DHMJ_ENTER) {
+	if got := accessRequest(t, old, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"}); got.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) {
 		t.Fatal(got)
 	}
 	if got := accessRequest(t, old, demopb.MsgId_C2S_ENTER, &demopb.EnterRequest{}); got.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
@@ -202,10 +202,10 @@ func TestAccessDhmjReconnectAndLeave(t *testing.T) {
 	if got := accessLogin(t, current, "alice", "password"); got.MsgId != uint32(demopb.MsgId_S2C_LOGIN) {
 		t.Fatal(got)
 	}
-	response := accessRequest(t, current, demopb.MsgId_C2S_DHMJ_ENTER, &demopb.DhmjEnterRequest{})
-	var joined demopb.DhmjEnterResponse
-	if err := proto.Unmarshal(response.Payload, &joined); err != nil || response.MsgId != uint32(demopb.MsgId_S2C_DHMJ_ENTER) ||
-		joined.GetSnapshot().GetTableId() != "dhmj-1" || len(joined.GetSnapshot().GetHand()) != 2 {
+	response := accessRequest(t, current, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"})
+	var joined demopb.EnterTableResponse
+	if err := proto.Unmarshal(response.Payload, &joined); err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) ||
+		joined.GetSnapshot().GetTableId() != "dhmj-1" || len(joined.GetSnapshot().GetDhmj().GetHand()) != 2 {
 		t.Fatalf("重登未恢复本人快照：%v %v", response, err)
 	}
 	select {
@@ -216,10 +216,10 @@ func TestAccessDhmjReconnectAndLeave(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("旧连接未离开麻将")
 	}
-	if got := accessRequest(t, current, demopb.MsgId_C2S_DHMJ_SNAPSHOT, &demopb.DhmjSnapshotRequest{}); got.MsgId != uint32(demopb.MsgId_S2C_DHMJ_SNAPSHOT) {
+	if got := accessRequest(t, current, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, &demopb.GetTableSnapshotRequest{}); got.MsgId != uint32(demopb.MsgId_S2C_GET_TABLE_SNAPSHOT) {
 		t.Fatalf("旧连接清理影响了当前快照：%v", got)
 	}
-	if got := accessRequest(t, current, demopb.MsgId_C2S_DHMJ_LEAVE, &demopb.DhmjLeaveRequest{}); got.MsgId != uint32(demopb.MsgId_S2C_ACTION_ACK) {
+	if got := accessRequest(t, current, demopb.MsgId_C2S_LEAVE_TABLE, &demopb.LeaveTableRequest{}); got.MsgId != uint32(demopb.MsgId_S2C_ACTION_ACK) {
 		t.Fatal(got)
 	}
 	if got := accessRequest(t, current, demopb.MsgId_C2S_ENTER, &demopb.EnterRequest{}); got.MsgId != uint32(demopb.MsgId_S2C_ENTER) {
@@ -238,7 +238,7 @@ func TestAccessDhmjActionRequests(t *testing.T) {
 	if got := accessRequest(t, client, demopb.MsgId_C2S_DHMJ_DISCARD, &demopb.DhmjDiscardRequest{Turn: 1, Tile: 5}); got.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
 		t.Fatalf("未入桌的连接提交了麻将动作：%v", got)
 	}
-	if got := accessRequest(t, client, demopb.MsgId_C2S_DHMJ_ENTER, &demopb.DhmjEnterRequest{}); got.MsgId != uint32(demopb.MsgId_S2C_DHMJ_ENTER) {
+	if got := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"}); got.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) {
 		t.Fatal(got)
 	}
 
@@ -275,7 +275,7 @@ func TestAccessDhmjActionRequests(t *testing.T) {
 	if got := accessRequest(t, client, demopb.MsgId_C2S_DHMJ_DISCARD, &demopb.DhmjDiscardRequest{Tile: 5}); got.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) || got.RequestId != 1 {
 		t.Fatalf("麻将拒绝旧轮次后仍返回成功：%v", got)
 	}
-	if got := accessRequest(t, client, demopb.MsgId_C2S_DHMJ_SNAPSHOT, &demopb.DhmjSnapshotRequest{}); got.MsgId != uint32(demopb.MsgId_S2C_DHMJ_SNAPSHOT) {
+	if got := accessRequest(t, client, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, &demopb.GetTableSnapshotRequest{}); got.MsgId != uint32(demopb.MsgId_S2C_GET_TABLE_SNAPSHOT) {
 		t.Fatalf("业务拒绝后无法恢复牌桌：%v", got)
 	}
 }
@@ -288,7 +288,7 @@ func TestAccessDhmjSettlementPushFiltersRecipient(t *testing.T) {
 		t.Fatal(got)
 	}
 	login := accessFixtureRPC(t, backend, 99).(map[string]any)["login_id"]
-	if got := accessRequest(t, client, demopb.MsgId_C2S_DHMJ_ENTER, &demopb.DhmjEnterRequest{}); got.MsgId != uint32(demopb.MsgId_S2C_DHMJ_ENTER) {
+	if got := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"}); got.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) {
 		t.Fatal(got)
 	}
 
@@ -330,9 +330,9 @@ func TestAccessDhmjDiscardPush(t *testing.T) {
 		t.Fatal(got)
 	}
 	login := accessFixtureRPC(t, backend, 99).(map[string]any)["login_id"]
-	response := accessRequest(t, client, demopb.MsgId_C2S_DHMJ_ENTER, &demopb.DhmjEnterRequest{})
-	var entry demopb.DhmjEnterResponse
-	if err := proto.Unmarshal(response.Payload, &entry); err != nil || response.MsgId != uint32(demopb.MsgId_S2C_DHMJ_ENTER) ||
+	response := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"})
+	var entry demopb.EnterTableResponse
+	if err := proto.Unmarshal(response.Payload, &entry); err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) ||
 		entry.GetSnapshot().GetRevision() != 8 {
 		t.Fatalf("进桌快照缺少事件序号：%v %v", response, err)
 	}
@@ -368,7 +368,7 @@ func TestAccessDhmjTilePushHidesOtherSeats(t *testing.T) {
 		t.Fatal(got)
 	}
 	login := accessFixtureRPC(t, backend, 99).(map[string]any)["login_id"]
-	if got := accessRequest(t, client, demopb.MsgId_C2S_DHMJ_ENTER, &demopb.DhmjEnterRequest{}); got.MsgId != uint32(demopb.MsgId_S2C_DHMJ_ENTER) {
+	if got := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"}); got.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) {
 		t.Fatal(got)
 	}
 	for i, seat := range []int64{2, 0} {
@@ -415,7 +415,7 @@ func TestAccessDhmjDealPush(t *testing.T) {
 		t.Fatal(got)
 	}
 	login := accessFixtureRPC(t, backend, 99).(map[string]any)["login_id"]
-	if got := accessRequest(t, client, demopb.MsgId_C2S_DHMJ_ENTER, &demopb.DhmjEnterRequest{}); got.MsgId != uint32(demopb.MsgId_S2C_DHMJ_ENTER) {
+	if got := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"}); got.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) {
 		t.Fatal(got)
 	}
 
@@ -458,7 +458,7 @@ func TestAccessDhmjTurnPush(t *testing.T) {
 		t.Fatal(got)
 	}
 	login := accessFixtureRPC(t, backend, 99).(map[string]any)["login_id"]
-	if got := accessRequest(t, client, demopb.MsgId_C2S_DHMJ_ENTER, &demopb.DhmjEnterRequest{}); got.MsgId != uint32(demopb.MsgId_S2C_DHMJ_ENTER) {
+	if got := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"}); got.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) {
 		t.Fatal(got)
 	}
 	push := func(seat int64, revision uint64, phase string, fields map[string]any) {
@@ -510,7 +510,7 @@ func TestAccessDhmjRulingPushes(t *testing.T) {
 		t.Fatal(got)
 	}
 	login := accessFixtureRPC(t, backend, 99).(map[string]any)["login_id"]
-	if got := accessRequest(t, client, demopb.MsgId_C2S_DHMJ_ENTER, &demopb.DhmjEnterRequest{}); got.MsgId != uint32(demopb.MsgId_S2C_DHMJ_ENTER) {
+	if got := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"}); got.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) {
 		t.Fatal(got)
 	}
 
@@ -567,7 +567,7 @@ func TestAccessDhmjSeatAndTrusteePush(t *testing.T) {
 		t.Fatal(got)
 	}
 	login := accessFixtureRPC(t, backend, 99).(map[string]any)["login_id"]
-	if got := accessRequest(t, client, demopb.MsgId_C2S_DHMJ_ENTER, &demopb.DhmjEnterRequest{}); got.MsgId != uint32(demopb.MsgId_S2C_DHMJ_ENTER) {
+	if got := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"}); got.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) {
 		t.Fatal(got)
 	}
 	const uid uint64 = 1<<54 + 7

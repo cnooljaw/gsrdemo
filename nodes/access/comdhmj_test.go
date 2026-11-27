@@ -39,12 +39,6 @@ func TestDhmjComponentLifecycle(t *testing.T) {
 	leaveOK := false
 	game := newComDhmj(componentDependencies{
 		Identity: func() agentIdentity { return identity },
-		AllowEnter: func(name string) error {
-			if name != "dhmj" {
-				t.Fatalf("游戏名称错误：%q", name)
-			}
-			return nil
-		},
 		Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, cmd runtime.CommandID, args ...any) (any, error) {
 			want := []any{identity.UserID, identity.LoginID}
 			if cmd == dhmjrpc.JoinCommand {
@@ -68,27 +62,45 @@ func TestDhmjComponentLifecycle(t *testing.T) {
 		},
 	})
 
+	agent := &agent{games: []gameComponent{game}}
+	handlers := agent.tableProtocolHandlers()
+	enter := &demopb.EnterTableRequest{Game: "dhmj"}
+	if _, err := requestWithHandlers(t, handlers, demopb.MsgId_C2S_ENTER_TABLE, enter); !errors.Is(err, errLoginRequired) {
+		t.Fatalf("未登录可以入桌：%v", err)
+	}
+	agent.session.userID = identity.UserID
+	if _, err := requestWithHandlers(t, handlers, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "unknown"}); !errors.Is(err, errTableGameUnavailable) {
+		t.Fatalf("未知游戏未拒绝：%v", err)
+	}
+	if _, err := requestWithHandlers(t, handlers, demopb.MsgId_C2S_READY_TABLE, nil); !errors.Is(err, errEnterRequired) {
+		t.Fatalf("没有桌路由可以准备：%v", err)
+	}
 	for _, step := range []struct {
 		request, response demopb.MsgId
 	}{
-		{demopb.MsgId_C2S_DHMJ_ENTER, demopb.MsgId_S2C_DHMJ_ENTER},
-		{demopb.MsgId_C2S_DHMJ_READY, demopb.MsgId_S2C_ACTION_ACK},
-		{demopb.MsgId_C2S_DHMJ_SNAPSHOT, demopb.MsgId_S2C_DHMJ_SNAPSHOT},
+		{demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE},
+		{demopb.MsgId_C2S_READY_TABLE, demopb.MsgId_S2C_ACTION_ACK},
+		{demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, demopb.MsgId_S2C_GET_TABLE_SNAPSHOT},
 	} {
-		response, err := componentRequest(t, game, step.request)
+		var request proto.Message
+		if step.request == demopb.MsgId_C2S_ENTER_TABLE {
+			request = enter
+		}
+		response, err := requestWithHandlers(t, handlers, step.request, request)
 		if err != nil || response.MsgId != uint32(step.response) || !game.Entered() {
 			t.Fatalf("麻将请求 %s：%v %v", step.request, response, err)
 		}
-		if step.request == demopb.MsgId_C2S_DHMJ_SNAPSHOT {
-			var body demopb.DhmjSnapshotResponse
+		if step.request == demopb.MsgId_C2S_GET_TABLE_SNAPSHOT {
+			var body demopb.GetTableSnapshotResponse
 			if err := proto.Unmarshal(response.Payload, &body); err != nil {
 				t.Fatal(err)
 			}
-			got := body.GetSnapshot()
+			header := body.GetSnapshot()
+			got := header.GetDhmj()
 			if got.DealerSeat == nil || got.GetDealerSeat() != 0 || got.Remaining == nil || got.GetRemaining() != 0 {
 				t.Fatalf("庄家座位或零张余牌在转换时丢失：%v", got)
 			}
-			if got.GetTableId() != "dhmj-1" || !reflect.DeepEqual(got.GetHand(), []int64{1, 3}) ||
+			if header.GetTableId() != "dhmj-1" || header.GetSeat() != 1 || header.GetPhase() != "playing" || !reflect.DeepEqual(got.GetHand(), []int64{1, 3}) ||
 				len(got.GetDiscards()) != 4 || !reflect.DeepEqual(got.GetDiscards()[0].GetTiles(), []int64{4}) {
 				t.Fatalf("快照内容错误：%v", got)
 			}
@@ -102,11 +114,11 @@ func TestDhmjComponentLifecycle(t *testing.T) {
 			}
 		}
 	}
-	if _, err := componentRequest(t, game, demopb.MsgId_C2S_DHMJ_LEAVE); !errors.Is(err, errInvalidBackendReply) || !game.Entered() {
+	if _, err := requestWithHandlers(t, handlers, demopb.MsgId_C2S_LEAVE_TABLE, nil); !errors.Is(err, errInvalidBackendReply) || !game.Entered() {
 		t.Fatalf("未确认离开时丢失路由：%v", err)
 	}
 	leaveOK = true
-	response, err := componentRequest(t, game, demopb.MsgId_C2S_DHMJ_LEAVE)
+	response, err := requestWithHandlers(t, handlers, demopb.MsgId_C2S_LEAVE_TABLE, nil)
 	if err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ACTION_ACK) || game.Entered() {
 		t.Fatalf("确认离开后没有清理路由：%v %v", response, err)
 	}
@@ -119,8 +131,7 @@ func TestDhmjComponentLifecycle(t *testing.T) {
 func TestDhmjUnconfirmedEntryDisconnects(t *testing.T) {
 	calls := 0
 	game := newComDhmj(componentDependencies{
-		Identity:   func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "original"} },
-		AllowEnter: func(string) error { return nil },
+		Identity: func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "original"} },
 		Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, cmd runtime.CommandID, args ...any) (any, error) {
 			calls++
 			if cmd == dhmjrpc.JoinCommand {
@@ -133,7 +144,8 @@ func TestDhmjUnconfirmedEntryDisconnects(t *testing.T) {
 			return true, nil
 		},
 	})
-	_, err := componentRequest(t, game, demopb.MsgId_C2S_DHMJ_ENTER)
+	agent := &agent{games: []gameComponent{game}, session: agentSession{userID: 7}}
+	_, err := requestWithHandlers(t, agent.tableProtocolHandlers(), demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"})
 	var unknown *unknownEnterError
 	if !errors.As(err, &unknown) {
 		t.Fatalf("未走未知进桌结果的关闭策略：%v", err)

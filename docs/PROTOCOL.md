@@ -21,7 +21,7 @@
 | 消息交错 | 推送与其他请求响应可能交错；按当前路由、事件序号和余额修订号处理，不用到达顺序推断业务先后 |
 | 超时 | 超时不表示未执行；客户端不自动重发命中或出牌，不换操作 ID 掩盖未知结果 |
 
-客户端按下表指定预期的响应编号。只需确认成功的操作共用空消息 `1005 ActionAck`，请求失败时使用[通用错误](#16-错误)。
+客户端按下表指定预期的响应编号。只需确认成功的操作共用空消息 `1005 ActionAck`，请求失败时使用[通用错误](#17-错误)。
 
 ### 1.2 认证与登录
 
@@ -34,7 +34,20 @@
 
 未响应的认证或 Login 失败时，错误策略先封闭后续客户端业务，Dispatcher 经 Gate SendAndClose 尝试写出唯一 ErrorResponse 后有界关闭；接纳不保证送达。未登录新连接在密码认证或 Token 校验阶段失败，不会修改其他连接的在线绑定；Bind 后的失败边界见[失败、替换与断线](DESIGN.md#33-失败替换与断线)。普通断线不撤销 Token，Token 过期也不自动中断已登录连接。
 
-### 1.3 地鼠协议
+### 1.3 公共桌协议
+
+[Access Agent](../nodes/access/agent_table.go) 统一接收桌生命周期请求。当前开放 `game="dhmj"`。入桌按 `game` 找组件，后续请求按连接已进入的桌路由分发。
+
+| 操作 | 请求 ID → 响应 ID | 请求字段 | 成功响应 |
+| --- | --- | --- | --- |
+| `EnterTable` | 1301 → 1302 | `game string` | `EnterTableResponse.snapshot`，加入随机桌或恢复原座 |
+| `ReadyTable` | 1311 → 1005 | 空 | `ActionAck`，当前桌确认准备 |
+| `GetTableSnapshot` | 1321 → 1322 | 空 | `GetTableSnapshotResponse.snapshot`，恢复当前可见场景 |
+| `LeaveTable` | 1331 → 1005 | 空 | `ActionAck`，当前桌确认离开并清理本连接路由 |
+
+`TableSnapshot` 包含 `table_id`、本人 `seat`、`phase`、在座 `players` 和事件 `revision`。每个玩家包含 `user_id`、`seat` 和 `ready`。玩法场景通过 `oneof state` 返回，麻将为 `dhmj DhmjSnapshot`。
+
+### 1.4 地鼠协议
 
 处理入口：[comMole](../nodes/access/commole.go)。
 
@@ -63,7 +76,7 @@
 
 Enter 返回当前余额基线；即时 Hit 的 silver 可不含 confirmed。access 校验内部回包的 balance、available、revision 及成对的确认余额/版本，缺失或类型错误不会作为默认零值下发。回执改变显示余额时才推送校正，不重复奖励、不复活目标。revision 仅在当前节点缓存生命周期内有效，重进用新基线重建；算法与恢复边界见[地鼠设计](DESIGN.md#5-地鼠即时玩法与后台入账)。
 
-### 1.4 斗地主协议
+### 1.5 斗地主协议
 
 处理入口：[comLandlord](../nodes/access/comlandlord.go)。下表的快照均为本人可见的 `LandlordSnapshot`。
 
@@ -108,16 +121,12 @@ Enter 返回当前余额基线；即时 Hit 的 silver 可不含 confirmed。acc
 
 客户端以 Enter/Snapshot 的 revision 建立基线，对同桌事件按序应用，忽略已包含的旧事件，发现缺口请求 Snapshot；同一事件序号对每名在线玩家均有对应消息，发牌和结算的内容按本人生成。缓冲过多事件、场景不一致或等待预计更新超时也可恢复场景；最后一条事件丢失不能单靠序号发现。TS 演示客户端按事件驱动，恢复时最多保留 128 条在途事件。计时由牌桌服务器判定：发牌后等待 3 秒、首次或重新领出前等待 0.5 秒，客户端须等 Turn 推送或快照显示 `can_act=true` 才提交操作；托管玩家仍不能手动操作。客户端以服务器时间点与 `server_ms` 的差值及本地单调经过时间估计恢复等待，不依赖本机日历时间。`turn` 仍只用于操作校验，不充当事件序号。
 
-### 1.5 定海麻将协议
+### 1.6 定海麻将协议
 
-客户端登录后通过 Access 调用麻将目录。同一连接只能进入一种游戏。
+入桌、准备、离桌和快照使用[公共桌协议](#13-公共桌协议)。以下列出麻将专属动作和推送。
 
 | 操作 | 请求 → 成功响应 | 请求字段 | 成功结果 |
 | --- | --- | --- | --- |
-| Enter | 1301 → 1302 | 空 | `DhmjEnterResponse.snapshot`，加入随机桌或恢复原座 |
-| Ready | 1311 → 1005 | 空 | `ActionAck`，目录确认准备 |
-| Snapshot | 1321 → 1322 | 空 | `DhmjSnapshotResponse.snapshot`，用于显式恢复 |
-| Leave | 1331 → 1005 | 空 | `ActionAck`，目录接纳离开 |
 | Discard | 1341 → 1005 | `turn uint64, tile int64` | `ActionAck`，本次出牌已执行 |
 | Respond | 1351 → 1005 | `window_id uint64, action int64` | `ActionAck`，本人的选择已记录，窗口可能仍在等其他座位 |
 | SelfWin | 1361 → 1005 | `turn uint64` | `ActionAck`，牌桌确认自摸 |
@@ -125,11 +134,11 @@ Enter 返回当前余额基线；即时 Hit 的 silver 可不含 confirmed。acc
 | PassSelf | 1381 → 1005 | `turn uint64` | `ActionAck`，放弃当前自选动作，进入出牌轮次 |
 | Trustee | 1391 → 1005 | `enabled bool` | `ActionAck`，已达到请求的托管状态，状态变化见 1402 |
 
-`DhmjSnapshot` 使用[麻将目录快照](#210-dhmj定海麻将凑桌与准备)的字段，`discards` 按座位组织，每座的牌放在 `tiles` 中。`hand` 只含本人暗手，`settlement` 也只带本人的资金结果。重登后通过 Enter 恢复原座，再使用 Snapshot 补场景。
+`TableSnapshot.dhmj` 提供[麻将目录快照](#210-dhmj定海麻将凑桌与准备)的字段，`discards` 按座位组织，每座的牌放在 `tiles` 中。`hand` 只含本人暗手，`settlement` 也只带本人的资金结果。重登时通过 `EnterTable` 恢复原座并取得当前场景，事件缺号时调用 `GetTableSnapshot`。
 
 等待区变化使用 `1401 DhmjSeatPush`，字段为 `table_id string, revision/user_id uint64, seat int64, joined/ready bool`，`request_id` 为 0。`seat` 是发生变化的座位，`joined=false` 表示离座且 `ready=false`。进桌者收到含本人座位的快照，其他在线玩家收到座位事件。首次准备的事件也发给本人，离桌事件发给仍在桌上的在线玩家。恢复原座或重复准备时沿用当前座位状态。
 
-Access 取当前连接的 UserID 和 LoginID，牌桌按服务器轮次、响应窗口和可选动作裁决。Respond 的动作编号见[麻将目录 RPC](#210-dhmj定海麻将凑桌与准备)。`ActionAck` 只确认当前请求，不附牌面或结算数据。收到 Respond 的成功回执后，客户端可清空原 `window_id` 的本人选项，窗口和截止时间由后续推送更新。若已进入新窗口，保留新窗口选项。请求超时后，可用 Snapshot 确认当前状态。
+Access 取当前连接的 UserID 和 LoginID，牌桌按服务器轮次、响应窗口和可选动作裁决。Respond 的动作编号见[麻将目录 RPC](#210-dhmj定海麻将凑桌与准备)。`ActionAck` 只确认当前请求，不附牌面或结算数据。收到 Respond 的成功回执后，客户端可清空原 `window_id` 的本人选项，窗口和截止时间由后续推送更新。若已进入新窗口，保留新窗口选项。请求超时后，可用 `GetTableSnapshot` 确认当前状态。
 
 Access 支持推送 `1396 DhmjSettlementPush`，字段为 `table_id` 和本人 `settlement`，`request_id` 为 0。麻将目录在结算确认后向各在线玩家发送本人回执。漏收时，可在原牌桌和本人座位仍保留期间读取快照。座位回收与节点重启的边界见[麻将设计](DESIGN.md#10-定海麻将随机房与局末结算)和[持久化与故障汇总](DESIGN.md#8-持久化与故障边界汇总)。
 
@@ -166,7 +175,7 @@ Access 支持推送 `1396 DhmjSettlementPush`，字段为 `table_id` 和本人 `
 
 `round_end.kind` 为 `draw`、`discard_hu`、`self_hu`、`kong_flower` 或 `eight_flowers`。点炮、抢杠和直杠开花带 `source_seat`。流局和八花省略胡牌张 `tile`。一炮多响的赢家放在同一条终局消息里，已确认的资金结果通过 1396 发给本人。`DhmjSnapshot` 也提供可选的 `round_end` 字段。
 
-### 1.6 错误
+### 1.7 错误
 
 | 项目 | 当前约定 |
 | --- | --- |
@@ -368,17 +377,18 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 ### 2.8 内部错误
 
-以下是服务端稳定 Domain Code 及相关 GSR 错误。框架返回给客户端的错误见[第 1.6 节](#16-错误)。参数类型或数量错误与未知命令沿用 GSR `runtime.invalid_command_arguments` 和 `runtime.unknown_command`。
+以下是服务端稳定 Domain Code 及相关 GSR 错误。框架返回给客户端的错误见[第 1.7 节](#17-错误)。参数类型或数量错误与未知命令沿用 GSR `runtime.invalid_command_arguments` 和 `runtime.unknown_command`。
 
 | 节点/能力 | 错误码 | 调用方处置 |
 | --- | --- | --- |
 | access 准入 | `access.login_required / enter_required / already_logged_in` | 拒绝当前请求；认证或登录请求失败时关闭当前连接 |
+| access 公共桌 | `access.table_game_unavailable` | 请求的游戏暂不支持该公共桌操作 |
 | access 游戏进入 | 保留原 RPC 错误 | 进入超时、取消、链路故障或未分类 Handler 失败时封闭后续请求并由 Gate 有界写出后关闭；明确业务拒绝、邮箱满或目标消失不按未知结果处理。已知路由的清理及无路由边界见[失败、替换与断线](DESIGN.md#33-失败替换与断线) |
 | access 回包转换 | `access.invalid_backend_reply` | 客户端请求先封闭后续业务，经 Gate 尝试写出唯一安全错误后关闭，并尽力清理已知游戏路由和 Online；生命周期见[失败、替换与断线](DESIGN.md#33-失败替换与断线) |
 | 认证 | `login.invalid_request / invalid_credentials / store_unavailable` | 不建立登录；账号不存在与密码错误不区分 |
 | Token | `auth.invalid_token / token_store_unavailable` | 不放行，后者不能降级绕过 Redis 校验 |
 | Online | `online.invalid_request / login_id_conflict` | 不修改非法目录状态，不复用旧登录身份 |
-| mole | `mole.invalid_request / stale_login / conflict / busy / target_unavailable / online_unavailable / accounting_unavailable / insufficient_silver / operation_unknown` | 区分明确拒绝与未知结果；target_unavailable 的 C/S 特例见 1.3 |
+| mole | `mole.invalid_request / stale_login / conflict / busy / target_unavailable / online_unavailable / accounting_unavailable / insufficient_silver / operation_unknown` | 区分明确拒绝与未知结果；target_unavailable 的 C/S 特例见[地鼠协议](#14-地鼠协议) |
 | landlord | `landlord.invalid_request / stale_login / invalid_turn / invalid_cards / busy / insufficient_silver` | 不盲目重复出牌；当前轮次与状态用快照核实 |
 | landlord 保存待结算请求 | `landlord.invalid_request / operation_conflict` | 分别表示保存内容无效、相同 ID 内容冲突；暂停本桌自动提交，保留原请求及已有记录；详见[斗地主恢复边界](DESIGN.md#63-重试清理与恢复) |
 | mole 结算调用接线 | `runtime.unknown_command / runtime.invalid_command_arguments` | Submission 按确定性错误暂停，保留原请求；恢复边界见[地鼠故障边界](DESIGN.md#54-检查点与故障边界) |

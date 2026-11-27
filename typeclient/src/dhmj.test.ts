@@ -1,18 +1,32 @@
-import { create, fromBinary } from "@bufbuild/protobuf";
+import { create, fromBinary, type MessageInitShape } from "@bufbuild/protobuf";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DemoClient } from "./client.js";
 import { runDhmj } from "./dhmj.js";
-import { DhmjScene, type DhmjEvent } from "./dhmj_state.js";
+import { DhmjScene, dhmjView, type DhmjEvent } from "./dhmj_state.js";
 import {
   DhmjDealPushSchema, DhmjDiscardPushSchema, DhmjDiscardRequestSchema, DhmjDrawPushSchema, DhmjFlowerPushSchema,
   DhmjMeldPushSchema, DhmjMeldSchema, DhmjRespondRequestSchema, DhmjRoundEndPushSchema,
   DhmjSeatPushSchema, DhmjSettlementPushSchema, DhmjSnapshotSchema, DhmjTrusteePushSchema,
-  DhmjTurnPushSchema, MsgId,
+  DhmjTurnPushSchema, EnterTableRequestSchema, MsgId, TableSnapshotSchema,
 } from "./gen/demo/v1/game_pb.js";
 
+type ViewInit = MessageInitShape<typeof DhmjSnapshotSchema>
+  & Omit<MessageInitShape<typeof TableSnapshotSchema>, "$typeName" | "state">;
+
+function tableSnapshot(view: ViewInit) {
+  const { tableId, seat, phase, players, revision, ...detail } = view;
+  return create(TableSnapshotSchema, {
+    tableId, seat, phase, players, revision, state: { case: "dhmj", value: detail },
+  });
+}
+
+function createView(view: ViewInit) {
+  return dhmjView(tableSnapshot(view));
+}
+
 function sceneSnapshot() {
-  return create(DhmjSnapshotSchema, {
+  return createView({
     tableId: "table", phase: "playing", seat: 0n, revision: 5n, hand: [1n, 2n],
     players: [{ userId: 7n, seat: 0n }], discards: [{}, {}, {}, {}], seatTiles: [{}, {}, {}, {}],
     handCounts: [2n, 13n, 13n, 13n],
@@ -25,7 +39,7 @@ test("麻将等待区按序应用进桌、准备和离桌，发牌沿用同一�
     kind: "seat", value: create(DhmjSeatPushSchema, { tableId: "table", revision, seat: 1n, userId: 8n, joined, ready }),
   });
   pushSeat(2n, true, false);
-  scene.restore(create(DhmjSnapshotSchema, {
+  scene.restore(createView({
     tableId: "table", phase: "waiting", seat: 0n, revision: 1n, players: [{ userId: 7n, seat: 0n }],
   }));
   assert.deepEqual(scene.view?.players.map(p => p.userId), [7n, 8n]);
@@ -46,7 +60,7 @@ test("麻将等待区按序应用进桌、准备和离桌，发牌沿用同一�
 
 test("麻将托管只更新变化的座位，本人开启时清除待响应选项", () => {
   const scene = new DhmjScene(() => {});
-  scene.restore(create(DhmjSnapshotSchema, {
+  scene.restore(createView({
     ...sceneSnapshot(), operationPhase: "respond", offers: [6n], trustees: [false, false, false, false],
   }));
   const pushTrustee = (revision: bigint, seat: bigint, enabled: boolean) => scene.accept({
@@ -69,7 +83,7 @@ test("麻将缺号时恢复快照并接续较新的摸牌和轮次", () => {
   scene.accept({ kind: "turn", value: create(DhmjTurnPushSchema, { tableId: "table", revision: 8n, seat: 0n, phase: "discard", canDiscard: true, turn: 4n }) });
   assert.equal(scene.needsSync, true);
   assert.deepEqual(scene.view?.hand, [1n, 2n]);
-  scene.restore(create(DhmjSnapshotSchema, { ...sceneSnapshot(), revision: 6n, hand: [2n], handCounts: [1n, 13n, 13n, 13n], dealerSeat: 0n, remaining: 41n }));
+  scene.restore(createView({ ...sceneSnapshot(), revision: 6n, hand: [2n], handCounts: [1n, 13n, 13n, 13n], dealerSeat: 0n, remaining: 41n }));
   assert.equal(scene.needsSync, false);
   assert.equal(scene.view?.revision, 8n);
   assert.equal(scene.view?.canDiscard, true);
@@ -81,7 +95,7 @@ test("麻将缺号时恢复快照并接续较新的摸牌和轮次", () => {
 
 test("麻将轮次事件更新抢杠窗口，并替换重连快照中的自选候选", () => {
   const scene = new DhmjScene(() => {});
-  scene.restore(create(DhmjSnapshotSchema, {
+  scene.restore(createView({
     ...sceneSnapshot(), operationPhase: "self", selfAction: true, concealedKongs: [3n], addedKongs: [5n],
   }));
   scene.accept({ kind: "turn", value: create(DhmjTurnPushSchema, {
@@ -93,6 +107,12 @@ test("麻将轮次事件更新抢杠窗口，并替换重连快照中的自选�
   assert.deepEqual(scene.view?.offers, [6n]);
   assert.deepEqual(scene.view?.concealedKongs, []);
   assert.deepEqual(scene.view?.addedKongs, []);
+  scene.acceptResponse(3n);
+  assert.deepEqual(scene.view?.offers, [6n]);
+  assert.equal(scene.view?.windowId, 4n);
+  scene.acceptResponse(4n);
+  assert.deepEqual(scene.view?.offers, []);
+  assert.equal(scene.view?.windowId, 4n);
   scene.accept({ kind: "turn", value: create(DhmjTurnPushSchema, {
     tableId: "table", revision: 7n, seat: 0n, phase: "self", concealedKongs: [8n], addedKongs: [9n],
   }) });
@@ -113,7 +133,7 @@ test("麻将轮次事件更新抢杠窗口，并替换重连快照中的自选�
 
 test("麻将补花更新各座位的公开花牌，替换牌只更新本人暗手", () => {
   const scene = new DhmjScene(() => {});
-  scene.restore(create(DhmjSnapshotSchema, { ...sceneSnapshot(), hand: [1n, 0x41n] }));
+  scene.restore(createView({ ...sceneSnapshot(), hand: [1n, 0x41n] }));
   scene.accept({ kind: "flower", value: create(DhmjFlowerPushSchema, {
     tableId: "table", revision: 6n, seat: 0n, flowers: [0x41n, 0x42n], replacements: [0x42n, 5n], remaining: 26n, handCount: 2n,
   }) });
@@ -189,16 +209,14 @@ test("麻将抢杠胡保留原碰并移除本人用于补杠的牌", () => {
 });
 
 for (const nextWindowFirst of [false, true]) {
-  test(nextWindowFirst ? "麻将旧窗口回执保留先到的新窗口选项" : "麻将响应成功只清除本人的选项", async () => {
-    const snapshot = create(DhmjSnapshotSchema, {
+  test(nextWindowFirst ? "麻将新窗口先到时继续提交新窗口动作" : "麻将响应成功后不重复提交同一窗口动作", async () => {
+    const snapshot = createView({
       ...sceneSnapshot(), operationPhase: "respond", windowId: 4n, windowTile: 5n, offers: [6n],
       serverMs: 100n, deadlineMs: 10_100n,
     });
     const windows: bigint[] = [];
-    let observed: { offers: bigint[]; windowId: bigint; deadlineMs: bigint } | undefined;
     let push: ((event: DhmjEvent) => void) | undefined;
     const finish = () => {
-      observed = { offers: [...snapshot.offers], windowId: snapshot.windowId, deadlineMs: snapshot.deadlineMs };
       push?.({ kind: "round_end", value: create(DhmjRoundEndPushSchema, {
         tableId: "table", revision: nextWindowFirst ? 7n : 6n, roundEnd: { kind: "draw" },
       }) });
@@ -210,7 +228,10 @@ for (const nextWindowFirst of [false, true]) {
       closed: new AbortController().signal,
       set onDhmjPush(handler: typeof push) { push = handler; },
       async request(id: MsgId, payload: Uint8Array) {
-        if (id === MsgId.C2S_DHMJ_ENTER) return { snapshot };
+        if (id === MsgId.C2S_ENTER_TABLE) {
+          assert.equal(fromBinary(EnterTableRequestSchema, payload).game, "dhmj");
+          return { snapshot: tableSnapshot(snapshot) };
+        }
         if (id === MsgId.C2S_DHMJ_RESPOND) {
           windows.push(fromBinary(DhmjRespondRequestSchema, payload).windowId);
           if (windows.length === 1) {
@@ -228,42 +249,42 @@ for (const nextWindowFirst of [false, true]) {
     };
     await runDhmj(client as unknown as DemoClient, () => {});
     assert.deepEqual(windows, nextWindowFirst ? [4n, 5n] : [4n]);
-    assert.deepEqual(observed, nextWindowFirst
-      ? { offers: [], windowId: 5n, deadlineMs: 10_200n }
-      : { offers: [], windowId: 4n, deadlineMs: 10_100n });
   });
 }
 
 test("麻将出牌结果未知时恢复同一轮次也只提交一次", async () => {
   const sent: MsgId[] = [];
-  const snapshot = create(DhmjSnapshotSchema, { ...sceneSnapshot(), operationPhase: "discard", turn: 3n, canDiscard: true });
+  const snapshot = createView({ ...sceneSnapshot(), operationPhase: "discard", turn: 3n, canDiscard: true });
   let push: ((event: DhmjEvent) => void) | undefined;
   const client = {
     closed: new AbortController().signal,
     set onDhmjPush(handler: typeof push) { push = handler; },
     async request(id: MsgId, payload: Uint8Array) {
       sent.push(id);
-      if (id === MsgId.C2S_DHMJ_ENTER) return { snapshot };
+      if (id === MsgId.C2S_ENTER_TABLE) {
+        assert.equal(fromBinary(EnterTableRequestSchema, payload).game, "dhmj");
+        return { snapshot: tableSnapshot(snapshot) };
+      }
       if (id === MsgId.C2S_DHMJ_DISCARD) {
         const discard = fromBinary(DhmjDiscardRequestSchema, payload);
         assert.equal(discard.turn, 3n);
         assert.equal(discard.tile, 1n);
         throw new Error("timeout");
       }
-      if (id === MsgId.C2S_DHMJ_SNAPSHOT) {
+      if (id === MsgId.C2S_GET_TABLE_SNAPSHOT) {
         setImmediate(() => {
           push?.({ kind: "settlement", value: create(DhmjSettlementPushSchema, {
             tableId: "table", settlement: { userId: 7n, status: "committed", balance: 50n },
           }) });
           push?.({ kind: "round_end", value: create(DhmjRoundEndPushSchema, { tableId: "table", revision: 6n, roundEnd: { kind: "draw" } }) });
         });
-        return { snapshot };
+        return { snapshot: tableSnapshot(snapshot) };
       }
       return {};
     },
   };
   const printed: string[] = [];
   await runDhmj(client as unknown as DemoClient, event => printed.push(event));
-  assert.deepEqual(sent, [MsgId.C2S_DHMJ_ENTER, MsgId.C2S_DHMJ_DISCARD, MsgId.C2S_DHMJ_SNAPSHOT, MsgId.C2S_DHMJ_LEAVE]);
+  assert.deepEqual(sent, [MsgId.C2S_ENTER_TABLE, MsgId.C2S_DHMJ_DISCARD, MsgId.C2S_GET_TABLE_SNAPSHOT, MsgId.C2S_LEAVE_TABLE]);
   assert.deepEqual(printed.slice(-2), ["dhmj_settlement", "dhmj_leave"]);
 });

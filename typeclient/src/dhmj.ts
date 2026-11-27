@@ -1,17 +1,16 @@
 import { create, toBinary } from "@bufbuild/protobuf";
 import type { DemoClient } from "./client.js";
-import { DhmjScene } from "./dhmj_state.js";
+import { DhmjScene, dhmjView, type DhmjView } from "./dhmj_state.js";
 import {
-  ActionAckSchema, DhmjDiscardRequestSchema, DhmjEnterRequestSchema, DhmjEnterResponseSchema,
-  DhmjLeaveRequestSchema, DhmjPassSelfRequestSchema, DhmjReadyRequestSchema, DhmjRespondRequestSchema,
-  DhmjSelfWinRequestSchema, DhmjSnapshotRequestSchema, DhmjSnapshotResponseSchema, MsgId,
-  type DhmjSnapshot,
+  ActionAckSchema, DhmjDiscardRequestSchema, EnterTableRequestSchema, EnterTableResponseSchema,
+  LeaveTableRequestSchema, DhmjPassSelfRequestSchema, ReadyTableRequestSchema, DhmjRespondRequestSchema,
+  DhmjSelfWinRequestSchema, GetTableSnapshotRequestSchema, GetTableSnapshotResponseSchema, MsgId,
 } from "./gen/demo/v1/game_pb.js";
 
 const claimHu = 6n;
 const pass = 7n;
 
-function chooseAction(view: DhmjSnapshot): { key: string; id: MsgId; payload: Uint8Array } | undefined {
+function chooseAction(view: DhmjView): { key: string; id: MsgId; payload: Uint8Array } | undefined {
   if (view.trustees[Number(view.seat)]) return;
   if (view.operationPhase === "respond" && view.offers.length !== 0) {
     const action = view.offers.includes(claimHu) ? claimHu : pass;
@@ -37,18 +36,18 @@ export async function runDhmj(client: DemoClient, print: (event: string, value: 
   const scene = new DhmjScene(print);
   client.onDhmjPush = event => scene.accept(event);
   try {
-    const entry = await client.request(MsgId.C2S_DHMJ_ENTER,
-      toBinary(DhmjEnterRequestSchema, create(DhmjEnterRequestSchema)), MsgId.S2C_DHMJ_ENTER, DhmjEnterResponseSchema);
-    if (!entry.snapshot) throw new Error("缺少麻将进桌快照");
-    print("dhmj_enter", entry.snapshot);
-    scene.restore(entry.snapshot);
+    const entry = await client.request(MsgId.C2S_ENTER_TABLE,
+      toBinary(EnterTableRequestSchema, create(EnterTableRequestSchema, { game: "dhmj" })), MsgId.S2C_ENTER_TABLE, EnterTableResponseSchema);
+    const entered = dhmjView(entry.snapshot);
+    print("dhmj_enter", entered);
+    scene.restore(entered);
 
     const recover = async () => {
-      const reply = await client.request(MsgId.C2S_DHMJ_SNAPSHOT,
-        toBinary(DhmjSnapshotRequestSchema, create(DhmjSnapshotRequestSchema)), MsgId.S2C_DHMJ_SNAPSHOT, DhmjSnapshotResponseSchema);
-      if (!reply.snapshot) throw new Error("缺少麻将恢复快照");
-      print("dhmj_recover", { revision: reply.snapshot.revision, phase: reply.snapshot.phase });
-      scene.restore(reply.snapshot);
+      const reply = await client.request(MsgId.C2S_GET_TABLE_SNAPSHOT,
+        toBinary(GetTableSnapshotRequestSchema, create(GetTableSnapshotRequestSchema)), MsgId.S2C_GET_TABLE_SNAPSHOT, GetTableSnapshotResponseSchema);
+      const view = dhmjView(reply.snapshot);
+      print("dhmj_recover", { revision: view.revision, phase: view.phase });
+      scene.restore(view);
     };
     const sendAction = (id: MsgId, payload: Uint8Array) => client.request(id, payload, MsgId.S2C_ACTION_ACK, ActionAckSchema);
     let readySent = false;
@@ -67,7 +66,7 @@ export async function runDhmj(client: DemoClient, print: (event: string, value: 
       if (view.phase === "waiting" && !readySent && !view.players.find(p => p.seat === view.seat)?.ready) {
         readySent = true;
         try {
-          await sendAction(MsgId.C2S_DHMJ_READY, toBinary(DhmjReadyRequestSchema, create(DhmjReadyRequestSchema)));
+          await sendAction(MsgId.C2S_READY_TABLE, toBinary(ReadyTableRequestSchema, create(ReadyTableRequestSchema)));
         } catch (error) {
           await recover();
           const current = scene.view!;
@@ -82,11 +81,7 @@ export async function runDhmj(client: DemoClient, print: (event: string, value: 
         print("dhmj_action", { id: action.id, turn: view.turn, windowId });
         try {
           await sendAction(action.id, action.payload);
-          const current = scene.view;
-          if (action.id === MsgId.C2S_DHMJ_RESPOND &&
-              current?.operationPhase === "respond" && current.windowId === windowId) {
-            current.offers = [];
-          }
+          if (action.id === MsgId.C2S_DHMJ_RESPOND) scene.acceptResponse(windowId);
         } catch {
           await recover();
         }
@@ -94,7 +89,7 @@ export async function runDhmj(client: DemoClient, print: (event: string, value: 
       }
       if (!await scene.wait(client.closed)) await recover();
     }
-    await sendAction(MsgId.C2S_DHMJ_LEAVE, toBinary(DhmjLeaveRequestSchema, create(DhmjLeaveRequestSchema)));
+    await sendAction(MsgId.C2S_LEAVE_TABLE, toBinary(LeaveTableRequestSchema, create(LeaveTableRequestSchema)));
     print("dhmj_leave", {});
   } finally {
     client.onDhmjPush = undefined;

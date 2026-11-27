@@ -2,11 +2,20 @@ import { create, fromBinary } from "@bufbuild/protobuf";
 import type { Envelope } from "./gen/gsr/common/v1/common_pb.js";
 import {
   DhmjDealPushSchema, DhmjDiscardPushSchema, DhmjDiscardsSchema, DhmjDrawPushSchema, DhmjFlowerPushSchema,
-  DhmjMeldPushSchema, DhmjPlayerSchema, DhmjRoundEndPushSchema, DhmjSeatPushSchema, DhmjSeatTilesSchema, DhmjSettlementPushSchema,
+  DhmjMeldPushSchema, TablePlayerSchema, DhmjRoundEndPushSchema, DhmjSeatPushSchema, DhmjSeatTilesSchema, DhmjSettlementPushSchema,
   DhmjTrusteePushSchema, DhmjTurnPushSchema, MsgId,
   type DhmjDealPush, type DhmjDiscardPush, type DhmjDrawPush, type DhmjFlowerPush, type DhmjMeldPush,
-  type DhmjRoundEndPush, type DhmjSeatPush, type DhmjSettlementPush, type DhmjSnapshot, type DhmjTrusteePush, type DhmjTurnPush,
+  type DhmjRoundEndPush, type DhmjSeatPush, type DhmjSettlementPush, type DhmjSnapshot, type DhmjTrusteePush, type DhmjTurnPush, type TableSnapshot,
 } from "./gen/demo/v1/game_pb.js";
+
+export type DhmjView = DhmjSnapshot & Pick<TableSnapshot, "tableId" | "seat" | "phase" | "players" | "revision">;
+
+export function dhmjView(snapshot: TableSnapshot | undefined): DhmjView {
+  if (snapshot?.state.case !== "dhmj") throw new Error("缺少麻将桌快照");
+  const { tableId, seat, phase, players, revision } = snapshot;
+  return { ...snapshot.state.value, tableId, seat, phase, players, revision };
+}
+
 
 type SequencedEvent =
   | { kind: "seat"; value: DhmjSeatPush }
@@ -41,7 +50,7 @@ function removeTile(hand: bigint[], tile: bigint): void {
   hand.splice(index, 1);
 }
 
-function adjustHandCount(view: DhmjSnapshot, seat: bigint, delta: bigint): void {
+function adjustHandCount(view: DhmjView, seat: bigint, delta: bigint): void {
   const index = Number(seat);
   const previous = view.handCounts[index];
   if (previous === undefined || previous + delta < 0n || previous + delta > 14n) {
@@ -50,7 +59,7 @@ function adjustHandCount(view: DhmjSnapshot, seat: bigint, delta: bigint): void 
   view.handCounts[index] = previous + delta;
 }
 
-function clearActionOptions(view: DhmjSnapshot): void {
+function clearActionOptions(view: DhmjView): void {
   view.canDiscard = false;
   view.canSelfWin = false;
   view.selfAction = false;
@@ -60,12 +69,12 @@ function clearActionOptions(view: DhmjSnapshot): void {
 }
 
 // 演示客户端按序更新等待区座位、暗手、公开牌面和操作权。
-function applyDhmjEvent(view: DhmjSnapshot, event: SequencedEvent): void {
+function applyDhmjEvent(view: DhmjView, event: SequencedEvent): void {
   if (event.kind === "seat") {
     const { revision, seat, userId, joined, ready } = event.value;
     if (view.phase !== "waiting") throw new Error("麻将座位事件与当前阶段不一致");
     const players = view.players.filter(player => player.seat !== seat);
-    if (joined) players.push(create(DhmjPlayerSchema, { seat, userId, ready }));
+    if (joined) players.push(create(TablePlayerSchema, { seat, userId, ready }));
     view.players = players.sort((a, b) => Number(a.seat - b.seat));
     view.revision = revision;
     return;
@@ -83,7 +92,7 @@ function applyDhmjEvent(view: DhmjSnapshot, event: SequencedEvent): void {
     case "deal":
       if (event.value.seat !== view.seat) throw new Error("起手牌座位不匹配");
       view.hand = [...event.value.hand];
-      view.players = event.value.playerIds.map((userId, seat) => create(DhmjPlayerSchema, { userId, seat: BigInt(seat), ready: true }));
+      view.players = event.value.playerIds.map((userId, seat) => create(TablePlayerSchema, { userId, seat: BigInt(seat), ready: true }));
       view.discards = view.players.map(() => create(DhmjDiscardsSchema));
       view.handCounts = view.players.map(() => BigInt(event.value.hand.length));
       view.seatTiles = view.players.map(() => create(DhmjSeatTilesSchema));
@@ -197,7 +206,7 @@ function applyDhmjEvent(view: DhmjSnapshot, event: SequencedEvent): void {
 }
 
 export class DhmjScene {
-  view?: DhmjSnapshot;
+  view?: DhmjView;
   private readonly buffer = new Map<bigint, SequencedEvent>();
   private discardedThrough = 0n;
   private settlement?: DhmjSettlementPush;
@@ -210,7 +219,12 @@ export class DhmjScene {
     return !!this.view && (this.view.revision < this.discardedThrough || this.buffer.size > 0);
   }
 
-  restore(view: DhmjSnapshot): void {
+  acceptResponse(windowId: bigint): void {
+    const view = this.view;
+    if (view?.operationPhase === "respond" && view.windowId === windowId) view.offers = [];
+  }
+
+  restore(view: DhmjView): void {
     if (this.view && this.view.tableId !== view.tableId) throw new Error("恢复到了另一张麻将桌");
     if (this.view && view.revision < this.view.revision) return;
     this.view = view;
