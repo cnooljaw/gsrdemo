@@ -22,7 +22,7 @@ type comDhmj struct {
 	cleanupJoin  bool // Join 可能已执行，但没有取得可用快照。
 }
 
-var _ tableGame = (*comDhmj)(nil)
+var _ gameComponent = (*comDhmj)(nil)
 
 func newComDhmj(deps componentDependencies) *comDhmj {
 	return &comDhmj{deps: deps}

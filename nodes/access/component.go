@@ -4,6 +4,7 @@ import (
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
+	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -14,6 +15,9 @@ type gameComponent interface {
 	ProtocolHandlers() map[uint32]any
 	CommandHandlers() map[runtime.CommandID]any
 	Entered() bool
+	EnterTable(gsr.CommandContext) (*demopb.TableSnapshot, error)
+	TableSnapshot(gsr.CommandContext) (*demopb.TableSnapshot, error)
+	LeaveTable(gsr.CommandContext) error
 	Disconnect(gsr.ServiceContext) error
 }
 

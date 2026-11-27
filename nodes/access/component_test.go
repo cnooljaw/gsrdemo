@@ -142,7 +142,8 @@ func TestLandlordLeaveClearsMissingRoom(t *testing.T) {
 		},
 	})
 	game.tableID, game.tableService = "old-table", "old-room"
-	agent.games = []gameComponent{game}
+	mole := newComMole(componentDependencies{Identity: agent.session.snapshot})
+	agent.games = []gameComponent{game, mole}
 	for _, failure := range []error{
 		runtime.ErrCallTimeout,
 		errors.New("连接中断"),
@@ -150,15 +151,17 @@ func TestLandlordLeaveClearsMissingRoom(t *testing.T) {
 	} {
 		callErr = failure
 		response, err := componentRequest(t, game, demopb.MsgId_C2S_LEAVE_TABLE)
-		if !errors.Is(err, failure) || !game.Entered() || !errors.Is(agent.allowEnter("mole"), errEnterRequired) ||
+		_, enterErr := agent.gameForEntry(mole.Name())
+		if !errors.Is(err, failure) || !game.Entered() || !errors.Is(enterErr, errEnterRequired) ||
 			response.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
 			t.Fatalf("离开未确认却解除互斥：%v %v", response, err)
 		}
 	}
 	callErr = runtime.ErrServiceNotFound
 	response, err := componentRequest(t, game, demopb.MsgId_C2S_LEAVE_TABLE)
+	target, enterErr := agent.gameForEntry(mole.Name())
 	if err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ACTION_ACK) || response.RequestId != 1 ||
-		game.Entered() || agent.allowEnter("mole") != nil || calls != 4 {
+		game.Entered() || enterErr != nil || target != mole || calls != 4 {
 		t.Fatalf("原牌桌已回收却无法切换游戏：%v %v，调用次数 %d", response, err, calls)
 	}
 }

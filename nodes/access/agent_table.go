@@ -7,14 +7,6 @@ import (
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 )
 
-// tableGame 只描述桌生命周期。Agent 从现有组件列表定位当前桌。
-type tableGame interface {
-	gameComponent
-	EnterTable(gsr.CommandContext) (*demopb.TableSnapshot, error)
-	LeaveTable(gsr.CommandContext) error
-	TableSnapshot(gsr.CommandContext) (*demopb.TableSnapshot, error)
-}
-
 var errTableGameUnavailable = runtime.NewStatusError(runtime.ErrorClassDomain, "access.table_game_unavailable", "game unavailable for this table operation")
 
 func (agent *agent) tableProtocolHandlers() map[uint32]any {
@@ -27,32 +19,42 @@ func (agent *agent) tableProtocolHandlers() map[uint32]any {
 }
 
 func (agent *agent) onEnterTable(self gsr.CommandContext, reply protocol.Context, request *demopb.EnterTableRequest) error {
-	if err := agent.allowEnter(request.Game); err != nil {
+	game, err := agent.gameForEntry(request.Game)
+	if err != nil {
 		return err
 	}
-	for _, component := range agent.games {
-		if component.Name() != request.Game {
-			continue
-		}
-		game, ok := component.(tableGame)
-		if !ok {
-			break
-		}
-		snapshot, err := game.EnterTable(self)
-		if err != nil {
-			return err
-		}
-		return reply.Response(uint32(demopb.MsgId_S2C_ENTER_TABLE), &demopb.EnterTableResponse{Snapshot: snapshot})
+	snapshot, err := game.EnterTable(self)
+	if err != nil {
+		return err
 	}
-	return errTableGameUnavailable
+	return reply.Response(uint32(demopb.MsgId_S2C_ENTER_TABLE), &demopb.EnterTableResponse{Snapshot: snapshot})
 }
 
-func (agent *agent) currentTableGame() (tableGame, error) {
+// gameForEntry 在同一次遍历中找到目标组件并检查同连接的入桌互斥。
+func (agent *agent) gameForEntry(name string) (gameComponent, error) {
 	if err := agent.session.snapshot().RequireLogin(); err != nil {
 		return nil, err
 	}
-	for _, component := range agent.games {
-		if game, ok := component.(tableGame); ok && game.Entered() {
+	var target gameComponent
+	for _, game := range agent.games {
+		if game.Name() == name {
+			target = game
+		} else if game.Entered() {
+			return nil, errEnterRequired
+		}
+	}
+	if target == nil {
+		return nil, errTableGameUnavailable
+	}
+	return target, nil
+}
+
+func (agent *agent) currentTableGame() (gameComponent, error) {
+	if err := agent.session.snapshot().RequireLogin(); err != nil {
+		return nil, err
+	}
+	for _, game := range agent.games {
+		if game.Entered() {
 			return game, nil
 		}
 	}

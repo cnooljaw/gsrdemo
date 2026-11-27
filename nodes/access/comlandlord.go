@@ -20,7 +20,7 @@ type comLandlord struct {
 	tableService cluster.ServiceName
 }
 
-var _ tableGame = (*comLandlord)(nil)
+var _ gameComponent = (*comLandlord)(nil)
 
 // newComLandlord 创建每连接独立的游戏接入组件，构造时不调用注入能力。
 func newComLandlord(deps componentDependencies) *comLandlord {

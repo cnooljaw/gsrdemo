@@ -40,6 +40,20 @@ func (game *fixtureGame) Entered() bool {
 	return game.entered
 }
 
+func (game *fixtureGame) EnterTable(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
+	game.entered = true
+	return game.TableSnapshot(self)
+}
+
+func (game *fixtureGame) TableSnapshot(gsr.CommandContext) (*demopb.TableSnapshot, error) {
+	return &demopb.TableSnapshot{TableId: game.name + "-table"}, nil
+}
+
+func (game *fixtureGame) LeaveTable(gsr.CommandContext) error {
+	game.entered = false
+	return nil
+}
+
 func (game *fixtureGame) ProtocolHandlers() map[uint32]any {
 	return game.protocols
 }
@@ -76,15 +90,15 @@ func TestAgentGameListAdmissionAndDispatch(t *testing.T) {
 	}}
 	agent := &agent{client: &testClientSession{}, games: []gameComponent{first, &fixtureGame{name: "second"}, third}}
 	agent.mustBindHandlers(registry)
-	if err := agent.allowEnter(third.Name()); !errors.Is(err, errLoginRequired) {
+	if _, err := agent.gameForEntry(third.Name()); !errors.Is(err, errLoginRequired) {
 		t.Fatal(err)
 	}
 	agent.session.userID, agent.session.loginID = 7, "current-login"
 	third.entered = true
-	if err := agent.allowEnter(third.Name()); err != nil {
-		t.Fatal(err)
+	if got, err := agent.gameForEntry(third.Name()); err != nil || got != third {
+		t.Fatalf("未选择当前游戏供重入：%v %v", got, err)
 	}
-	if err := agent.allowEnter(first.Name()); !errors.Is(err, errEnterRequired) {
+	if _, err := agent.gameForEntry(first.Name()); !errors.Is(err, errEnterRequired) {
 		t.Fatal(err)
 	}
 	if err := agent.onLogin(nil, protocol.Context{}, &demopb.LoginRequest{}); !errors.Is(err, errAlreadyLoggedIn) {
@@ -104,11 +118,11 @@ func TestAgentGameListAdmissionAndDispatch(t *testing.T) {
 		t.Fatal(calls)
 	}
 	third.entered = false
-	if err := agent.allowEnter(first.Name()); err != nil {
-		t.Fatal(err)
+	if got, err := agent.gameForEntry(first.Name()); err != nil || got != first {
+		t.Fatalf("离开后未找到目标游戏：%v %v", got, err)
 	}
 	agent.session.userID, agent.session.loginID = 0, ""
-	if err := agent.allowEnter(third.Name()); !errors.Is(err, errLoginRequired) {
+	if _, err := agent.gameForEntry(third.Name()); !errors.Is(err, errLoginRequired) {
 		t.Fatal(err)
 	}
 }

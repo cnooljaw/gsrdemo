@@ -109,19 +109,6 @@ func connectionID() (string, error) {
 	return hex.EncodeToString(bytes[:]), nil
 }
 
-// allowEnter 由连接 owner 统一协调进入互斥，不在组件间保存彼此的指针。
-func (agent *agent) allowEnter(game string) error {
-	if err := agent.session.snapshot().RequireLogin(); err != nil {
-		return err
-	}
-	for _, candidate := range agent.games {
-		if candidate.Name() != game && candidate.Entered() {
-			return errEnterRequired
-		}
-	}
-	return nil
-}
-
 // push 在组件被调用时使用已完成组装的同一连接 Dispatcher。
 func (agent *agent) push(id uint32, message proto.Message) error {
 	return agent.protocolDispatcher.Push(id, message)

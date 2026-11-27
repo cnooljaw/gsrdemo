@@ -18,7 +18,7 @@ type comMole struct {
 	tableID table.ID
 }
 
-var _ tableGame = (*comMole)(nil)
+var _ gameComponent = (*comMole)(nil)
 
 // newComMole 创建每连接独立的游戏接入组件，构造时不调用注入能力。
 func newComMole(deps componentDependencies) *comMole {
