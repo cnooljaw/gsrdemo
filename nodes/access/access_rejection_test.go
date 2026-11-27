@@ -110,7 +110,7 @@ func verifyAccessSettlementRejection(t *testing.T, ctx context.Context, gateAddr
 	}
 	verifyAccessMemoryRejectionIsLocal(t, ctx, gateAddress, client, snapshot.TableId, peer, db, operationIDs)
 
-	accessProcessResponse(t, client, demopb.MsgId_C2S_LEAVE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveRequest{}, &demopb.ActionAck{})
+	accessProcessResponse(t, client, demopb.MsgId_C2S_LEAVE_TABLE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveTableRequest{}, &demopb.ActionAck{})
 	t.Log("其他业务通过 Settlement 扣至零后，Mole 仍即时接受缓存命中；最终拒绝为 insufficient_silver，客户端余额校正为零，钱包未再次变更、奖池未累计")
 }
 
@@ -133,7 +133,7 @@ func verifyAccessMemoryRejectionIsLocal(t *testing.T, ctx context.Context, gateA
 	var target *demopb.Target
 	deadline := time.Now().Add(5 * time.Second)
 	for target == nil && time.Now().Before(deadline) {
-		for _, candidate := range snapshot.Targets {
+		for _, candidate := range snapshot.GetMole().GetTargets() {
 			if !candidate.Claimed && candidate.DeadlineMs > time.Now().Add(time.Second).UnixMilli() {
 				target = candidate
 				break
@@ -152,10 +152,10 @@ func verifyAccessMemoryRejectionIsLocal(t *testing.T, ctx context.Context, gateA
 	if failure.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
 		t.Fatalf("余额归零后仍接纳命中: %v", failure)
 	}
-	var refused demopb.SnapshotResponse
-	accessProcessResponse(t, empty, demopb.MsgId_C2S_SNAPSHOT, demopb.MsgId_S2C_SNAPSHOT, &demopb.SnapshotRequest{}, &refused)
+	var refused demopb.GetTableSnapshotResponse
+	accessProcessResponse(t, empty, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, demopb.MsgId_S2C_GET_TABLE_SNAPSHOT, &demopb.GetTableSnapshotRequest{}, &refused)
 	var refusedHit *demopb.Hit
-	for _, candidate := range refused.GetSnapshot().GetHits() {
+	for _, candidate := range refused.GetSnapshot().GetMole().GetHits() {
 		if candidate.ActionId == "after-zero-correction" {
 			refusedHit = candidate
 			break
@@ -168,7 +168,7 @@ func verifyAccessMemoryRejectionIsLocal(t *testing.T, ctx context.Context, gateA
 	if refusedHit.Status != "rejected" {
 		t.Fatalf("零余额请求未被内存拒绝: %v", refusedHit)
 	}
-	for _, candidate := range refused.GetSnapshot().GetTargets() {
+	for _, candidate := range refused.GetSnapshot().GetMole().GetTargets() {
 		if candidate.SpawnSeq == target.SpawnSeq && candidate.Hole == target.Hole && candidate.Claimed {
 			t.Fatal("内存拒绝后目标仍被占用")
 		}
@@ -195,6 +195,6 @@ func verifyAccessMemoryRejectionIsLocal(t *testing.T, ctx context.Context, gateA
 		t.Fatalf("内存拒绝不应提交账务: count=%d err=%v", count, err)
 	}
 
-	accessProcessResponse(t, healthy, demopb.MsgId_C2S_LEAVE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveRequest{}, &demopb.ActionAck{})
+	accessProcessResponse(t, healthy, demopb.MsgId_C2S_LEAVE_TABLE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveTableRequest{}, &demopb.ActionAck{})
 	t.Log("余额校正为零后再次敲击被拒，未提交新账务；同组玩家命中完全相同的目标实例并完成入账")
 }

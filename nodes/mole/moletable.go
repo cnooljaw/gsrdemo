@@ -31,11 +31,11 @@ func newMoleTable(tableID table.ID, now time.Time) *moleTable {
 }
 func (currentTable *moleTable) view(userID uint64) map[string]any {
 	view := currentTable.game.view(time.Now(), userID)
-	members := make([]any, 0, len(currentTable.members))
+	players := make([]any, 0, len(currentTable.members))
 	for _, member := range currentTable.members {
-		members = append(members, map[string]any{"user_id": member.UserID, "seat": member.Seat})
+		players = append(players, map[string]any{"user_id": member.UserID, "seat": member.Seat})
 	}
-	view["members"], view["seat"] = members, currentTable.members[userID].Seat
+	view["players"], view["seat"] = players, currentTable.members[userID].Seat
 	return view
 }
 func (currentTable *moleTable) hit(accounting *moleAccounting, userID uint64, loginID, actionID string, sequence uint64, hole int64) (map[string]any, error) {

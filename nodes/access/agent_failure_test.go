@@ -64,13 +64,13 @@ func TestAgentErrorPolicy(t *testing.T) {
 		t.Run(entry.name, func(t *testing.T) {
 			id := entry.id
 			if id == 0 {
-				id = demopb.MsgId_C2S_ENTER
+				id = demopb.MsgId_C2S_HIT
 			}
 			calls := 0
 			client := &terminalClient{terminalErr: entry.sendErr}
 			agent := &agent{client: client, session: agentSession{userID: 7, loginID: "current"}, games: []gameComponent{
 				&fixtureGame{name: "fixture", protocols: map[uint32]any{
-					uint32(demopb.MsgId_C2S_ENTER): func(_ gsr.CommandContext, _ protocol.Context, _ *demopb.EnterRequest) error {
+					uint32(demopb.MsgId_C2S_HIT): func(_ gsr.CommandContext, _ protocol.Context, _ *demopb.HitRequest) error {
 						calls++
 						return entry.cause
 					},
@@ -125,8 +125,7 @@ func TestGameInvalidEnterReplyKeepsCleanupRoute(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			leaves := 0
 			deps := componentDependencies{
-				Identity:   func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} },
-				AllowEnter: func(string) error { return nil },
+				Identity: func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} },
 				Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, command runtime.CommandID, args ...any) (any, error) {
 					switch {
 					case node == "mole" && service == moleentry.ServiceName && command == moleentry.MoleEnterCommand:
@@ -167,10 +166,8 @@ func TestGameInvalidEnterReplyKeepsCleanupRoute(t *testing.T) {
 				},
 			}
 			var game gameComponent
-			id := demopb.MsgId_C2S_ENTER
 			if name == "landlord snapshot" || name == "landlord wrong room" {
 				game = newComLandlord(deps)
-				id = demopb.MsgId_C2S_ENTER_TABLE
 			} else {
 				mole := newComMole(deps)
 				if name != "mole balance" && name != "mole snapshot" {
@@ -179,7 +176,7 @@ func TestGameInvalidEnterReplyKeepsCleanupRoute(t *testing.T) {
 				}
 				game = mole
 			}
-			_, err := componentRequest(t, game, id)
+			_, err := componentRequest(t, game, demopb.MsgId_C2S_ENTER_TABLE)
 			if !errors.Is(err, errInvalidBackendReply) || !game.Entered() {
 				t.Fatalf("非法回包应保留清理路由: entered=%v err=%v", game.Entered(), err)
 			}
@@ -201,7 +198,7 @@ func TestAccessInvalidGameReplyClosesConnection(t *testing.T) {
 		id      demopb.MsgId
 		message proto.Message
 	}{
-		{demopb.MsgId_C2S_ENTER, &demopb.EnterRequest{}},
+		{demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}},
 		{demopb.MsgId_C2S_HIT, &demopb.HitRequest{ActionId: "must-not-run", SpawnSeq: 9, Hole: 0}},
 	} {
 		if index == 1 {
@@ -248,23 +245,19 @@ func TestAccessUnknownEnterClosesConnection(t *testing.T) {
 			client := dialAccess(t, address)
 			accessLoginResponse(t, client, "alice", "password", &demopb.LoginResponse{})
 			login := accessFixtureRPC(t, backend, 99).(map[string]any)["login_id"]
-			ids := []demopb.MsgId{demopb.MsgId_C2S_ENTER, demopb.MsgId_C2S_ENTER_TABLE}
+			games := []string{"mole", "landlord"}
 			if game == "landlord" {
-				ids[0], ids[1] = ids[1], ids[0]
+				games[0], games[1] = games[1], games[0]
 			}
-			for i, id := range ids {
+			for i, name := range games {
 				if i == 1 {
 					barrier.wait(t)
 				}
-				var payload []byte
-				if id == demopb.MsgId_C2S_ENTER_TABLE {
-					var err error
-					payload, err = proto.Marshal(&demopb.EnterTableRequest{Game: "landlord"})
-					if err != nil {
-						t.Fatal(err)
-					}
+				payload, err := proto.Marshal(&demopb.EnterTableRequest{Game: name})
+				if err != nil {
+					t.Fatal(err)
 				}
-				frame, err := proto.Marshal(&commonv1.Envelope{MsgId: uint32(id), RequestId: uint32(i + 1), Payload: payload})
+				frame, err := proto.Marshal(&commonv1.Envelope{MsgId: uint32(demopb.MsgId_C2S_ENTER_TABLE), RequestId: uint32(i + 1), Payload: payload})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -342,7 +335,7 @@ func TestAccessRejectedEnterKeepsConnection(t *testing.T) {
 			address, _, _ := startAccessBusiness(t, scenario)
 			client := dialAccess(t, address)
 			accessLoginResponse(t, client, "alice", "password", &demopb.LoginResponse{})
-			response := accessRequest(t, client, demopb.MsgId_C2S_ENTER, &demopb.EnterRequest{})
+			response := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"})
 			if response.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
 				t.Fatal("明确拒绝未返回错误", response)
 			}

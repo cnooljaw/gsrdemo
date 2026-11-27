@@ -122,9 +122,8 @@ func enteredMoleAgent(t *testing.T, client *accessPushClient, registry *protocol
 	t.Helper()
 	agent := &agent{client: client, session: agentSession{userID: userID, loginID: "current-login"}}
 	mole := newComMole(componentDependencies{
-		Identity:   agent.session.snapshot,
-		AllowEnter: agent.allowEnter,
-		Push:       agent.push,
+		Identity: agent.session.snapshot,
+		Push:     agent.push,
 		Call: func(_ gsr.ServiceContext, node cluster.NodeID, name cluster.ServiceName, command runtime.CommandID, _ ...any) (any, error) {
 			if node != "mole" || name != moleentry.ServiceName || command != moleentry.MoleEnterCommand {
 				t.Fatalf("未直连地鼠进入服务: %s/%s/%d", node, name, command)
@@ -136,7 +135,11 @@ func enteredMoleAgent(t *testing.T, client *accessPushClient, registry *protocol
 	})
 	agent.games = []gameComponent{mole}
 	agent.mustBindHandlers(registry)
-	frame, err := proto.Marshal(&commonv1.Envelope{MsgId: uint32(demopb.MsgId_C2S_ENTER), RequestId: 1})
+	payload, err := proto.Marshal(&demopb.EnterTableRequest{Game: "mole"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame, err := proto.Marshal(&commonv1.Envelope{MsgId: uint32(demopb.MsgId_C2S_ENTER_TABLE), RequestId: 1, Payload: payload})
 	if err != nil {
 		t.Fatal(err)
 	}

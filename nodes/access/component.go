@@ -35,12 +35,11 @@ func (identity agentIdentity) RequireLogin() error {
 
 // componentDependencies 只注入组件实际需要的能力，构造后不能变更。
 // Call 必须有限等待；self 仅在当前回调中使用，不能由依赖保存或异步使用。
-// Identity 每次读取当前快照，AllowEnter 由连接 owner 统一判断互斥。
+// Identity 每次读取当前快照。
 type componentDependencies struct {
-	Identity   func() agentIdentity
-	AllowEnter func(string) error
-	Call       func(self gsr.ServiceContext, node cluster.NodeID, name cluster.ServiceName, command runtime.CommandID, args ...any) (any, error)
-	Push       func(uint32, proto.Message) error
+	Identity func() agentIdentity
+	Call     func(self gsr.ServiceContext, node cluster.NodeID, name cluster.ServiceName, command runtime.CommandID, args ...any) (any, error)
+	Push     func(uint32, proto.Message) error
 }
 
 var (

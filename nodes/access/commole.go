@@ -18,7 +18,7 @@ type comMole struct {
 	tableID table.ID
 }
 
-var _ gameComponent = (*comMole)(nil)
+var _ tableGame = (*comMole)(nil)
 
 // newComMole 创建每连接独立的游戏接入组件，构造时不调用注入能力。
 func newComMole(deps componentDependencies) *comMole {
@@ -32,35 +32,33 @@ func (mole *comMole) Name() string {
 
 var errMoleTargetUnavailable = runtime.NewStatusError(runtime.ErrorClassDomain, "mole.target_unavailable", "target is unavailable")
 
-func (mole *comMole) onEnter(self gsr.CommandContext, reply protocol.Context, _ *demopb.EnterRequest) error {
+func (mole *comMole) EnterTable(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
 	identity := mole.deps.Identity()
-	if err := mole.deps.AllowEnter(mole.Name()); err != nil {
-		return err
-	}
 	value, err := mole.deps.Call(self, "mole", moleentry.ServiceName, moleentry.MoleEnterCommand,
 		identity.UserID, identity.LoginID, string(identity.AccessNode), string(identity.AgentName))
 	if err != nil {
-		return enterFailure(err)
+		return nil, enterFailure(err)
 	}
 	fields, ok := value.(map[string]any)
 	if !ok {
-		return errInvalidBackendReply
+		return nil, errInvalidBackendReply
 	}
 	tableID, ok := fields["table_id"].(string)
 	if !ok || tableID == "" {
-		return errInvalidBackendReply
+		return nil, errInvalidBackendReply
 	}
 	// 记录桌标识用于请求与推送校验；断线 Leave 不依赖已经收到桌 ID。
 	mole.tableID = table.ID(tableID)
-	snapshot, err := clientSnapshot(value)
+	snapshot, err := clientMoleSnapshot(value)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	silver, err := clientBalance(fields["silver"])
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return reply.Response(uint32(demopb.MsgId_S2C_ENTER), &demopb.EnterResponse{Snapshot: snapshot, Silver: silver})
+	snapshot.GetMole().Silver = silver
+	return snapshot, nil
 }
 
 func (mole *comMole) requireGame() error {
@@ -108,26 +106,26 @@ func (mole *comMole) onHit(self gsr.CommandContext, reply protocol.Context, requ
 	return reply.Response(uint32(demopb.MsgId_S2C_HIT), &demopb.HitResponse{Hit: hit, Silver: silver})
 }
 
-func (mole *comMole) onSnapshot(self gsr.CommandContext, reply protocol.Context, _ *demopb.SnapshotRequest) error {
+func (mole *comMole) TableSnapshot(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
 	identity := mole.deps.Identity()
 	if err := mole.requireGame(); err != nil {
-		return err
+		return nil, err
 	}
 	value, err := mole.deps.Call(self, "mole", molerpc.ServiceName, molerpc.MoleSnapshotCommand, identity.UserID, identity.LoginID, string(mole.tableID))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	snapshot, err := clientSnapshot(value)
+	snapshot, err := clientMoleSnapshot(value)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if table.ID(snapshot.TableId) != mole.tableID {
-		return errInvalidBackendReply
+		return nil, errInvalidBackendReply
 	}
-	return reply.Response(uint32(demopb.MsgId_S2C_SNAPSHOT), &demopb.SnapshotResponse{Snapshot: snapshot})
+	return snapshot, nil
 }
 
-func (mole *comMole) onLeave(self gsr.CommandContext, reply protocol.Context, _ *demopb.LeaveRequest) error {
+func (mole *comMole) LeaveTable(self gsr.CommandContext) error {
 	identity := mole.deps.Identity()
 	if err := mole.requireGame(); err != nil {
 		return err
@@ -140,7 +138,7 @@ func (mole *comMole) onLeave(self gsr.CommandContext, reply protocol.Context, _ 
 		return errInvalidBackendReply
 	}
 	mole.tableID = ""
-	return reply.Response(uint32(demopb.MsgId_S2C_ACTION_ACK), &demopb.ActionAck{})
+	return nil
 }
 
 func (mole *comMole) handleSnapshotPush(_ gsr.CommandContext, loginID string, payload map[string]any) error {
@@ -148,7 +146,7 @@ func (mole *comMole) handleSnapshotPush(_ gsr.CommandContext, loginID string, pa
 	if identity.UserID == 0 || loginID != identity.LoginID || mole.tableID == "" {
 		return nil
 	}
-	snapshot, err := clientSnapshot(payload)
+	snapshot, err := clientMoleSnapshot(payload)
 	if err != nil {
 		return err
 	}
@@ -174,10 +172,7 @@ func (mole *comMole) handleBalanceCorrectionPush(_ gsr.CommandContext, loginID s
 // ProtocolHandlers 返回本游戏的客户端协议入口。
 func (mole *comMole) ProtocolHandlers() map[uint32]any {
 	return map[uint32]any{
-		uint32(demopb.MsgId_C2S_ENTER):    mole.onEnter,
-		uint32(demopb.MsgId_C2S_HIT):      mole.onHit,
-		uint32(demopb.MsgId_C2S_SNAPSHOT): mole.onSnapshot,
-		uint32(demopb.MsgId_C2S_LEAVE):    mole.onLeave,
+		uint32(demopb.MsgId_C2S_HIT): mole.onHit,
 	}
 }
 

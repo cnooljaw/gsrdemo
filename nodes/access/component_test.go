@@ -19,14 +19,14 @@ import (
 
 // TestAgentRequiresLoginBeforeGame 保护未登录连接不能调用任何游戏入口，不触发下游请求。
 func TestAgentRequiresLoginBeforeGame(t *testing.T) {
-	deps := componentDependencies{Identity: func() agentIdentity { return agentIdentity{} }, AllowEnter: func(string) error { return errLoginRequired }}
+	deps := componentDependencies{Identity: func() agentIdentity { return agentIdentity{} }}
 	mole, landlord := newComMole(deps), newComLandlord(deps)
 	agent := &agent{games: []gameComponent{mole, landlord}}
 	calls := []func() error{
-		func() error { return mole.onEnter(nil, protocol.Context{}, &demopb.EnterRequest{}) },
+		func() error {
+			return agent.onEnterTable(nil, protocol.Context{}, &demopb.EnterTableRequest{Game: "mole"})
+		},
 		func() error { return mole.onHit(nil, protocol.Context{}, &demopb.HitRequest{}) },
-		func() error { return mole.onSnapshot(nil, protocol.Context{}, &demopb.SnapshotRequest{}) },
-		func() error { return mole.onLeave(nil, protocol.Context{}, &demopb.LeaveRequest{}) },
 		func() error {
 			return agent.onEnterTable(nil, protocol.Context{}, &demopb.EnterTableRequest{Game: "landlord"})
 		},
@@ -71,7 +71,7 @@ func TestMoleLeaveRequiresConfirmation(t *testing.T) {
 				},
 			})
 			mole.tableID = "attack"
-			response, err := componentRequest(t, mole, demopb.MsgId_C2S_LEAVE)
+			response, err := componentRequest(t, mole, demopb.MsgId_C2S_LEAVE_TABLE)
 			if !errors.Is(err, test.want) || mole.Entered() != (test.want != nil) {
 				t.Fatalf("离开确认错误: entered=%v err=%v want=%v", mole.Entered(), err, test.want)
 			}
@@ -102,8 +102,7 @@ func TestLandlordEnterDiscardsMissingTableByID(t *testing.T) {
 	}
 	calls := 0
 	game := newComLandlord(componentDependencies{
-		Identity:   func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} },
-		AllowEnter: func(string) error { return nil },
+		Identity: func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} },
 		Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, command runtime.CommandID, args ...any) (any, error) {
 			if calls >= len(steps) {
 				t.Fatalf("意外调用 %s/%s/%d", node, service, command)
@@ -166,22 +165,15 @@ func TestLandlordLeaveClearsMissingRoom(t *testing.T) {
 
 // TestGameSnapshotRepliesMatchCurrentRoute 保护主动快照拒绝其他组/桌的回包，匹配路由时正常返回。
 func TestGameSnapshotRepliesMatchCurrentRoute(t *testing.T) {
-	for _, request := range []struct {
-		name     string
-		id       demopb.MsgId
-		response demopb.MsgId
-	}{
-		{"mole snapshot", demopb.MsgId_C2S_SNAPSHOT, demopb.MsgId_S2C_SNAPSHOT},
-		{"landlord snapshot", demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, demopb.MsgId_S2C_GET_TABLE_SNAPSHOT},
-	} {
-		t.Run(request.name, func(t *testing.T) {
+	for _, gameName := range []string{"mole", "landlord"} {
+		t.Run(gameName, func(t *testing.T) {
 			for _, route := range []string{"other-room", "current-room"} {
 				t.Run(route, func(t *testing.T) {
 					deps := componentDependencies{
 						Identity: func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} },
 						Call: func(_ gsr.ServiceContext, _ cluster.NodeID, service cluster.ServiceName, _ runtime.CommandID, args ...any) (any, error) {
 							expectedService := cluster.ServiceName("current-service")
-							if request.id == demopb.MsgId_C2S_SNAPSHOT {
+							if gameName == "mole" {
 								expectedService = molerpc.ServiceName
 								if len(args) != 3 || args[2] != "current-room" {
 									t.Fatalf("逻辑组参数错误: %v", args)
@@ -196,15 +188,15 @@ func TestGameSnapshotRepliesMatchCurrentRoute(t *testing.T) {
 					mole, landlord := newComMole(deps), newComLandlord(deps)
 					mole.tableID, landlord.tableID, landlord.tableService = "current-room", "current-room", "current-service"
 					var game gameComponent = landlord
-					if request.id == demopb.MsgId_C2S_SNAPSHOT {
+					if gameName == "mole" {
 						game = mole
 					}
-					response, err := componentRequest(t, game, request.id)
+					response, err := componentRequest(t, game, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT)
 					if route == "other-room" {
 						if !errors.Is(err, errInvalidBackendReply) || response.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
 							t.Fatalf("其他房间快照未被拒绝: %v %v", response, err)
 						}
-					} else if err != nil || response.MsgId != uint32(request.response) || response.RequestId != 1 {
+					} else if err != nil || response.MsgId != uint32(demopb.MsgId_S2C_GET_TABLE_SNAPSHOT) || response.RequestId != 1 {
 						t.Fatalf("当前房间快照未正常返回: %v %v", response, err)
 					}
 					if mole.tableID != "current-room" || landlord.tableID != "current-room" || landlord.tableService != "current-service" {
@@ -342,7 +334,7 @@ func TestGameReadsCurrentIdentity(t *testing.T) {
 			}}
 			mole, landlord := newComMole(deps), newComLandlord(deps)
 			mole.tableID, landlord.tableID, landlord.tableService = "mole-room", "landlord-room", "landlord-service"
-			snapshot := func() error { return mole.onSnapshot(nil, protocol.Context{}, &demopb.SnapshotRequest{}) }
+			snapshot := func() error { _, err := mole.TableSnapshot(nil); return err }
 			if name == "landlord" {
 				snapshot = func() error { _, err := landlord.TableSnapshot(nil); return err }
 			}

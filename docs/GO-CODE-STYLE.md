@@ -84,7 +84,7 @@ if player.Disabled {
 - 不同业务消息使用独立 CommandID，直接绑定具体处理方法；不在通用 Handler 中用 `kind/type` 字符串建立第二套命令路由。普通玩法规则内部的条件分支不受此限制。
 - 注册表每行一个“ID → 方法”，由 `gofmt` 对齐。CommandID 在同一 Service 合并后的表中唯一，不同 Service 可以复用；客户端 MsgID 属于另一个编号空间。重复注册和占用框架保留编号在组装时拒绝，不能按顺序覆盖。
 - Service 名称、CommandID 等契约在对应 Service 文件或同目录的命令文件中定义；共享方式见下一节。节点不导入彼此实现。
-- 固定组件显式组装，不按每条消息重建，也不引入自动发现框架。access 的通用协议与各游戏分别提供注册表，由同一份组件清单汇总注册、进入互斥和断线清理；新增协议仍需同步定义、生成产物与客户端。
+- 固定组件显式组装。Access Agent 统一注册桌生命周期请求，各组件注册自己的玩法动作和内部推送。同一份组件清单用于注册、进入互斥和断线清理。新增协议同步定义、生成产物与客户端。
 
 ```go
 func (mole *comMole) CommandHandlers() map[runtime.CommandID]any {
@@ -96,8 +96,7 @@ func (mole *comMole) CommandHandlers() map[runtime.CommandID]any {
 
 func (mole *comMole) ProtocolHandlers() map[uint32]any {
 	return map[uint32]any{
-		uint32(demopb.MsgId_C2S_ENTER): mole.onEnter,
-		uint32(demopb.MsgId_C2S_HIT):   mole.onHit,
+		uint32(demopb.MsgId_C2S_HIT): mole.onHit,
 	}
 }
 ```

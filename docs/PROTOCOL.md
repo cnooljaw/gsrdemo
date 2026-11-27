@@ -36,45 +36,41 @@
 
 ### 1.3 公共桌协议
 
-[Access Agent](../nodes/access/agent_table.go) 统一接收桌生命周期请求。当前开放 `game="landlord"` 和 `game="dhmj"`。入桌按 `game` 找组件，后续请求按连接已进入的桌路由分发。
+[Access Agent](../nodes/access/agent_table.go) 统一接收桌生命周期请求。`game` 可选 `mole`、`landlord` 和 `dhmj`。入桌按 `game` 找组件，后续请求按连接已进入的桌路由分发。
 
 | 操作 | 请求 ID → 响应 ID | 请求字段 | 成功响应 |
 | --- | --- | --- | --- |
 | `EnterTable` | 1301 → 1302 | `game string` | `EnterTableResponse.snapshot`，加入随机桌或恢复原座 |
-| `ReadyTable` | 1311 → 1005 | 空 | `ActionAck`，当前桌确认准备。准备和开局状态由事件通知 |
+| `ReadyTable` | 1311 → 1005 | 空 | `ActionAck`，斗地主或麻将确认准备，准备和开局状态由事件通知。地鼠入桌即玩 |
 | `GetTableSnapshot` | 1321 → 1322 | 空 | `GetTableSnapshotResponse.snapshot`，恢复当前可见场景 |
 | `LeaveTable` | 1331 → 1005 | 空 | `ActionAck`，当前桌确认离开并清理本连接路由 |
 
-`TableSnapshot` 包含 `table_id`、本人 `seat`、`phase`、在座 `players` 和事件 `revision`。每个玩家包含 `user_id`、`seat` 和 `ready`。玩法场景通过 `oneof state` 返回，斗地主为 `landlord LandlordSnapshot`，麻将为 `dhmj DhmjSnapshot`。
+`TableSnapshot` 包含 `table_id`、本人 `seat`、`phase`、在座 `players` 和事件 `revision`。每个玩家包含 `user_id`、`seat` 和 `ready`。玩法场景通过 `oneof state` 返回。地鼠使用 `mole MoleSnapshot`，斗地主使用 `landlord LandlordSnapshot`，麻将使用 `dhmj DhmjSnapshot`。
 
 ### 1.4 地鼠协议
 
-处理入口：[comMole](../nodes/access/commole.go)。
+[comMole](../nodes/access/commole.go) 使用[公共桌协议](#13-公共桌协议)进入、离开和恢复快照。离桌确认后接入清理桌路由，已接纳的账务继续处理。
 
 | 接口 | 请求 ID → 响应 ID | 请求字段 | 业务响应 |
 | --- | --- | --- | --- |
-| Enter | 1011 → 1012 | 空 | `snapshot Snapshot`、`silver Balance`，建立桌路由和余额基线 |
 | Hit | 1021 → 1022 | `action_id string`、`spawn_seq uint64`、`hole int64`（0～8） | 接纳或重放时返回 `hit Hit` 和可选 `silver Balance`。目标失效时只带 `rejection="target_unavailable"` |
-| Snapshot | 1031 → 1032 | 空 | `snapshot Snapshot`，当前桌和本人命中记录 |
-| Leave | 1041 → 1005 | 空 | `ActionAck`；接入已清除桌路由，已接纳账务继续处理 |
 
 | 推送 | 消息 ID | 主要字段与含义 |
 | --- | --- | --- |
-| SnapshotPush | 1061 | `snapshot Snapshot`，当前桌快照 |
+| SnapshotPush | 1061 | `snapshot TableSnapshot`，当前桌和本人玩法状态 |
 | BalancePush | 1062 | `silver Balance`，用绝对余额校正显示值 |
 
 只有 Domain 错误 `mole.target_unavailable` 转为 HitResponse.rejection，表示本次未记账，可刷新快照后以新 ActionID 操作新目标；此时没有 hit/silver。其他错误使用 ErrorResponse。正常命中 `hit.status=accepted`；已明确拒绝的原请求重提可返回 `hit.status=rejected` 且无 silver，不能据此显示奖励。accepted 是内存接纳，不是财务入账完成；客户端继续玩法，不逐锤查询结算状态。
 
 | 数据 | 字段 | 客户端使用约定 |
 | --- | --- | --- |
-| Snapshot | `table_id string`、`server_ms int64`、`seat int64`；`members[]`、`targets[]`、`hits[]` | members 是桌成员，hits 只含本人记录；不包含权威钱包余额 |
-| Member | `user_id uint64`、`seat int64` | 座位从 0 开始 |
+| MoleSnapshot | `server_ms int64`、`targets[]`、`hits[]`、可选的 `silver Balance` | hits 只含本人记录，silver 仅在入桌响应出现。公共快照固定为 playing，事件 revision 为 0，座位从 0 开始 |
 | Target | `spawn_seq uint64`、`hole int64`、`deadline_ms int64`、`claimed bool` | 操作当前目标实例，不能只按洞位命中 |
 | Hit | `hit_id/action_id/status string`、`debit/credit int64`、`spawn_seq uint64`、`hole int64` | 同一已接纳操作不重复加减；ActionID 在当前登录内不复用 |
 | Balance | `balance int64`、`available int64`、`revision uint64`；可选 `confirmed ConfirmedSilver` | balance 和 available 非负，revision 从 1 开始；balance 是显示余额，available 不含待确认奖励，按新 revision 采纳绝对值 |
 | ConfirmedSilver | `amount int64`、`version uint64` | 确认金额和数据库版本一起出现；省略不等于零，不能覆盖已知确认值 |
 
-Enter 返回当前余额基线；即时 Hit 的 silver 可不含 confirmed。access 校验内部回包的 balance、available、revision 及成对的确认余额/版本，缺失或类型错误不会作为默认零值下发。回执改变显示余额时才推送校正，不重复奖励、不复活目标。revision 仅在当前节点缓存生命周期内有效，重进用新基线重建；算法与恢复边界见[地鼠设计](DESIGN.md#5-地鼠即时玩法与后台入账)。
+`EnterTable` 通过 `snapshot.mole.silver` 返回当前余额基线。即时 Hit 的 silver 可不含 confirmed。access 校验内部回包的 balance、available、revision 及成对的确认余额/版本，缺失或类型错误不会作为默认零值下发。回执改变显示余额时才推送校正，不重复奖励、不复活目标。revision 仅在当前节点缓存生命周期内有效，重进用新基线重建；算法与恢复边界见[地鼠设计](DESIGN.md#5-地鼠即时玩法与后台入账)。
 
 ### 1.5 斗地主协议
 
@@ -232,7 +228,7 @@ Node 为 `mole`。access Call 固定 [Entry](../nodes/mole/moleentryservice.go) 
 | --- | --- | ---: | --- | --- |
 | `mole-entry` | `MoleEnterCommand` | 1 | `U, L, N, A` | 地鼠快照 map，附 `silver`。Entry 协调身份核对、缺失余额查询与完整入座 |
 | `mole` | `MoleHitCommand` | 2 | `U, L, tableID string, actionID string, spawnSeq uint64, hole int64` | Hit 字段 map。accepted 附 `balance/available int64, revision uint64`，已拒绝原记录可无余额 |
-| `mole` | `MoleSnapshotCommand` | 3 | `U, L, tableID string` | 与 C/S Snapshot 对应的快照 map |
+| `mole` | `MoleSnapshotCommand` | 3 | `U, L, tableID string` | 快照 map，`players` 为桌成员。Access 转成公共快照和地鼠场景 |
 | `mole` | `MoleLeaveCommand` | 4 | `U, L` | 成员不存在也幂等返回 true，旧登录返回 stale_login。已接纳的账务继续处理 |
 
 access 核对 Snapshot 回包的 `table_id` 与当前桌 ID 一致，成功 Leave 后清理桌标识。断线时按当前 UserID、LoginID 尽力调用 `mole.MoleLeaveCommand`，桌 ID 可以缺失。非法回包处理见[失败与断线](DESIGN.md#33-失败替换与断线)。
@@ -489,12 +485,12 @@ C2S_LOGIN（1001）
 ### 3.2 地鼠进入与一次命中
 
 ```text
-C2S_ENTER（1011）
+EnterTable(game="mole")
   → Agent Call moleentry.MoleEnterCommand
   → Entry Call online.LookupCommand 核对当前登录
   → Entry 本地 Call moleJoinTableCommand
   → 缺余额时 Call settlementread.GetBalanceCommand，带确认余额重试 moleJoinTableCommand
-  ← S2C_ENTER（1012），返回完成选桌、入座和账户初始化后的快照及 silver
+  ← EnterTableResponse，返回完成选桌、入座和账户初始化后的快照，余额在 snapshot.mole.silver
 
 C2S_HIT（1021）
   → Agent Call mole.MoleHitCommand，传入TableID和本次命中参数

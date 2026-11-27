@@ -145,6 +145,7 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 			}
 		}
 		snapshot := fixtureSnapshot()
+		snapshot["players"] = []any{map[string]any{"user_id": args[0], "seat": int64(0)}}
 		snapshot["silver"] = map[string]any{"balance": int64(1000), "available": int64(1000), "revision": uint64(1)}
 		if service.scenario == "invalid-enter-balance" {
 			snapshot["silver"] = map[string]any{"balance": "invalid"}
@@ -245,6 +246,7 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 			return map[string]any{"hit_id": "hit-1", "action_id": args[3], "spawn_seq": args[4], "hole": args[5], "status": "accepted", "debit": int64(100), "credit": int64(0), "balance": int64(900), "available": int64(900), "revision": uint64(2)}, nil
 		case molerpc.MoleSnapshotCommand:
 			snapshot := fixtureSnapshot()
+			snapshot["players"] = []any{map[string]any{"user_id": args[0], "seat": int64(0)}}
 			snapshot["targets"].([]any)[0].(map[string]any)["spawn_seq"] = uint64(10)
 			return snapshot, nil
 		case molerpc.MoleLeaveCommand:
@@ -255,7 +257,7 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 }
 
 func fixtureSnapshot() map[string]any {
-	return map[string]any{"table_id": "attack", "seat": int64(0), "server_ms": time.Now().UnixMilli(), "targets": []any{map[string]any{"spawn_seq": uint64(9), "hole": int64(0), "deadline_ms": time.Now().Add(10 * time.Second).UnixMilli(), "claimed": false}}, "members": []any{}, "hits": []any{}}
+	return map[string]any{"table_id": "attack", "seat": int64(0), "server_ms": time.Now().UnixMilli(), "targets": []any{map[string]any{"spawn_seq": uint64(9), "hole": int64(0), "deadline_ms": time.Now().Add(10 * time.Second).UnixMilli(), "claimed": false}}, "players": []any{}, "hits": []any{}}
 }
 
 type accessFixtureMain struct {

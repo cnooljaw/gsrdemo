@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
-import { DemoClient } from "./client.js";
+import { DemoClient, moleView } from "./client.js";
 import { landlordView } from "./landlord_state.js";
 import { EnvelopeSchema } from "./gen/gsr/common/v1/common_pb.js";
-import { LandlordSeatPushSchema, LandlordBidPushSchema, LandlordPlayPushSchema, LandlordTurnPushSchema, TableSnapshotSchema, BalanceSchema, BalancePushSchema, LoginResponseSchema, MsgId, SnapshotSchema } from "./gen/demo/v1/game_pb.js";
+import { LandlordSeatPushSchema, LandlordBidPushSchema, LandlordPlayPushSchema, LandlordTurnPushSchema, TableSnapshotSchema, BalanceSchema, BalancePushSchema, LoginResponseSchema, MsgId, SnapshotPushSchema } from "./gen/demo/v1/game_pb.js";
 
 // 仅替代传输，业务请求/推送仍经过实际 Envelope 编解码和 DemoClient 分发。
 class FakeSocket extends EventTarget {
@@ -51,9 +51,21 @@ test("交错响应与余额推送保持修订顺序及 64 位精度", async () =
   const maxUint64 = 18_446_744_073_709_551_615n;
   const client = await DemoClient.connect("ws://fixture", 1000);
   try {
-    client.enter(create(SnapshotSchema, { tableId: "attack" }), create(BalanceSchema, { balance: amount, confirmed: { amount, version: maxUint64 }, revision: maxUint64 - 2n }));
+    client.enter(moleView(create(TableSnapshotSchema, { tableId: "attack", state: { case: "mole", value: {} } })), create(BalanceSchema, { balance: amount, confirmed: { amount, version: maxUint64 }, revision: maxUint64 - 2n }));
     const pending = client.request(MsgId.C2S_LOGIN, new Uint8Array(), MsgId.S2C_LOGIN, LoginResponseSchema);
     const wire = FakeSocket.last;
+    const pushSnapshot = (tableId: string, spawnSeq: bigint) => wire.envelope(MsgId.S2C_SNAPSHOT_PUSH, 0,
+      toBinary(SnapshotPushSchema, create(SnapshotPushSchema, {
+        snapshot: {
+          tableId,
+          players: [{ userId: maxUint64, seat: 0n }],
+          state: { case: "mole", value: { targets: [{ spawnSeq }] } },
+        },
+      })));
+    pushSnapshot("attack", 7n);
+    pushSnapshot("other-table", 8n);
+    assert.equal(client.snapshot?.targets[0]?.spawnSeq, 7n);
+    assert.equal(client.snapshot?.members[0]?.userId, maxUint64);
     wire.envelope(MsgId.S2C_BALANCE_PUSH, 0, toBinary(BalancePushSchema, create(BalancePushSchema, { silver: { balance: amount - 100n, revision: maxUint64 } })));
     wire.envelope(MsgId.S2C_BALANCE_PUSH, 0, toBinary(BalancePushSchema, create(BalancePushSchema, { silver: { balance: 1n, revision: maxUint64 - 1n } })));
     wire.envelope(MsgId.S2C_LOGIN, wire.requests[0]!, toBinary(LoginResponseSchema, create(LoginResponseSchema, { userId: maxUint64 })));

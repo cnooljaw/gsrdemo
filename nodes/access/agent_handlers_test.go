@@ -69,9 +69,9 @@ func TestAgentGameListAdmissionAndDispatch(t *testing.T) {
 			return nil
 		},
 	}, protocols: map[uint32]any{
-		uint32(demopb.MsgId_C2S_ENTER): func(_ gsr.CommandContext, reply protocol.Context, _ *demopb.EnterRequest) error {
+		uint32(demopb.MsgId_C2S_HIT): func(_ gsr.CommandContext, reply protocol.Context, _ *demopb.HitRequest) error {
 			calls = append(calls, "protocol")
-			return reply.Response(uint32(demopb.MsgId_S2C_ENTER), &demopb.EnterResponse{})
+			return reply.Response(uint32(demopb.MsgId_S2C_HIT), &demopb.HitResponse{})
 		},
 	}}
 	agent := &agent{client: &testClientSession{}, games: []gameComponent{first, &fixtureGame{name: "second"}, third}}
@@ -93,7 +93,7 @@ func TestAgentGameListAdmissionAndDispatch(t *testing.T) {
 	if _, err := agent.Handle(&exitContext{}, 200); err != nil {
 		t.Fatal(err)
 	}
-	frame, err := proto.Marshal(&commonv1.Envelope{MsgId: uint32(demopb.MsgId_C2S_ENTER), RequestId: 1})
+	frame, err := proto.Marshal(&commonv1.Envelope{MsgId: uint32(demopb.MsgId_C2S_HIT), RequestId: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -49,7 +49,7 @@ func TestAccessAuthenticationIsNotLogin(t *testing.T) {
 	if current := accessFixtureRPC(t, backend, 99); current != nil {
 		t.Fatal("认证提前绑定 Online")
 	}
-	if response := accessRequest(t, client, demopb.MsgId_C2S_ENTER, &demopb.EnterRequest{}); response.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
+	if response := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}); response.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
 		t.Fatal("认证后未登录即可进入游戏")
 	}
 	accessProcessResponse(t, client, demopb.MsgId_C2S_LOGIN, demopb.MsgId_S2C_LOGIN, &demopb.LoginRequest{AccessToken: auth.AccessToken}, &demopb.LoginResponse{})
@@ -80,7 +80,7 @@ func TestAccessAuthFailureClosesOnlyFailedConnection(t *testing.T) {
 			t.Fatal("失败连接影响旧登录")
 		}
 	}
-	accessProcessResponse(t, healthy, demopb.MsgId_C2S_ENTER, demopb.MsgId_S2C_ENTER, &demopb.EnterRequest{}, &demopb.EnterResponse{})
+	accessProcessResponse(t, healthy, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}, &demopb.EnterTableResponse{})
 }
 
 // TestAccessUnknownBindCleansCandidate 保护 Bind 已替换但结果未知时关闭失败连接、清理候选身份，后续显式登录可重建目录。

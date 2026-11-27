@@ -1,11 +1,22 @@
 import { create, fromBinary, toBinary, type DescMessage, type MessageShape } from "@bufbuild/protobuf";
 import { EnvelopeSchema, ErrorResponseSchema, MsgId as CommonMsgId, type Envelope } from "./gen/gsr/common/v1/common_pb.js";
-import { BalancePushSchema, BalanceSchema, MsgId, SnapshotPushSchema, type Balance, type Snapshot,
+import { BalancePushSchema, BalanceSchema, MsgId, SnapshotPushSchema, type Balance, type MoleSnapshot, type TableSnapshot, type TablePlayer,
   LandlordSeatPushSchema, LandlordReadyPushSchema, LandlordDealPushSchema, LandlordBidPushSchema, LandlordPlayPushSchema, LandlordSettlementPushSchema, LandlordTrusteePushSchema, LandlordTurnPushSchema,
 } from "./gen/demo/v1/game_pb.js";
 import { applyLandlordEvent, type LandlordEvent, type LandlordView } from "./landlord_state.js";
 import { decodeDhmjEvent, type DhmjEvent } from "./dhmj_state.js";
 import { authenticatedFrame, completeClientHandshake, createClientHandshake, type ClientAuthenticator } from "./secure_auth.js";
+
+type MoleView = Pick<MoleSnapshot, "serverMs" | "targets" | "hits"> & Pick<TableSnapshot, "tableId" | "seat"> & {
+  members: TablePlayer[];
+};
+
+export function moleView(snapshot: TableSnapshot | undefined): MoleView {
+  if (snapshot?.state.case !== "mole") throw new Error("missing mole snapshot");
+  const { tableId, seat, players } = snapshot;
+  const { serverMs, targets, hits } = snapshot.state.value;
+  return { tableId, seat, serverMs, targets, hits, members: players };
+}
 
 interface Pending {
   resolve: (envelope: Envelope) => void;
@@ -20,7 +31,7 @@ export class DemoClient {
   private nextID = 0;
   private authenticator?: ClientAuthenticator;
   private handshake?: { resolve: (bytes: Uint8Array) => void; reject: (error: Error) => void };
-  snapshot?: Snapshot;
+  snapshot?: MoleView;
   landlord?: LandlordView;
   private landlordEvents: LandlordEvent[] = [];
   private landlordOverflow = false;
@@ -123,7 +134,7 @@ export class DemoClient {
   }
 
   // 重入以快照重新建立基线；同一缓存生命周期内只采纳更大的修订号。
-  enter(snapshot: Snapshot, silver: Balance): void {
+  enter(snapshot: MoleView, silver: Balance): void {
     this.snapshot = snapshot;
     this.silver = silver;
   }
@@ -254,9 +265,10 @@ export class DemoClient {
       this.receiveLandlordEvent({ kind: "turn", value: fromBinary(LandlordTurnPushSchema, envelope.payload) });
     } else if (envelope.msgId === MsgId.S2C_SNAPSHOT_PUSH) {
       const message = fromBinary(SnapshotPushSchema, envelope.payload);
-      if (message.snapshot && this.snapshot?.tableId === message.snapshot.tableId) {
-        this.snapshot = message.snapshot;
-        this.onPush("snapshot", message.snapshot);
+      const snapshot = message.snapshot;
+      if (snapshot?.state.case === "mole" && this.snapshot?.tableId === snapshot.tableId) {
+        this.snapshot = moleView(snapshot);
+        this.onPush("snapshot", this.snapshot);
       }
     } else if (envelope.msgId === MsgId.S2C_BALANCE_PUSH) {
       const message = fromBinary(BalancePushSchema, envelope.payload);

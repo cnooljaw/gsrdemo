@@ -97,9 +97,9 @@ GSR、nbgameserver、ServerLogic/hlddz 和 GoServerActorFsm 的相邻仓库只�
 
 ### 3.4 多游戏组合与客户端行为
 
-Agent 通过唯一 `games` 清单组装 [comMole](../nodes/access/commole.go)、[comLandlord](../nodes/access/comlandlord.go) 和 [comDhmj](../nodes/access/comdhmj.go)。组件与 Agent 同属 access 根目录的 `package main`，各自实现 `Name / ProtocolHandlers / CommandHandlers / Entered / Disconnect`。Agent 用同一清单完成注册、进入互斥和断线清理。每条连接同一时间只进入一款游戏，`Entered` 由组件路由推导。已取得的路由会保留给断线清理，即使后续校验进入回包失败。各游戏回包校验和离开确认见[节点间 RPC](PROTOCOL.md#2-节点间-rpc-调用)。
+Agent 通过唯一 `games` 清单组装 [comMole](../nodes/access/commole.go)、[comLandlord](../nodes/access/comlandlord.go) 和 [comDhmj](../nodes/access/comdhmj.go)。组件与 Agent 同属 access 根目录的 `package main`，各自实现 `Name / ProtocolHandlers / CommandHandlers / Entered / Disconnect`。Agent 用同一清单完成注册、进入互斥和断线清理，并统一分发[公共桌协议](PROTOCOL.md#13-公共桌协议)。每条连接同一时间只进入一款游戏，`Entered` 由组件路由推导。已取得的路由会保留给断线清理，即使后续校验进入回包失败。各游戏回包校验和离开确认见[节点间 RPC](PROTOCOL.md#2-节点间-rpc-调用)。
 
-组件通过 [componentDependencies](../nodes/access/component.go) 读取当前身份快照、请求进入准入、执行有界 Call 和向客户端 Push。[组装器](../nodes/access/agent_handlers.go) 拒绝空白或重复的游戏名、重复编号及占用 Gate 断线命令。每条推送按命令编号直接绑定处理方法，完整列表见 [Access 回调协议](PROTOCOL.md#27-回调-access快照校正与旧登录替换)。
+组件通过 [componentDependencies](../nodes/access/component.go) 读取当前身份快照、执行有界 Call 和向客户端 Push。入桌准入由 Agent 统一检查。[组装器](../nodes/access/agent_handlers.go) 拒绝空白或重复的游戏名、重复编号及占用 Gate 断线命令。每条推送按命令编号直接绑定处理方法，完整列表见 [Access 回调协议](PROTOCOL.md#27-回调-access快照校正与旧登录替换)。
 
 这些业务命令同属一个 Agent Service，统一在 [agent.go](../nodes/access/agent.go) 定义；Agent 与游戏组件直接引用同包源常量，远端节点引用生成的 `accessagent` 契约。Agent 名称由连接启动时生成，契约不包含固定 ServiceName。Gate 断线事件使用框架命令。
 
@@ -438,7 +438,6 @@ Call 超时、临时故障或回执不完整时，牌桌间隔至少 1 秒重提
 | 方向 | 待完成内容与边界 |
 | --- | --- |
 | 牌局资金预留（草案，暂不实现） | 为牌局预留额度，附属小游戏实时使用剩余可用余额；不再按“游戏期间禁止整个钱包的其他扣款”推进。额度、封顶基准、并发与异常释放规则待确认，见下方草案。 |
-| 桌生命周期 | 地鼠接入公共桌协议。 |
 | 第三方认证 | 微信、苹果及渠道尚未接入；接入时再定义身份映射与认证校验，成功后复用平台 Token 登录。不预建空 Provider 或新节点。 |
 | 历史存储 | 短 ID、按日表、冷热归档和清理策略尚未实施；不能在破坏原 ID 幂等约束的情况下直接删除去重记录。 |
 | 容量与部署 | 当前性能验证以 12,000 在线为边界，100,000 仅保留容量余量，不作为当前压测验收或增加设计复杂度的依据。持续负载、真实慢客户端积压、全量重连、热点钱包、认证峰值及生产 WSS 仍需专门验收；当前 Gate 模板上限不是这些容量承诺。 |

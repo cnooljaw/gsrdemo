@@ -2,14 +2,15 @@ import { create, toBinary } from "@bufbuild/protobuf";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { DemoClient } from "./client.js";
+import { DemoClient, moleView } from "./client.js";
 import { runLandlord } from "./landlord.js";
 import { runDhmj } from "./dhmj.js";
+import { enterTable, getTableSnapshot, leaveTable } from "./table.js";
 import {
-  EnterRequestSchema, EnterResponseSchema, HitRequestSchema, HitResponseSchema,
-  ActionAckSchema, LeaveRequestSchema, LoginRequestSchema, LoginResponseSchema,
+  HitRequestSchema, HitResponseSchema,
+  LoginRequestSchema, LoginResponseSchema,
   PasswordAuthRequestSchema, PasswordAuthResponseSchema,
-  MsgId, SnapshotRequestSchema, SnapshotResponseSchema,
+  MsgId,
 } from "./gen/demo/v1/game_pb.js";
 
 function print(event: string, value: unknown): void {
@@ -81,10 +82,16 @@ async function run(): Promise<void> {
       await runLandlord(client, print);
       return;
     }
-    const entry = await client.request(MsgId.C2S_ENTER, toBinary(EnterRequestSchema, create(EnterRequestSchema)), MsgId.S2C_ENTER, EnterResponseSchema);
-    if (!entry.snapshot || !entry.silver) throw new Error("missing entry snapshot/balance");
-    client.enter(entry.snapshot, entry.silver);
-    print("enter", entry);
+    const entry = await enterTable(client, "mole");
+    if (entry?.state.case !== "mole" || !entry.state.value.silver) throw new Error("missing entry snapshot/balance");
+    const snapshot = moleView(entry);
+    const silver = entry.state.value.silver;
+    client.enter(snapshot, silver);
+    print("enter", { snapshot, silver });
+    const refreshSnapshot = async () => {
+      client.snapshot = moleView(await getTableSnapshot(client));
+      return client.snapshot;
+    };
     // 三人共享每秒一个目标，给每次成功命中留有界的争抢时间；失败不延长预算。
     let targetDeadline = Date.now() + Math.max(15_000, config.timeout);
     for (let hitIndex = 0; hitIndex < config.hits;) {
@@ -92,9 +99,8 @@ async function run(): Promise<void> {
       let target = client.snapshot?.targets.find((item) => !item.claimed && item.deadlineMs > BigInt(Date.now() + 50));
       while (!target && Date.now() < targetDeadline) {
         await delay(100 + Math.floor(Math.random() * 100));
-        const view = await client.request(MsgId.C2S_SNAPSHOT, toBinary(SnapshotRequestSchema, create(SnapshotRequestSchema)), MsgId.S2C_SNAPSHOT, SnapshotResponseSchema);
-        client.snapshot = view.snapshot;
-        target = view.snapshot?.targets.find((item) => !item.claimed && item.deadlineMs > BigInt(Date.now() + 50));
+        const view = await refreshSnapshot();
+        target = view.targets.find((item) => !item.claimed && item.deadlineMs > BigInt(Date.now() + 50));
       }
       if (!target) throw new Error("no target available");
       const actionID = randomUUID();
@@ -106,8 +112,7 @@ async function run(): Promise<void> {
         print("miss", { actionId: actionID, reason: hit.rejection });
         // 已明确未记账：刷新目标后发起新的动作，不能把这个策略用于超时/断线。
         await delay(100 + Math.floor(Math.random() * 100));
-        const view = await client.request(MsgId.C2S_SNAPSHOT, toBinary(SnapshotRequestSchema, create(SnapshotRequestSchema)), MsgId.S2C_SNAPSHOT, SnapshotResponseSchema);
-        client.snapshot = view.snapshot;
+        await refreshSnapshot();
         continue;
       }
       if (hit.rejection) throw new Error(`unexpected hit rejection: ${hit.rejection}`);
@@ -119,12 +124,11 @@ async function run(): Promise<void> {
       if (!hit.silver) throw new Error("missing hit balance");
       client.applyBalance(hit.silver);
       print("hit", hit); // 即时结果直接展示；财务回执由服务端处理，有差异时推送余额校正。
-      const view = await client.request(MsgId.C2S_SNAPSHOT, toBinary(SnapshotRequestSchema, create(SnapshotRequestSchema)), MsgId.S2C_SNAPSHOT, SnapshotResponseSchema);
-      client.snapshot = view.snapshot;
+      await refreshSnapshot();
       hitIndex++;
       targetDeadline = Date.now() + Math.max(15_000, config.timeout);
     }
-    await client.request(MsgId.C2S_LEAVE, toBinary(LeaveRequestSchema, create(LeaveRequestSchema)), MsgId.S2C_ACTION_ACK, ActionAckSchema);
+    await leaveTable(client);
     print("leave", {});
   } finally {
     client.close();

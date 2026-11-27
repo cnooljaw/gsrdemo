@@ -59,7 +59,7 @@ func accessOnlineRPC(t *testing.T, address string, command runtime.CommandID, ar
 	return result
 }
 
-func accessLoginAndEnter(t *testing.T, address string, player *accessDemoPlayer) (*accessClient, *demopb.Snapshot) {
+func accessLoginAndEnter(t *testing.T, address string, player *accessDemoPlayer) (*accessClient, *demopb.TableSnapshot) {
 	t.Helper()
 	client := dialAccess(t, address)
 	var login demopb.LoginResponse
@@ -67,15 +67,15 @@ func accessLoginAndEnter(t *testing.T, address string, player *accessDemoPlayer)
 	if login.UserId != player.id {
 		t.Fatalf("跨接入身份变化: got=%d want=%d", login.UserId, player.id)
 	}
-	var enter demopb.EnterResponse
-	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER, demopb.MsgId_S2C_ENTER, &demopb.EnterRequest{}, &enter)
-	if enter.GetSnapshot().GetTableId() == "" || enter.Silver == nil {
+	var enter demopb.EnterTableResponse
+	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}, &enter)
+	if enter.GetSnapshot().GetTableId() == "" || enter.GetSnapshot().GetMole().GetSilver() == nil {
 		t.Fatalf("重连缺少快照或初始余额: %v", &enter)
 	}
 	return client, enter.Snapshot
 }
 
-func accessNextSnapshot(t *testing.T, client *accessClient, tableId string) *demopb.Snapshot {
+func accessNextSnapshot(t *testing.T, client *accessClient, tableId string) *demopb.TableSnapshot {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -147,19 +147,19 @@ func accessWaitCommitted(t *testing.T, ctx context.Context, db *sql.DB, hitIDs .
 	}
 }
 
-func accessHitTarget(t *testing.T, client *accessClient, snapshot *demopb.Snapshot, actionID string) *demopb.Hit {
+func accessHitTarget(t *testing.T, client *accessClient, snapshot *demopb.TableSnapshot, actionID string) *demopb.Hit {
 	t.Helper()
 	response, _ := accessHitTargetResponse(t, client, snapshot, actionID)
 	return response.Hit
 }
 
-func accessHitTargetResponse(t *testing.T, client *accessClient, snapshot *demopb.Snapshot, actionID string) (*demopb.HitResponse, []*commonv1.Envelope) {
+func accessHitTargetResponse(t *testing.T, client *accessClient, snapshot *demopb.TableSnapshot, actionID string) (*demopb.HitResponse, []*commonv1.Envelope) {
 	t.Helper()
 	// 其他玩家不发命中请求，等待一个未过期目标，再仅提交一次命中。
 	var target *demopb.Target
 	deadline := time.Now().Add(5 * time.Second)
 	for target == nil && time.Now().Before(deadline) {
-		for _, candidate := range snapshot.Targets {
+		for _, candidate := range snapshot.GetMole().GetTargets() {
 			if !candidate.Claimed && candidate.DeadlineMs > time.Now().Add(200*time.Millisecond).UnixMilli() {
 				target = candidate
 				break
@@ -252,7 +252,7 @@ func verifyAccessReconnect(t *testing.T, ctx context.Context, routes map[string]
 		t.Fatalf("跨接入重复扣款或丢账: count=%d amount=%d version=%d hit=%v", count, amount, version, hit)
 	}
 
-	accessProcessResponse(t, reconnected, demopb.MsgId_C2S_LEAVE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveRequest{}, &demopb.ActionAck{})
+	accessProcessResponse(t, reconnected, demopb.MsgId_C2S_LEAVE_TABLE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveTableRequest{}, &demopb.ActionAck{})
 	t.Logf("同账号 access-01 → access-02 → access-01：旧连接关闭、迟到解绑被拒、新接入收到推送；验收核对原 HitID 仅一笔入账，余额 %d、版本 %d", amount, version)
 	return hit.HitId
 }
@@ -288,8 +288,8 @@ func verifyAccessProcessCrash(t *testing.T, ctx context.Context, routes map[stri
 	}
 
 	// 存活接入上的玩家不重新登录，继续按原连接命中并完成真实入账。
-	var fresh demopb.SnapshotResponse
-	accessProcessResponse(t, peer, demopb.MsgId_C2S_SNAPSHOT, demopb.MsgId_S2C_SNAPSHOT, &demopb.SnapshotRequest{}, &fresh)
+	var fresh demopb.GetTableSnapshotResponse
+	accessProcessResponse(t, peer, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, demopb.MsgId_S2C_GET_TABLE_SNAPSHOT, &demopb.GetTableSnapshotRequest{}, &fresh)
 	healthyHit := accessHitTarget(t, peer, fresh.Snapshot, "after-other-access-crash")
 	*operationIDs = append(*operationIDs, healthyHit.HitId)
 	accessWaitCommitted(t, ctx, db, healthyHit.HitId)
@@ -306,7 +306,7 @@ func verifyAccessProcessCrash(t *testing.T, ctx context.Context, routes map[stri
 		t.Fatalf("骤停旧身份清理了恢复连接: %v", removed)
 	}
 	memberCount := 0
-	for _, member := range snapshot.Members {
+	for _, member := range snapshot.Players {
 		if member.UserId == players[0].id {
 			memberCount++
 		}
@@ -318,7 +318,7 @@ func verifyAccessProcessCrash(t *testing.T, ctx context.Context, routes map[stri
 	accessWaitCommitted(t, ctx, db, crashHit.HitId, oldHitID)
 
 	// 恢复账号在原 Mole 组真正再敲一锤，验证新 LoginID 已可操作。
-	accessProcessResponse(t, recovered, demopb.MsgId_C2S_SNAPSHOT, demopb.MsgId_S2C_SNAPSHOT, &demopb.SnapshotRequest{}, &fresh)
+	accessProcessResponse(t, recovered, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, demopb.MsgId_S2C_GET_TABLE_SNAPSHOT, &demopb.GetTableSnapshotRequest{}, &fresh)
 	recoveredHit := accessHitTarget(t, recovered, fresh.Snapshot, "after-access-reconnect")
 	*operationIDs = append(*operationIDs, recoveredHit.HitId)
 	accessWaitCommitted(t, ctx, db, recoveredHit.HitId, crashHit.HitId, oldHitID)
@@ -349,7 +349,7 @@ func verifyAccessProcessCrash(t *testing.T, ctx context.Context, routes map[stri
 	}
 	for _, client := range []*accessClient{recovered, peer} {
 
-		accessProcessResponse(t, client, demopb.MsgId_C2S_LEAVE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveRequest{}, &demopb.ActionAck{})
+		accessProcessResponse(t, client, demopb.MsgId_C2S_LEAVE_TABLE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveTableRequest{}, &demopb.ActionAck{})
 	}
 	t.Log("SIGKILL access-01：已有内存命中继续入账，access-02 原连接继续命中/入账；受影响账号重新登录后在原组和座位再次命中并入账，验收核对旧 HitID 无重复扣款")
 }

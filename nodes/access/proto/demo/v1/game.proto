@@ -39,16 +39,6 @@ enum MsgId {
   }];
 
   // 地鼠请求与响应。
-  C2S_ENTER = 1011 [(gsr.protocol.v1.message_route) = {
-    payload_type: ".demo.v1.EnterRequest"
-    direction: DIRECTION_CLIENT_TO_SERVER
-    kind: KIND_REQUEST
-  }];
-  S2C_ENTER = 1012 [(gsr.protocol.v1.message_route) = {
-    payload_type: ".demo.v1.EnterResponse"
-    direction: DIRECTION_SERVER_TO_CLIENT
-    kind: KIND_RESPONSE
-  }];
   C2S_HIT = 1021 [(gsr.protocol.v1.message_route) = {
     payload_type: ".demo.v1.HitRequest"
     direction: DIRECTION_CLIENT_TO_SERVER
@@ -58,21 +48,6 @@ enum MsgId {
     payload_type: ".demo.v1.HitResponse"
     direction: DIRECTION_SERVER_TO_CLIENT
     kind: KIND_RESPONSE
-  }];
-  C2S_SNAPSHOT = 1031 [(gsr.protocol.v1.message_route) = {
-    payload_type: ".demo.v1.SnapshotRequest"
-    direction: DIRECTION_CLIENT_TO_SERVER
-    kind: KIND_REQUEST
-  }];
-  S2C_SNAPSHOT = 1032 [(gsr.protocol.v1.message_route) = {
-    payload_type: ".demo.v1.SnapshotResponse"
-    direction: DIRECTION_SERVER_TO_CLIENT
-    kind: KIND_RESPONSE
-  }];
-  C2S_LEAVE = 1041 [(gsr.protocol.v1.message_route) = {
-    payload_type: ".demo.v1.LeaveRequest"
-    direction: DIRECTION_CLIENT_TO_SERVER
-    kind: KIND_REQUEST
   }];
 
   // 地鼠推送。
@@ -286,11 +261,6 @@ message LoginResponse {
 }
 
 // 地鼠请求、响应与推送。
-message EnterRequest {}
-message EnterResponse {
-  Snapshot snapshot = 1;
-  Balance silver = 2;
-}
 message HitRequest {
   string action_id = 1;
   uint64 spawn_seq = 2;
@@ -302,13 +272,8 @@ message HitResponse {
   // target_unavailable 表示目标已失效且未记账，此时不携带 hit/silver。
   string rejection = 3;
 }
-message SnapshotRequest {}
-message SnapshotResponse {
-  Snapshot snapshot = 1;
-}
-message LeaveRequest {}
 message SnapshotPush {
-  Snapshot snapshot = 1;
+  TableSnapshot snapshot = 1;
 }
 message BalancePush {
   Balance silver = 1;
@@ -326,10 +291,6 @@ message ConfirmedSilver {
   int64 amount = 1;
   uint64 version = 2;
 }
-message Member {
-  uint64 user_id = 1;
-  int64 seat = 2;
-}
 message Target {
   uint64 spawn_seq = 1;
   int64 hole = 2;
@@ -345,13 +306,11 @@ message Hit {
   uint64 spawn_seq = 6;
   int64 hole = 7;
 }
-message Snapshot {
-  string table_id = 1;
+message MoleSnapshot {
   int64 server_ms = 2;
-  int64 seat = 3;
-  repeated Member members = 4;
   repeated Target targets = 5;
   repeated Hit hits = 6;
+  Balance silver = 7; // 仅入桌响应携带。
 }
 
 // 斗地主请求与响应。
@@ -535,6 +494,7 @@ message TableSnapshot {
   oneof state {
     DhmjSnapshot dhmj = 6;
     LandlordSnapshot landlord = 7;
+    MoleSnapshot mole = 8;
   }
 }
 

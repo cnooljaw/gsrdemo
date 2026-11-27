@@ -39,18 +39,6 @@ var MessageCatalogDemoV1Game = []catalog.Entry{
 		NewMessage: func() proto.Message { return &LoginResponse{} },
 	},
 	{
-		ID:         uint32(MsgId_C2S_ENTER),
-		Direction:  catalog.ClientToServer,
-		Kind:       catalog.Request,
-		NewMessage: func() proto.Message { return &EnterRequest{} },
-	},
-	{
-		ID:         uint32(MsgId_S2C_ENTER),
-		Direction:  catalog.ServerToClient,
-		Kind:       catalog.Response,
-		NewMessage: func() proto.Message { return &EnterResponse{} },
-	},
-	{
 		ID:         uint32(MsgId_C2S_HIT),
 		Direction:  catalog.ClientToServer,
 		Kind:       catalog.Request,
@@ -61,24 +49,6 @@ var MessageCatalogDemoV1Game = []catalog.Entry{
 		Direction:  catalog.ServerToClient,
 		Kind:       catalog.Response,
 		NewMessage: func() proto.Message { return &HitResponse{} },
-	},
-	{
-		ID:         uint32(MsgId_C2S_SNAPSHOT),
-		Direction:  catalog.ClientToServer,
-		Kind:       catalog.Request,
-		NewMessage: func() proto.Message { return &SnapshotRequest{} },
-	},
-	{
-		ID:         uint32(MsgId_S2C_SNAPSHOT),
-		Direction:  catalog.ServerToClient,
-		Kind:       catalog.Response,
-		NewMessage: func() proto.Message { return &SnapshotResponse{} },
-	},
-	{
-		ID:         uint32(MsgId_C2S_LEAVE),
-		Direction:  catalog.ClientToServer,
-		Kind:       catalog.Request,
-		NewMessage: func() proto.Message { return &LeaveRequest{} },
 	},
 	{
 		ID:         uint32(MsgId_S2C_SNAPSHOT_PUSH),

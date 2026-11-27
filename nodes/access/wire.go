@@ -38,9 +38,16 @@ func tableSnapshotFields(fields map[string]any, game string) (header, detail map
 	return header, detail
 }
 
-func clientSnapshot(value any) (*demopb.Snapshot, error) {
-	snapshot := &demopb.Snapshot{}
-	if err := clientMessage(value, snapshot); err != nil {
+func clientMoleSnapshot(value any) (*demopb.TableSnapshot, error) {
+	fields, ok := value.(map[string]any)
+	if !ok {
+		return nil, errInvalidBackendReply
+	}
+	header, detail := tableSnapshotFields(fields, "mole")
+	delete(detail, "silver")
+	snapshot := &demopb.TableSnapshot{}
+	header["phase"] = "playing"
+	if err := clientMessage(header, snapshot); err != nil {
 		return nil, err
 	}
 	if snapshot.TableId == "" {

@@ -23,7 +23,7 @@ func TestAccessMoleRequestsUseCurrentIdentityAndPush(t *testing.T) {
 		t.Fatal(response)
 	}
 	location := accessFixtureRPC(t, backend, 99).(map[string]any)
-	if response := accessRequest(t, client, demopb.MsgId_C2S_ENTER, &demopb.EnterRequest{}); response.MsgId != uint32(demopb.MsgId_S2C_ENTER) {
+	if response := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}); response.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) {
 		t.Fatal(response)
 	}
 	for range 2 {
@@ -108,6 +108,24 @@ func TestAccessSharedTableSnapshot(t *testing.T) {
 	if current.GetSnapshot().GetTableId() != "dhmj-1" || current.GetSnapshot().GetDhmj() == nil {
 		t.Fatalf("切换后未按当前麻将桌取快照：%v", &current)
 	}
+	accessProcessResponse(t, client, demopb.MsgId_C2S_LEAVE_TABLE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveTableRequest{}, &demopb.ActionAck{})
+	var mole demopb.EnterTableResponse
+	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}, &mole)
+	moleSnapshot := mole.GetSnapshot()
+	if moleSnapshot.GetTableId() != "attack" || moleSnapshot.GetPhase() != "playing" ||
+		len(moleSnapshot.GetPlayers()) != 1 || moleSnapshot.GetPlayers()[0].GetUserId() != 7 ||
+		moleSnapshot.GetMole().GetSilver().GetBalance() != 1000 {
+		t.Fatalf("地鼠入桌缺少公共座位或余额基线：%v", &mole)
+	}
+	if got := accessRequest(t, client, demopb.MsgId_C2S_READY_TABLE, &demopb.ReadyTableRequest{}); got.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
+		t.Fatalf("地鼠接受了准备请求：%v", got)
+	}
+	var moleView demopb.GetTableSnapshotResponse
+	accessProcessResponse(t, client, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, demopb.MsgId_S2C_GET_TABLE_SNAPSHOT, &demopb.GetTableSnapshotRequest{}, &moleView)
+	moleDetail := moleView.GetSnapshot().GetMole()
+	if len(moleDetail.GetTargets()) != 1 || moleDetail.GetTargets()[0].GetSpawnSeq() != 10 || moleDetail.GetSilver() != nil {
+		t.Fatalf("当前地鼠桌快照应仅恢复场景：%v", &moleView)
+	}
 }
 
 // TestAccessReplacedConnectionCannotUnbindNewLogin 保护重复登录后旧 Agent 退出及迟到断线不会清理新 LoginID。
@@ -133,7 +151,7 @@ func TestAccessReplacedConnectionCannotUnbindNewLogin(t *testing.T) {
 		t.Fatal(fmt.Sprint(now))
 	}
 	_ = old.Close()
-	if response := accessRequest(t, current, demopb.MsgId_C2S_ENTER, &demopb.EnterRequest{}); response.MsgId != uint32(demopb.MsgId_S2C_ENTER) {
+	if response := accessRequest(t, current, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}); response.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) {
 		t.Fatal(response)
 	}
 }
@@ -182,7 +200,7 @@ func TestAccessOnlyKnownTargetRefusalCanContinue(t *testing.T) {
 	if response := accessLogin(t, client, "alice", "password"); response.MsgId != uint32(demopb.MsgId_S2C_LOGIN) {
 		t.Fatal(response)
 	}
-	if response := accessRequest(t, client, demopb.MsgId_C2S_ENTER, &demopb.EnterRequest{}); response.MsgId != uint32(demopb.MsgId_S2C_ENTER) {
+	if response := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}); response.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) {
 		t.Fatal(response)
 	}
 	for _, action := range []string{"target-gone", "timeout", "busy", "wrong-class"} {
@@ -212,7 +230,7 @@ func TestAccessDhmjReconnectAndLeave(t *testing.T) {
 	if got := accessRequest(t, old, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"}); got.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) {
 		t.Fatal(got)
 	}
-	if got := accessRequest(t, old, demopb.MsgId_C2S_ENTER, &demopb.EnterRequest{}); got.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
+	if got := accessRequest(t, old, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}); got.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
 		t.Fatalf("麻将入桌后仍能进入地鼠：%v", got)
 	}
 	current := dialAccess(t, gateAddress)
@@ -239,7 +257,7 @@ func TestAccessDhmjReconnectAndLeave(t *testing.T) {
 	if got := accessRequest(t, current, demopb.MsgId_C2S_LEAVE_TABLE, &demopb.LeaveTableRequest{}); got.MsgId != uint32(demopb.MsgId_S2C_ACTION_ACK) {
 		t.Fatal(got)
 	}
-	if got := accessRequest(t, current, demopb.MsgId_C2S_ENTER, &demopb.EnterRequest{}); got.MsgId != uint32(demopb.MsgId_S2C_ENTER) {
+	if got := accessRequest(t, current, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}); got.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) {
 		t.Fatalf("麻将离桌后互斥占位仍存在：%v", got)
 	}
 }
