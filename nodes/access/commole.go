@@ -130,7 +130,7 @@ func (mole *comMole) LeaveTable(self gsr.CommandContext) error {
 		return err
 	}
 	value, err := mole.deps.Call(self, "mole", molerpc.ServiceName, molerpc.MoleLeaveCommand, identity.UserID, identity.LoginID)
-	if err := actionResult(value, err); err != nil {
+	if err := leaveTableResult(value, err); err != nil {
 		return err
 	}
 	mole.tableID = ""

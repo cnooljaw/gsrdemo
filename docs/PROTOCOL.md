@@ -43,7 +43,9 @@
 | `EnterTable` | 1301 → 1302 | `game string` | `EnterTableResponse.snapshot`，加入随机桌或恢复原座 |
 | `ReadyTable` | 1311 → 1005 | 空 | `ActionAck`，斗地主或麻将确认准备，准备和开局状态由事件通知。地鼠入桌即玩 |
 | `GetTableSnapshot` | 1321 → 1322 | 空 | `GetTableSnapshotResponse.snapshot`，恢复当前可见场景 |
-| `LeaveTable` | 1331 → 1005 | 空 | `ActionAck`，当前桌确认离开并清理本连接路由 |
+| `LeaveTable` | 1331 → 1005 | 空 | `ActionAck`，清除本连接的当前桌路由 |
+
+每条连接同时只能进入一款游戏。地鼠、斗地主和麻将都在原服务确认离开，或明确返回 `runtime.service_not_found` 时清理路由并允许切换游戏。超时、通信失败和业务拒绝保留原路由，客户端可再次请求离桌。
 
 `TableSnapshot` 包含 `table_id`、本人 `seat`、`phase`、在座 `players` 和事件 `revision`。每个玩家包含 `user_id`、`seat` 和 `ready`。玩法场景通过 `oneof state` 返回。地鼠使用 `mole MoleSnapshot`，斗地主使用 `landlord LandlordSnapshot`，麻将使用 `dhmj DhmjSnapshot`。
 
@@ -254,7 +256,7 @@ Node 为 `landlord`，表中的跨节点请求由 access Agent 使用 Call 发�
 | `ServiceName` | `TablePlayCommand` | 3 | `U, L, turn uint64, cards list`，元素为 int64 | true，已接纳出牌。空列表表示不出 |
 | `ServiceName` | `TableTrusteeCommand` | 9 | `U, L, enabled bool` | true 表示已达到请求的托管状态。状态变化时广播 Trustee |
 | `ServiceName` | `TableSnapshotCommand` | 4 | `U, L` | 本人桌快照 |
-| `ServiceName` | `TableLeaveCommand` | 5 | `U, L` | 本桌接纳离开或已无该用户时返回 true。局中离开会开启托管并保留座位。同一用户在桌但 LoginID 不匹配时返回 stale_login。收到 true 或原牌桌明确不存在时，Agent 清路由并返回 C/S `ActionAck`。回收边界见[设计](DESIGN.md#63-重试清理与恢复) |
+| `ServiceName` | `TableLeaveCommand` | 5 | `U, L` | 本桌接纳离开或已无该用户时返回 true。局中离开会开启托管并保留座位。同一用户在桌但 LoginID 不匹配时返回 stale_login。客户端切换规则见[公共桌协议](#13-公共桌协议)，服务端回收边界见[设计](DESIGN.md#63-重试清理与恢复) |
 
 Access 核对 Join、Snapshot 回包的 `table_id`，将快照 map 转成公共 `TableSnapshot` 及对应的斗地主字段。Ready、Call、Rob、Play、Trustee、Leave 的 `true` 转为 `ActionAck`。异常回包走[非法回包流程](DESIGN.md#33-失败替换与断线)。Join 超时可能已加入，只有明确目标不存在、已关闭或已崩溃才走 Discard 并重新选桌。目录和牌桌之间的本地消息见[节点内协作](#29-节点内协作)。
 

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"errors"
-
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/protocol"
@@ -39,48 +37,24 @@ func (landlord *comLandlord) Entered() bool {
 
 func (landlord *comLandlord) EnterTable(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
 	identity := landlord.deps.Identity()
-	for attempt := 0; attempt < 2; attempt++ {
-		value, err := landlord.deps.Call(self, "landlord", landlordrpc.ServiceName, landlordrpc.ResolveCommand, identity.UserID, identity.LoginID)
-		if err != nil {
-			return nil, enterFailure(err)
-		}
-		fields, ok := value.(map[string]any)
-		if !ok {
-			return nil, errInvalidBackendReply
-		}
-		id, idOK := fields["table_id"].(string)
-		service, serviceOK := fields["service_name"].(string)
-		membership, memberOK := fields["membership"].(string)
-		if !idOK || id == "" || !serviceOK || service == "" || !memberOK || membership == "" {
-			return nil, errInvalidBackendReply
-		}
-		value, err = landlord.deps.Call(self, "landlord", cluster.ServiceName(service), landlordattack.TableJoinCommand, identity.UserID, identity.LoginID, string(identity.AccessNode), string(identity.AgentName), membership)
-		if err != nil {
-			// 只有明确牌桌消失才丢弃目录；超时可能已加入，不能随机换桌。
-			if errors.Is(err, runtime.ErrServiceNotFound) || errors.Is(err, runtime.ErrServiceClosed) || errors.Is(err, runtime.ErrServicePanicked) {
-				if _, discardErr := landlord.deps.Call(self, "landlord", landlordrpc.ServiceName, landlordrpc.DiscardCommand, id); discardErr != nil {
-					return nil, discardErr
-				}
-				continue
-			}
-			if enterOutcomeUnknown(err) {
-				// Join 可能已经完成，保留已知目标供 Agent 关闭后尽力 Leave。
-				landlord.tableID, landlord.tableService = table.ID(id), cluster.ServiceName(service)
-			}
-			return nil, enterFailure(err)
-		}
-		// Join 已返回，快照非法也必须保留已知目标，供断线时尝试 Leave。
-		landlord.tableID, landlord.tableService = table.ID(id), cluster.ServiceName(service)
-		snapshot, err := landlordSnapshot(value)
-		if err != nil {
-			return nil, err
-		}
-		if snapshot.TableId != id {
-			return nil, errInvalidBackendReply
-		}
-		return snapshot, nil
+	route, value, err := joinNamedTable(self, landlord.deps, identity, tableEntryRPC{
+		node: "landlord", directory: landlordrpc.ServiceName,
+		resolve: landlordrpc.ResolveCommand, discard: landlordrpc.DiscardCommand, join: landlordattack.TableJoinCommand,
+	})
+	if route.id != "" {
+		landlord.tableID, landlord.tableService = route.id, route.service
 	}
-	return nil, runtime.ErrServiceNotFound
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := landlordSnapshot(value)
+	if err != nil {
+		return nil, err
+	}
+	if table.ID(snapshot.TableId) != route.id {
+		return nil, errInvalidBackendReply
+	}
+	return snapshot, nil
 }
 
 func (landlord *comLandlord) callTable(self gsr.CommandContext, command runtime.CommandID, args ...any) (any, error) {
@@ -127,7 +101,7 @@ func (landlord *comLandlord) TableSnapshot(self gsr.CommandContext) (*demopb.Tab
 
 func (landlord *comLandlord) LeaveTable(self gsr.CommandContext) error {
 	value, err := landlord.callTable(self, landlordattack.TableLeaveCommand)
-	if err := actionResult(value, err); err != nil && !errors.Is(err, runtime.ErrServiceNotFound) {
+	if err := leaveTableResult(value, err); err != nil {
 		return err
 	}
 	landlord.tableID, landlord.tableService = "", ""

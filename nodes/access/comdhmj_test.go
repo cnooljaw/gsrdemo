@@ -169,3 +169,37 @@ func TestDhmjUnconfirmedEntryDisconnects(t *testing.T) {
 		t.Fatalf("断线清理未收口：calls=%d entered=%v", calls, game.Entered())
 	}
 }
+
+// TestDhmjReentersAfterSeatExpires 保护只有本人原座过期时重新选桌，原桌仍保留其他成员。
+func TestDhmjReentersAfterSeatExpires(t *testing.T) {
+	resolved, joined := 0, 0
+	game := newComDhmj(componentDependencies{
+		Identity: func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} },
+		Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, cmd runtime.CommandID, args ...any) (any, error) {
+			switch {
+			case node == dhmjNode && service == dhmjrpc.ServiceName && cmd == dhmjrpc.ResolveCommand:
+				resolved++
+				if resolved == 1 {
+					return map[string]any{"table_id": "old", "service_name": "old-table", "membership": "old-seat"}, nil
+				}
+				return map[string]any{"table_id": "new", "service_name": "new-table", "membership": "new-seat"}, nil
+			case node == dhmjNode && service == "old-table" && cmd == dhmjattack.TableJoinCommand && len(args) == 5 && args[4] == "old-seat":
+				joined++
+				return nil, runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.seat_expired", "原座已经回收")
+			case node == dhmjNode && service == "new-table" && cmd == dhmjattack.TableJoinCommand && len(args) == 5 && args[4] == "new-seat":
+				joined++
+				return map[string]any{"table_id": "new", "phase": "waiting", "seat": int64(0), "players": []any{
+					map[string]any{"user_id": uint64(7), "seat": int64(0)},
+				}}, nil
+			default:
+				t.Fatalf("原座过期时收到意外命令：%s/%s/%d %v", node, service, cmd, args)
+				return nil, nil
+			}
+		},
+	})
+	reply, err := componentRequest(t, game, demopb.MsgId_C2S_ENTER_TABLE)
+	if err != nil || reply.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) ||
+		resolved != 2 || joined != 2 || game.tableID != "new" || game.tableService != "new-table" {
+		t.Fatalf("原座过期后未进入新桌：%v %v，Resolve=%d Join=%d", reply, err, resolved, joined)
+	}
+}

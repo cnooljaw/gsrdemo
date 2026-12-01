@@ -1,8 +1,6 @@
 package main
 
 import (
-	"errors"
-
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/protocol"
@@ -153,53 +151,26 @@ func (game *comDhmj) handleSettlementPush(_ gsr.CommandContext, login string, pa
 
 func (game *comDhmj) EnterTable(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
 	identity := game.deps.Identity()
-	for attempt := 0; attempt < 2; attempt++ {
-		value, err := game.deps.Call(self, dhmjNode, dhmjrpc.ServiceName, dhmjrpc.ResolveCommand, identity.UserID, identity.LoginID)
-		if err != nil {
-			return nil, enterFailure(err)
-		}
-		fields, ok := value.(map[string]any)
-		if !ok {
-			return nil, errInvalidBackendReply
-		}
-		id, idOK := fields["table_id"].(string)
-		service, serviceOK := fields["service_name"].(string)
-		membership, memberOK := fields["membership"].(string)
-		if !idOK || id == "" || !serviceOK || service == "" || !memberOK || membership == "" {
-			return nil, errInvalidBackendReply
-		}
-		value, err = game.deps.Call(self, dhmjNode, cluster.ServiceName(service), dhmjattack.TableJoinCommand, identity.UserID, identity.LoginID, string(identity.AccessNode), string(identity.AgentName), membership)
-		if err != nil {
-			// 只有明确牌桌消失才丢弃目录；超时可能已加入，不能随机换桌。
-			if errors.Is(err, runtime.ErrServiceNotFound) || errors.Is(err, runtime.ErrServiceClosed) || errors.Is(err, runtime.ErrServicePanicked) {
-				if _, discardErr := game.deps.Call(self, dhmjNode, dhmjrpc.ServiceName, dhmjrpc.DiscardCommand, id); discardErr != nil {
-					return nil, discardErr
-				}
-				continue
-			}
-			var status *runtime.StatusError
-			if errors.As(err, &status) && status.Code == "dhmj.seat_expired" {
-				continue
-			}
-			if enterOutcomeUnknown(err) {
-				// Join 可能已经完成，保留已知目标供 Agent 关闭后尽力 Leave。
-				game.tableID, game.tableService = table.ID(id), cluster.ServiceName(service)
-			}
-			return nil, enterFailure(err)
-		}
-		// Join 已返回，快照非法也必须保留已知目标，供断线时尝试 Leave。
-		game.tableID, game.tableService = table.ID(id), cluster.ServiceName(service)
-		snapshot, err := dhmjSnapshot(value, identity.UserID)
-		if err != nil {
-			return nil, err
-		}
-		if snapshot.TableId != id {
-			return nil, errInvalidBackendReply
-		}
-		game.seat = snapshot.Seat
-		return snapshot, nil
+	route, value, err := joinNamedTable(self, game.deps, identity, tableEntryRPC{
+		node: dhmjNode, directory: dhmjrpc.ServiceName,
+		resolve: dhmjrpc.ResolveCommand, discard: dhmjrpc.DiscardCommand, join: dhmjattack.TableJoinCommand,
+		retryCode: "dhmj.seat_expired",
+	})
+	if route.id != "" {
+		game.tableID, game.tableService = route.id, route.service
 	}
-	return nil, runtime.ErrServiceNotFound
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := dhmjSnapshot(value, identity.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if table.ID(snapshot.TableId) != route.id {
+		return nil, errInvalidBackendReply
+	}
+	game.seat = snapshot.Seat
+	return snapshot, nil
 }
 
 func (game *comDhmj) ReadyTable(self gsr.CommandContext) error {
@@ -252,7 +223,7 @@ func (game *comDhmj) TableSnapshot(self gsr.CommandContext) (*demopb.TableSnapsh
 
 func (game *comDhmj) LeaveTable(self gsr.CommandContext) error {
 	value, err := game.callTable(self, dhmjattack.TableLeaveCommand)
-	if err := actionResult(value, err); err != nil {
+	if err := leaveTableResult(value, err); err != nil {
 		return err
 	}
 	game.tableID, game.tableService = "", ""

@@ -10,6 +10,7 @@ import (
 	"github.com/cnooljaw/gsr/protocol"
 	commonv1 "github.com/cnooljaw/gsr/protocol/gen/go/gsr/common/v1"
 	"github.com/cnooljaw/gsr/runtime"
+	"github.com/cnooljaw/gsrdemo/common/rpc/dhmjattack"
 	landlordrpc "github.com/cnooljaw/gsrdemo/common/rpc/landlord"
 	"github.com/cnooljaw/gsrdemo/common/rpc/landlordattack"
 	molerpc "github.com/cnooljaw/gsrdemo/common/rpc/mole"
@@ -125,44 +126,67 @@ func TestLandlordEnterDiscardsMissingTableByID(t *testing.T) {
 	}
 }
 
-// TestLandlordLeaveClearsMissingRoom 保护只在原桌明确不存在后解除离开超时留下的进入互斥。
-func TestLandlordLeaveClearsMissingRoom(t *testing.T) {
-	var callErr error
-	calls := 0
-	agent := &agent{session: agentSession{userID: 7, loginID: "current"}}
-	game := newComLandlord(componentDependencies{
-		Identity: agent.session.snapshot,
-		Call: func(_ gsr.ServiceContext, node cluster.NodeID, room cluster.ServiceName, cmd runtime.CommandID, args ...any) (any, error) {
-			if node != "landlord" || room != "old-room" || cmd != landlordattack.TableLeaveCommand ||
-				len(args) != 2 || args[0] != uint64(7) || args[1] != "current" {
-				t.Fatalf("离开请求未使用原桌和当前登录：%s/%s/%d %v", node, room, cmd, args)
-			}
-			calls++
-			return nil, callErr
-		},
-	})
-	game.tableID, game.tableService = "old-table", "old-room"
-	mole := newComMole(componentDependencies{Identity: agent.session.snapshot})
-	agent.games = []gameComponent{game, mole}
-	for _, failure := range []error{
-		runtime.ErrCallTimeout,
-		errors.New("连接中断"),
-		runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.stale_login", "当前登录无效"),
+// TestLeaveAllowsGameSwitchOnlyAfterConfirmation 保护三款游戏在离桌未确认时继续互斥，原服务消失后才允许切换。
+func TestLeaveAllowsGameSwitchOnlyAfterConfirmation(t *testing.T) {
+	for _, test := range []struct {
+		game, next string
+		service    cluster.ServiceName
+		command    runtime.CommandID
+	}{
+		{"mole", "landlord", molerpc.ServiceName, molerpc.MoleLeaveCommand},
+		{"landlord", "dhmj", "old-table-service", landlordattack.TableLeaveCommand},
+		{"dhmj", "mole", "old-table-service", dhmjattack.TableLeaveCommand},
 	} {
-		callErr = failure
-		response, err := componentRequest(t, game, demopb.MsgId_C2S_LEAVE_TABLE)
-		_, enterErr := agent.gameForEntry(mole.Name())
-		if !errors.Is(err, failure) || !game.Entered() || !errors.Is(enterErr, errEnterRequired) ||
-			response.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
-			t.Fatalf("离开未确认却解除互斥：%v %v", response, err)
-		}
-	}
-	callErr = runtime.ErrServiceNotFound
-	response, err := componentRequest(t, game, demopb.MsgId_C2S_LEAVE_TABLE)
-	target, enterErr := agent.gameForEntry(mole.Name())
-	if err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ACTION_ACK) || response.RequestId != 1 ||
-		game.Entered() || enterErr != nil || target != mole || calls != 4 {
-		t.Fatalf("原牌桌已回收却无法切换游戏：%v %v，调用次数 %d", response, err, calls)
+		t.Run(test.game, func(t *testing.T) {
+			var callErr error
+			calls := 0
+			agent := &agent{session: agentSession{userID: 7, loginID: "current"}}
+			deps := componentDependencies{
+				Identity: agent.session.snapshot,
+				Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, cmd runtime.CommandID, args ...any) (any, error) {
+					if string(node) != test.game || service != test.service || cmd != test.command ||
+						len(args) != 2 || args[0] != uint64(7) || args[1] != "current" {
+						t.Fatalf("离桌未使用原路由和当前登录：%s/%s/%d %v", node, service, cmd, args)
+					}
+					calls++
+					return nil, callErr
+				},
+			}
+			mole := newComMole(deps)
+			mole.tableID = "old-table"
+			landlord := newComLandlord(deps)
+			landlord.tableID, landlord.tableService = "old-table", "old-table-service"
+			dhmj := newComDhmj(deps)
+			dhmj.tableID, dhmj.tableService = "old-table", "old-table-service"
+			game := map[string]gameComponent{"mole": mole, "landlord": landlord, "dhmj": dhmj}[test.game]
+			next := &fixtureGame{name: test.next}
+			agent.games = []gameComponent{game, next}
+			handlers := agent.protocolHandlers()
+			enter := &demopb.EnterTableRequest{Game: test.next}
+			for _, failure := range []error{
+				runtime.ErrCallTimeout,
+				errors.New("连接中断"),
+				runtime.NewStatusError(runtime.ErrorClassDomain, runtime.ErrorCode(test.game+".stale_login"), "当前登录无效"),
+			} {
+				callErr = failure
+				response, err := requestWithHandlers(t, handlers, demopb.MsgId_C2S_LEAVE_TABLE, nil)
+				_, enterErr := requestWithHandlers(t, handlers, demopb.MsgId_C2S_ENTER_TABLE, enter)
+				if !errors.Is(err, failure) || !game.Entered() || !errors.Is(enterErr, errEnterRequired) ||
+					next.Entered() || response.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
+					t.Fatalf("离桌未确认却解除互斥：%v %v", response, err)
+				}
+			}
+			callErr = runtime.ErrServiceNotFound
+			response, err := requestWithHandlers(t, handlers, demopb.MsgId_C2S_LEAVE_TABLE, nil)
+			if err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ACTION_ACK) || response.RequestId != 1 ||
+				game.Entered() || calls != 4 {
+				t.Fatalf("原服务已消失却未确认离桌：%v %v，调用次数 %d", response, err, calls)
+			}
+			response, err = requestWithHandlers(t, handlers, demopb.MsgId_C2S_ENTER_TABLE, enter)
+			if err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) || !next.Entered() {
+				t.Fatalf("离桌后无法进入另一游戏：%v %v", response, err)
+			}
+		})
 	}
 }
 
