@@ -63,7 +63,7 @@ func TestDhmjComponentLifecycle(t *testing.T) {
 	})
 
 	agent := &agent{games: []gameComponent{game}}
-	handlers := agent.tableProtocolHandlers()
+	handlers := agent.protocolHandlers()
 	enter := &demopb.EnterTableRequest{Game: "dhmj"}
 	if _, err := requestWithHandlers(t, handlers, demopb.MsgId_C2S_ENTER_TABLE, enter); !errors.Is(err, errLoginRequired) {
 		t.Fatalf("未登录可以入桌：%v", err)
@@ -145,7 +145,7 @@ func TestDhmjUnconfirmedEntryDisconnects(t *testing.T) {
 		},
 	})
 	agent := &agent{games: []gameComponent{game}, session: agentSession{userID: 7}}
-	_, err := requestWithHandlers(t, agent.tableProtocolHandlers(), demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"})
+	_, err := requestWithHandlers(t, agent.protocolHandlers(), demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"})
 	var unknown *unknownEnterError
 	if !errors.As(err, &unknown) {
 		t.Fatalf("未走未知进桌结果的关闭策略：%v", err)

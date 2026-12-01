@@ -108,16 +108,3 @@ func (agent *agent) disconnect(self gsr.ServiceContext) {
 	}
 	agent.session.userID, agent.session.loginID = 0, ""
 }
-
-func (agent *agent) commonProtocolHandlers() map[uint32]any {
-	return map[uint32]any{
-		uint32(demopb.MsgId_C2S_LOGIN):         agent.onLogin,
-		uint32(demopb.MsgId_C2S_PASSWORD_AUTH): agent.onPasswordAuth,
-	}
-}
-
-func (agent *agent) commonCommandHandlers() map[runtime.CommandID]any {
-	return map[runtime.CommandID]any{
-		replacedCommand: agent.handleReplaced,
-	}
-}

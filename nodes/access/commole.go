@@ -61,8 +61,7 @@ func (mole *comMole) EnterTable(self gsr.CommandContext) (*demopb.TableSnapshot,
 	return snapshot, nil
 }
 
-func (mole *comMole) requireGame() error {
-	identity := mole.deps.Identity()
+func (mole *comMole) requireGame(identity agentIdentity) error {
 	if err := identity.RequireLogin(); err != nil {
 		return err
 	}
@@ -79,7 +78,7 @@ func (mole *comMole) Entered() bool {
 
 func (mole *comMole) onHit(self gsr.CommandContext, reply protocol.Context, request *demopb.HitRequest) error {
 	identity := mole.deps.Identity()
-	if err := mole.requireGame(); err != nil {
+	if err := mole.requireGame(identity); err != nil {
 		return err
 	}
 	// 不换 ActionID、不自动重试；未知结果停止操作，重入刷新余额，原操作留给受控工具核查。
@@ -108,7 +107,7 @@ func (mole *comMole) onHit(self gsr.CommandContext, reply protocol.Context, requ
 
 func (mole *comMole) TableSnapshot(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
 	identity := mole.deps.Identity()
-	if err := mole.requireGame(); err != nil {
+	if err := mole.requireGame(identity); err != nil {
 		return nil, err
 	}
 	value, err := mole.deps.Call(self, "mole", molerpc.ServiceName, molerpc.MoleSnapshotCommand, identity.UserID, identity.LoginID, string(mole.tableID))
@@ -127,15 +126,12 @@ func (mole *comMole) TableSnapshot(self gsr.CommandContext) (*demopb.TableSnapsh
 
 func (mole *comMole) LeaveTable(self gsr.CommandContext) error {
 	identity := mole.deps.Identity()
-	if err := mole.requireGame(); err != nil {
+	if err := mole.requireGame(identity); err != nil {
 		return err
 	}
 	value, err := mole.deps.Call(self, "mole", molerpc.ServiceName, molerpc.MoleLeaveCommand, identity.UserID, identity.LoginID)
-	if err != nil {
+	if err := actionResult(value, err); err != nil {
 		return err
-	}
-	if value != true {
-		return errInvalidBackendReply
 	}
 	mole.tableID = ""
 	return nil

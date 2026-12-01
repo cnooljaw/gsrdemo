@@ -94,26 +94,9 @@ func (landlord *comLandlord) callTable(self gsr.CommandContext, command runtime.
 	return landlord.deps.Call(self, "landlord", landlord.tableService, command, append([]any{identity.UserID, identity.LoginID}, args...)...)
 }
 
-func (landlord *comLandlord) callAction(self gsr.CommandContext, command runtime.CommandID, args ...any) error {
-	value, err := landlord.callTable(self, command, args...)
-	if err != nil {
-		return err
-	}
-	if value != true {
-		return errInvalidBackendReply
-	}
-	return nil
-}
-
-func (landlord *comLandlord) replyAction(self gsr.CommandContext, reply protocol.Context, command runtime.CommandID, args ...any) error {
-	if err := landlord.callAction(self, command, args...); err != nil {
-		return err
-	}
-	return reply.Response(uint32(demopb.MsgId_S2C_ACTION_ACK), &demopb.ActionAck{})
-}
-
 func (landlord *comLandlord) ReadyTable(self gsr.CommandContext) error {
-	return landlord.callAction(self, landlordattack.TableReadyCommand)
+	value, err := landlord.callTable(self, landlordattack.TableReadyCommand)
+	return actionResult(value, err)
 }
 
 func (landlord *comLandlord) onPlay(self gsr.CommandContext, reply protocol.Context, request *demopb.LandlordPlayRequest) error {
@@ -121,11 +104,13 @@ func (landlord *comLandlord) onPlay(self gsr.CommandContext, reply protocol.Cont
 	for i, c := range request.Cards {
 		cards[i] = c
 	}
-	return landlord.replyAction(self, reply, landlordattack.TablePlayCommand, request.Turn, cards)
+	value, err := landlord.callTable(self, landlordattack.TablePlayCommand, request.Turn, cards)
+	return replyActionAck(reply, actionResult(value, err))
 }
 
 func (landlord *comLandlord) onTrustee(self gsr.CommandContext, reply protocol.Context, request *demopb.LandlordTrusteeRequest) error {
-	return landlord.replyAction(self, reply, landlordattack.TableTrusteeCommand, request.Enabled)
+	value, err := landlord.callTable(self, landlordattack.TableTrusteeCommand, request.Enabled)
+	return replyActionAck(reply, actionResult(value, err))
 }
 
 func (landlord *comLandlord) TableSnapshot(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
@@ -141,7 +126,8 @@ func (landlord *comLandlord) TableSnapshot(self gsr.CommandContext) (*demopb.Tab
 }
 
 func (landlord *comLandlord) LeaveTable(self gsr.CommandContext) error {
-	if err := landlord.callAction(self, landlordattack.TableLeaveCommand); err != nil && !errors.Is(err, runtime.ErrServiceNotFound) {
+	value, err := landlord.callTable(self, landlordattack.TableLeaveCommand)
+	if err := actionResult(value, err); err != nil && !errors.Is(err, runtime.ErrServiceNotFound) {
 		return err
 	}
 	landlord.tableID, landlord.tableService = "", ""
@@ -186,11 +172,13 @@ func landlordSnapshot(value any) (*demopb.TableSnapshot, error) {
 }
 
 func (landlord *comLandlord) onCall(self gsr.CommandContext, reply protocol.Context, request *demopb.LandlordCallRequest) error {
-	return landlord.replyAction(self, reply, landlordattack.TableBidCommand, request.Turn, request.Yes)
+	value, err := landlord.callTable(self, landlordattack.TableBidCommand, request.Turn, request.Yes)
+	return replyActionAck(reply, actionResult(value, err))
 }
 
 func (landlord *comLandlord) onRob(self gsr.CommandContext, reply protocol.Context, request *demopb.LandlordRobRequest) error {
-	return landlord.replyAction(self, reply, landlordattack.TableRobCommand, request.Turn, request.Yes)
+	value, err := landlord.callTable(self, landlordattack.TableRobCommand, request.Turn, request.Yes)
+	return replyActionAck(reply, actionResult(value, err))
 }
 
 // ProtocolHandlers 返回本游戏的客户端协议入口。

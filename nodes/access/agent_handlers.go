@@ -8,7 +8,19 @@ import (
 	"github.com/cnooljaw/gsr/gate"
 	"github.com/cnooljaw/gsr/protocol"
 	"github.com/cnooljaw/gsr/runtime"
+	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 )
+
+func (agent *agent) protocolHandlers() map[uint32]any {
+	return map[uint32]any{
+		uint32(demopb.MsgId_C2S_PASSWORD_AUTH):      agent.onPasswordAuth,
+		uint32(demopb.MsgId_C2S_LOGIN):              agent.onLogin,
+		uint32(demopb.MsgId_C2S_ENTER_TABLE):        agent.onEnterTable,
+		uint32(demopb.MsgId_C2S_READY_TABLE):        agent.onReadyTable,
+		uint32(demopb.MsgId_C2S_GET_TABLE_SNAPSHOT): agent.onGetTableSnapshot,
+		uint32(demopb.MsgId_C2S_LEAVE_TABLE):        agent.onLeaveTable,
+	}
+}
 
 // mustMergeHandlers 只用于静态接线；不同协议组的重复 ID 必须在构造 Dispatcher 前暴露。
 func mustMergeHandlers[ID ~uint32](groups ...map[ID]any) map[ID]any {
@@ -27,8 +39,8 @@ func mustMergeHandlers[ID ~uint32](groups ...map[ID]any) map[ID]any {
 // mustBindHandlers 只在连接构造时接线，名称和编号冲突属于静态编程错误。
 func (agent *agent) mustBindHandlers(registry *protocol.Registry) {
 	names := make(map[string]bool, len(agent.games))
-	commands := []map[runtime.CommandID]any{agent.commonCommandHandlers()}
-	protocols := []map[uint32]any{agent.commonProtocolHandlers(), agent.tableProtocolHandlers()}
+	commands := []map[runtime.CommandID]any{{replacedCommand: agent.handleReplaced}}
+	protocols := []map[uint32]any{agent.protocolHandlers()}
 	for _, game := range agent.games {
 		name := game.Name()
 		if strings.TrimSpace(name) == "" || names[name] {

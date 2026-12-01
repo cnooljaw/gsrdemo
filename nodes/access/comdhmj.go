@@ -176,36 +176,43 @@ func (game *comDhmj) EnterTable(self gsr.CommandContext) (*demopb.TableSnapshot,
 }
 
 func (game *comDhmj) ReadyTable(self gsr.CommandContext) error {
-	return game.callDirectoryAction(self, dhmjrpc.ReadyCommand)
+	value, err := game.callEntered(self, game.deps.Identity(), dhmjrpc.ServiceName, dhmjrpc.ReadyCommand)
+	return actionResult(value, err)
 }
 
 func (game *comDhmj) onDiscard(self gsr.CommandContext, reply protocol.Context, request *demopb.DhmjDiscardRequest) error {
-	return game.replyAction(self, reply, dhmjattack.TableDiscardCommand, request.Turn, request.Tile)
+	value, err := game.callEntered(self, game.deps.Identity(), game.tableService, dhmjattack.TableDiscardCommand, request.Turn, request.Tile)
+	return replyActionAck(reply, actionResult(value, err))
 }
 
 func (game *comDhmj) onRespond(self gsr.CommandContext, reply protocol.Context, request *demopb.DhmjRespondRequest) error {
-	return game.replyAction(self, reply, dhmjattack.TableRespondCommand, request.WindowId, request.Action)
+	value, err := game.callEntered(self, game.deps.Identity(), game.tableService, dhmjattack.TableRespondCommand, request.WindowId, request.Action)
+	return replyActionAck(reply, actionResult(value, err))
 }
 
 func (game *comDhmj) onSelfWin(self gsr.CommandContext, reply protocol.Context, request *demopb.DhmjSelfWinRequest) error {
-	return game.replyAction(self, reply, dhmjattack.TableSelfWinCommand, request.Turn)
+	value, err := game.callEntered(self, game.deps.Identity(), game.tableService, dhmjattack.TableSelfWinCommand, request.Turn)
+	return replyActionAck(reply, actionResult(value, err))
 }
 
 func (game *comDhmj) onKong(self gsr.CommandContext, reply protocol.Context, request *demopb.DhmjKongRequest) error {
-	return game.replyAction(self, reply, dhmjattack.TableKongCommand, request.Turn, request.Tile)
+	value, err := game.callEntered(self, game.deps.Identity(), game.tableService, dhmjattack.TableKongCommand, request.Turn, request.Tile)
+	return replyActionAck(reply, actionResult(value, err))
 }
 
 func (game *comDhmj) onPassSelf(self gsr.CommandContext, reply protocol.Context, request *demopb.DhmjPassSelfRequest) error {
-	return game.replyAction(self, reply, dhmjattack.TablePassSelfCommand, request.Turn)
+	value, err := game.callEntered(self, game.deps.Identity(), game.tableService, dhmjattack.TablePassSelfCommand, request.Turn)
+	return replyActionAck(reply, actionResult(value, err))
 }
 
 func (game *comDhmj) onTrustee(self gsr.CommandContext, reply protocol.Context, request *demopb.DhmjTrusteeRequest) error {
-	return game.replyAction(self, reply, dhmjattack.TableTrusteeCommand, request.Enabled)
+	value, err := game.callEntered(self, game.deps.Identity(), game.tableService, dhmjattack.TableTrusteeCommand, request.Enabled)
+	return replyActionAck(reply, actionResult(value, err))
 }
 
 func (game *comDhmj) TableSnapshot(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
 	identity := game.deps.Identity()
-	value, err := game.callDirectory(self, identity, dhmjrpc.SnapshotCommand)
+	value, err := game.callEntered(self, identity, dhmjrpc.ServiceName, dhmjrpc.SnapshotCommand)
 	if err != nil {
 		return nil, err
 	}
@@ -217,50 +224,22 @@ func (game *comDhmj) TableSnapshot(self gsr.CommandContext) (*demopb.TableSnapsh
 }
 
 func (game *comDhmj) LeaveTable(self gsr.CommandContext) error {
-	if err := game.callDirectoryAction(self, dhmjrpc.LeaveCommand); err != nil {
+	value, err := game.callEntered(self, game.deps.Identity(), dhmjrpc.ServiceName, dhmjrpc.LeaveCommand)
+	if err := actionResult(value, err); err != nil {
 		return err
 	}
 	game.tableID, game.tableService = "", ""
 	return nil
 }
 
-func (game *comDhmj) replyAction(self gsr.CommandContext, reply protocol.Context, cmd runtime.CommandID, args ...any) error {
-	identity := game.deps.Identity()
-	if err := identity.RequireLogin(); err != nil {
-		return err
-	}
-	if !game.Entered() {
-		return errEnterRequired
-	}
-	value, err := game.deps.Call(self, dhmjNode, game.tableService, cmd, append([]any{identity.UserID, identity.LoginID}, args...)...)
-	if err != nil {
-		return err
-	}
-	if value != true {
-		return errInvalidBackendReply
-	}
-	return reply.Response(uint32(demopb.MsgId_S2C_ACTION_ACK), &demopb.ActionAck{})
-}
-
-func (game *comDhmj) callDirectoryAction(self gsr.CommandContext, cmd runtime.CommandID) error {
-	value, err := game.callDirectory(self, game.deps.Identity(), cmd)
-	if err != nil {
-		return err
-	}
-	if value != true {
-		return errInvalidBackendReply
-	}
-	return nil
-}
-
-func (game *comDhmj) callDirectory(self gsr.CommandContext, identity agentIdentity, cmd runtime.CommandID) (any, error) {
+func (game *comDhmj) callEntered(self gsr.CommandContext, identity agentIdentity, service cluster.ServiceName, cmd runtime.CommandID, args ...any) (any, error) {
 	if err := identity.RequireLogin(); err != nil {
 		return nil, err
 	}
 	if !game.Entered() {
 		return nil, errEnterRequired
 	}
-	return game.deps.Call(self, dhmjNode, dhmjrpc.ServiceName, cmd, identity.UserID, identity.LoginID)
+	return game.deps.Call(self, dhmjNode, service, cmd, append([]any{identity.UserID, identity.LoginID}, args...)...)
 }
 
 func (game *comDhmj) Disconnect(self gsr.ServiceContext) error {

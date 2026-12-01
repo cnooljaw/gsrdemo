@@ -9,15 +9,6 @@ import (
 
 var errTableGameUnavailable = runtime.NewStatusError(runtime.ErrorClassDomain, "access.table_game_unavailable", "game unavailable for this table operation")
 
-func (agent *agent) tableProtocolHandlers() map[uint32]any {
-	return map[uint32]any{
-		uint32(demopb.MsgId_C2S_ENTER_TABLE):        agent.onEnterTable,
-		uint32(demopb.MsgId_C2S_READY_TABLE):        agent.onReadyTable,
-		uint32(demopb.MsgId_C2S_LEAVE_TABLE):        agent.onLeaveTable,
-		uint32(demopb.MsgId_C2S_GET_TABLE_SNAPSHOT): agent.onGetTableSnapshot,
-	}
-}
-
 func (agent *agent) onEnterTable(self gsr.CommandContext, reply protocol.Context, request *demopb.EnterTableRequest) error {
 	game, err := agent.gameForEntry(request.Game)
 	if err != nil {
@@ -84,10 +75,7 @@ func (agent *agent) onReadyTable(self gsr.CommandContext, reply protocol.Context
 	if !ok {
 		return errTableGameUnavailable
 	}
-	if err := ready.ReadyTable(self); err != nil {
-		return err
-	}
-	return reply.Response(uint32(demopb.MsgId_S2C_ACTION_ACK), &demopb.ActionAck{})
+	return replyActionAck(reply, ready.ReadyTable(self))
 }
 
 func (agent *agent) onLeaveTable(self gsr.CommandContext, reply protocol.Context, _ *demopb.LeaveTableRequest) error {
@@ -95,7 +83,11 @@ func (agent *agent) onLeaveTable(self gsr.CommandContext, reply protocol.Context
 	if err != nil {
 		return err
 	}
-	if err := game.LeaveTable(self); err != nil {
+	return replyActionAck(reply, game.LeaveTable(self))
+}
+
+func replyActionAck(reply protocol.Context, err error) error {
+	if err != nil {
 		return err
 	}
 	return reply.Response(uint32(demopb.MsgId_S2C_ACTION_ACK), &demopb.ActionAck{})

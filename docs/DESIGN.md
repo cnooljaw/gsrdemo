@@ -99,7 +99,7 @@ GSR、nbgameserver、ServerLogic/hlddz 和 GoServerActorFsm 的相邻仓库只�
 
 Agent 通过唯一 `games` 清单组装 [comMole](../nodes/access/commole.go)、[comLandlord](../nodes/access/comlandlord.go) 和 [comDhmj](../nodes/access/comdhmj.go)。组件与 Agent 同属 access 根目录的 `package main`，都实现 [gameComponent](../nodes/access/component.go)，其中入桌、快照和离桌是共同契约。需要准备阶段的组件另实现 `ReadyTable`。Agent 用同一清单完成注册、入桌互斥、公共请求分发和断线清理，消息定义见[公共桌协议](PROTOCOL.md#13-公共桌协议)。每条连接同一时间只进入一款游戏，`Entered` 由组件路由推导。已取得的路由会保留给断线清理，即使后续校验进入回包失败。各游戏回包校验和离开确认见[节点间 RPC](PROTOCOL.md#2-节点间-rpc-调用)。
 
-组件通过 [componentDependencies](../nodes/access/component.go) 读取当前身份快照、执行有界 Call 和向客户端 Push。入桌准入由 Agent 统一检查。[组装器](../nodes/access/agent_handlers.go) 拒绝空白或重复的游戏名、重复编号及占用 Gate 断线命令。每条推送按命令编号直接绑定处理方法，完整列表见 [Access 回调协议](PROTOCOL.md#27-回调-access快照校正与旧登录替换)。
+组件通过 [componentDependencies](../nodes/access/component.go) 读取当前身份快照、执行有界 Call 和向客户端 Push。入桌准入由 Agent 统一检查。[组装器](../nodes/access/agent_handlers.go) 集中注册 Agent 的认证、登录和桌请求，合并各游戏的注册表。组装时拒绝空白或重复的游戏名、重复编号及占用 Gate 断线命令。每条推送按命令编号直接绑定处理方法，完整列表见 [Access 回调协议](PROTOCOL.md#27-回调-access快照校正与旧登录替换)。
 
 这些业务命令同属一个 Agent Service，统一在 [agent.go](../nodes/access/agent.go) 定义；Agent 与游戏组件直接引用同包源常量，远端节点引用生成的 `accessagent` 契约。Agent 名称由连接启动时生成，契约不包含固定 ServiceName。Gate 断线事件使用框架命令。
 

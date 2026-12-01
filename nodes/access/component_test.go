@@ -245,7 +245,7 @@ func componentRequest(t *testing.T, game gameComponent, id demopb.MsgId) (*commo
 	switch id {
 	case demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_C2S_READY_TABLE, demopb.MsgId_C2S_LEAVE_TABLE, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT:
 		agent := &agent{games: []gameComponent{game}, session: agentSession{userID: 7}}
-		handlers = agent.tableProtocolHandlers()
+		handlers = agent.protocolHandlers()
 		if id == demopb.MsgId_C2S_ENTER_TABLE {
 			request = &demopb.EnterTableRequest{Game: game.Name()}
 		}

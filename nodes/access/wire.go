@@ -9,6 +9,17 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// actionResult 只接受后端明确返回 true 的动作确认。
+func actionResult(value any, err error) error {
+	if err != nil {
+		return err
+	}
+	if value != true {
+		return errInvalidBackendReply
+	}
+	return nil
+}
+
 // clientMessage 仅在客户端协议边界转换已有内部快照，不改变 Cluster 参数和类型。
 // encoding/json 直接写整数十进制，protojson 直接解析到 int64/uint64，不经过 float64。
 func clientMessage(value any, message proto.Message) error {
