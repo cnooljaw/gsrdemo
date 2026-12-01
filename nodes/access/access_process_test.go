@@ -304,6 +304,9 @@ func runAccessClientsLiveMySQL(t *testing.T, playerCount, accessCount int, game 
 		if node == "login" {
 			body += "mysql_dsn: " + strconv.Quote(loginDSN) + "\nredis_url: redis://" + redisAddress + "/0\nredis_key: gsrdemo:test:auth\n"
 		}
+		if node == "online" {
+			body += "redis_url: redis://" + redisAddress + "/0\nredis_key: gsrdemo:test:online:game\n"
+		}
 		if node == "settlement" {
 			body += "mysql_dsn: " + strconv.Quote(settlementDSN) + "\n"
 		}

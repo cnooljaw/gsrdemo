@@ -114,3 +114,24 @@ func TestAccessUnknownBindCleansCandidate(t *testing.T) {
 		t.Fatal("显式重登复用了旧身份")
 	}
 }
+
+// TestAccessLoginReturnsResumeGame 保护新连接收到确切的原游戏提示；占用不可读不会误把登录当作失败。
+func TestAccessLoginReturnsResumeGame(t *testing.T) {
+	for _, test := range []struct{ scenario, want string }{
+		{"login-resume-game", "landlord"},
+		{"login-game-unavailable", ""},
+	} {
+		t.Run(test.scenario, func(t *testing.T) {
+			address, _, _ := startAccessBusiness(t, test.scenario)
+			old := dialAccess(t, address)
+			accessLoginResponse(t, old, "alice", "password", &demopb.LoginResponse{})
+			current := dialAccess(t, address)
+			var result demopb.LoginResponse
+			accessLoginResponse(t, current, "alice", "password", &result)
+			if result.GetUserId() != 7 || result.GetResumeGame() != test.want {
+				t.Fatalf("登录结果 = %v，期望原游戏 %q", &result, test.want)
+			}
+			accessExpectNoMoreMessages(t, old)
+		})
+	}
+}

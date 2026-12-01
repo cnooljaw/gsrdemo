@@ -258,6 +258,8 @@ message LoginRequest {
 }
 message LoginResponse {
   uint64 user_id = 1;
+  // 有游戏占用时提示客户端优先核对原游戏；空值不表示获准进入其他游戏。
+  string resume_game = 2;
 }
 
 // 地鼠请求、响应与推送。

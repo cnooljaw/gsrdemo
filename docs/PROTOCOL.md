@@ -28,7 +28,7 @@
 | 接口 | 请求 ID → 响应 ID | 请求字段 | 成功响应与边界 |
 | --- | --- | --- | --- |
 | PasswordAuth | 1003 → 1004 | `username string`、`password string` | `user_id uint64`、`access_token string`、`expires_at_ms int64`；只完成认证，不建立登录 |
-| Login | 1001 → 1002 | `access_token string` | `user_id uint64`；验证 Token、绑定 Online 后成功，同连接只成功登录一次 |
+| Login | 1001 → 1002 | `access_token string` | `user_id uint64`，可附 `resume_game string` 原游戏提示。验证 Token、绑定 Online 后成功，同连接只成功登录一次。提示为空不代表获准进入其他游戏 |
 
 用户名为 1～64 字节，仅允许 `A-Z`、`a-z`、`0-9`、`_-.`，密码为 1～128 字节。Token 是 43 字符的 Base64URL 字符串；有有效 Token 时可直接 Login，无需再次提交密码。
 
@@ -217,7 +217,7 @@ Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice
 | `BindCommand` | 1 | Agent，Call | `U, L, N, A` | 被替换的位置 map，首次绑定或当前同地址重复提交返回 nil |
 | `LookupCommand` | 2 | 游戏进入协调，Call | `U` | 当前位置 map，无记录时返回 nil |
 | `UnbindCommand` | 3 | Agent 通常用 Call，清理未确认登录时用 Send | `U, L` | 仅在 LoginID 匹配时删除当前位置并返回 true |
-| `GetGameCommand` | 4 | Call，待业务接线 | `U, L` | 当前登录查询账号占用；无占用返回 nil |
+| `GetGameCommand` | 4 | Agent 登录后 Call | `U, L` | 当前登录查询账号占用；无占用返回 nil。登录回包只带游戏名，查询出错时省略提示 |
 | `ClaimGameCommand` | 5 | Call，待业务接线 | `U, L, game string, gameNode string, claimID string` | 当前登录原子取得占用；已有占用时原样返回。调用方比较完整结果和本次候选，不能把已有的其他游戏占用当作准入 |
 | `ReleaseGameCommand` | 6 | Call，待业务接线 | `U, game string, gameNode string, claimID string` | 确认可切换后释放；完整身份匹配并删除返回 true，无记录或不匹配返回 false。无需连接仍在线 |
 

@@ -117,6 +117,17 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 				return true, nil
 			}
 			return false, nil
+		case onlinerpc.GetGameCommand:
+			if len(args) != 2 || args[0] != uint64(7) || service.current == nil || args[1] != service.current["login_id"] {
+				return nil, runtime.ErrInvalidCommandArguments
+			}
+			switch service.scenario {
+			case "login-resume-game":
+				return map[string]any{"game": "landlord", "game_node": "landlord", "claim_id": "game-claim"}, nil
+			case "login-game-unavailable":
+				return nil, runtime.NewStatusError(runtime.ErrorClassDomain, "online.game_claim_unavailable", "game claim storage is unavailable")
+			}
+			return nil, nil
 		case 98:
 			return nil, self.Cluster().Send(cluster.NodeID(service.current["access_node"].(string)), cluster.ServiceName(service.current["agent_name"].(string)), runtime.CommandID(args[0].(uint64)), args[1:]...)
 		case 97:

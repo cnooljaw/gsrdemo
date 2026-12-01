@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"time"
 
 	"github.com/cnooljaw/gsr"
@@ -81,7 +82,29 @@ func (agent *agent) onLogin(self gsr.CommandContext, reply protocol.Context, req
 			_ = self.Logger().Error("旧登录通知未接纳", "error", err.Error())
 		}
 	}
-	return reply.Response(uint32(demopb.MsgId_S2C_LOGIN), &demopb.LoginResponse{UserId: userID})
+	return reply.Response(uint32(demopb.MsgId_S2C_LOGIN), &demopb.LoginResponse{
+		UserId: userID, ResumeGame: agent.loginResumeGame(self),
+	})
+}
+
+// loginResumeGame 只在登录后读取提示，不把占用存成第二份会话状态。
+func (agent *agent) loginResumeGame(self gsr.CommandContext) string {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.GetGameCommand,
+		agent.session.userID, agent.session.loginID)
+	if err != nil {
+		_ = self.Logger().Error("登录后未取得原游戏提示", "error", err.Error())
+		return ""
+	}
+	fields, _ := value.(map[string]any)
+	name, _ := fields["game"].(string)
+	for _, game := range agent.games {
+		if game.Name() == name {
+			return name
+		}
+	}
+	return ""
 }
 
 func (agent *agent) handleReplaced(self gsr.CommandContext, loginID string) error {
