@@ -437,8 +437,10 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 | Service | Command 常量 | CommandID | 顺序参数 | 成功结果 |
 | --- | --- | ---: | --- | --- |
 | `dhmj` | `ResolveCommand` | 1 | `U, L` | `table_id, service_name, membership`，均为字符串。有原桌则保留原桌地址，否则预留等待桌空位 |
+| `dhmj` | `ResumeCommand` | 7 | `U, L, claimID string` | 只为原桌刷新 Membership，返回同 Resolve 的路由 map；Access 尚未接线 |
 | `dhmj` | `DiscardCommand` | 2 | `tableID string` | 确认目标牌桌已消失后清理目录记录 |
 | 本桌服务名 | `TableJoinCommand` | 8 | `U, L, N, A, membership string` | 校验 Online 与当前预留，分配座位或恢复原座，返回本人快照 |
+| 本桌服务名 | `TableJoinGameCommand` | 12 | `U, L, N, A, M, claimID string, resumeOnly bool` | 核对并绑定账号占用，返回本人快照。`true` 只恢复原座；`false` 用于以新占用首次进桌。Access 尚未接线 |
 | 本桌服务名 | `TableReadyCommand` | 9 | `U, L` | true。钱包至少 3000，四人准备后开局 |
 | 本桌服务名 | `TableSnapshotCommand` | 1 | `U, L` | 本人快照，字段见下方 |
 | 本桌服务名 | `TableLeaveCommand` | 10 | `U, L` | true。等待中或结算已确认时释放在线座位。局中离开立即取消本次登录的操作权，保留原座并托管 |
@@ -450,6 +452,8 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 | 本桌服务名 | `TableTrusteeCommand` | 7 | `U, L, enabled bool` | true。设置托管状态 |
 
 Respond 动作编号为 1 右吃、2 中吃、3 左吃、4 直杠、5 碰、6 胡、7 过。两类轮次编号分别使用快照中的 `turn` 和 `window_id`。玩法动作由牌桌核对 UserID 和当前 LoginID 并定位座位。玩法请求在开局后才生效。
+
+`dhmj.game_claim_mismatch` 表示请求的占用已变更。仅恢复时如原桌确认已不存在、没有实际座位或座位回看窗口已过期，且原占用已释放或已不存在，返回 `dhmj.original_table_gone`。该结果不会自动转入新桌；Call 超时或节点不可达也不能当作原桌消失。
 
 牌桌通过本地 Call 核对预留、封桌和释放座位。每秒核对一次实际成员以回收到期预留。目录按本地来源 ServiceID 核对牌桌。牌桌 Pulse 通过 `tableTickCommand` 唤醒本桌，推进截止时间、结算与回收。事件和个人资金回执由牌桌直接 Send 到各在线 Agent。重登期限见[麻将设计](DESIGN.md#10-定海麻将随机房与局末结算)。
 

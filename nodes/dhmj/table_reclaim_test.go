@@ -68,14 +68,16 @@ func rejoinFixtureSeat(ctx context.Context, self gsr.ServiceContext, id runtime.
 // TestAllOfflineTableContinuesToRoundEnd 保护四人局中离开后牌桌仍由 Pulse 推进，并保留原桌成员。
 func TestAllOfflineTableContinuesToRoundEnd(t *testing.T) {
 	routes := make(map[cluster.NodeID]string)
-	startDirectoryFixture(t, routes, "online", onlinerpc.ServiceName, directoryBackend{
-		logins: map[uint64]string{1: "new"},
+	startDirectoryFixture(t, routes, "online", onlinerpc.ServiceName, &claimDirectoryBackend{
+		directoryBackend: directoryBackend{logins: map[uint64]string{1: "new"}},
+		claims:           map[uint64]string{1: "in-round"},
 	})
 	attack := newAttackService("original", defaultRoomRules, settlementJournal{})
 	attack.started = true
 	for seat := range attack.players {
 		attack.players[seat] = tablePlayer{Member: gametable.Member{UserID: uint64(seat + 1), LoginID: "old", Membership: fmt.Sprintf("seat-%d", seat)}, access: "access-01", agent: "agent"}
 	}
+	attack.players[0].claimID = "in-round"
 	// 下一次摸牌耗尽牌墙，终局必须由离线后的自动出牌触发。
 	attack.game = round{
 		turn: 1, deadline: time.Now().Add(discardPeriod), lastDraw: 5,
@@ -118,7 +120,7 @@ func TestAllOfflineTableContinuesToRoundEnd(t *testing.T) {
 				return ctx.Err()
 			}
 		}
-		scene, err := rejoinFixtureSeat(ctx, self, id, 1)
+		scene, err := resumeClaimedDhmjSeat(ctx, self, id, 1, "in-round")
 		if err != nil {
 			return err
 		}
@@ -138,9 +140,10 @@ func TestAllOfflineTableContinuesToRoundEnd(t *testing.T) {
 // TestSettledTableClosesAfterRejoinAndLeave 保护在线玩家收到本人回执、离线玩家重登恢复及空桌退出。
 func TestSettledTableClosesAfterRejoinAndLeave(t *testing.T) {
 	routes := make(map[cluster.NodeID]string)
-	startDirectoryFixture(t, routes, "online", onlinerpc.ServiceName, directoryBackend{logins: map[uint64]string{
-		1: "new", 2: "new", 3: "new", 4: "new",
-	}})
+	startDirectoryFixture(t, routes, "online", onlinerpc.ServiceName, &claimDirectoryBackend{
+		directoryBackend: directoryBackend{logins: map[uint64]string{1: "new", 2: "new", 3: "new", 4: "new"}},
+		claims:           map[uint64]string{2: "read-result"},
+	})
 	pushes := make(chan []any, seatCount)
 	startDirectoryFixture(t, routes, "access-01", "agent", agentPushSink{command: accessagent.DhmjSettlementPushCommand, received: pushes, includeRoundEnd: true})
 	attack := newAttackService("original", defaultRoomRules, settlementJournal{})
@@ -156,6 +159,7 @@ func TestSettledTableClosesAfterRejoinAndLeave(t *testing.T) {
 			player.LoginID = fmt.Sprintf("current-%d", uid)
 		}
 	}
+	attack.players[1].claimID = "read-result"
 	end := roundEnd{kind: draw, dealer: 0}
 	op, err := newRoundOperation(users, defaultRoomRules, end)
 	if err != nil {
@@ -213,7 +217,12 @@ func TestSettledTableClosesAfterRejoinAndLeave(t *testing.T) {
 				}
 			}
 			for _, uid := range users {
-				snapshot, err := rejoinFixtureSeat(ctx, self, id, uid)
+				var snapshot map[string]any
+				if uid == 2 {
+					snapshot, err = resumeClaimedDhmjSeat(ctx, self, id, uid, "read-result")
+				} else {
+					snapshot, err = rejoinFixtureSeat(ctx, self, id, uid)
+				}
 				if err != nil {
 					return err
 				}
@@ -232,8 +241,25 @@ func TestSettledTableClosesAfterRejoinAndLeave(t *testing.T) {
 				if _, err := self.Call(ctx, id, tableLeaveCommand, uid, "old"); !errors.Is(err, errStaleLogin) {
 					return fmt.Errorf("旧登录未被拒绝：%v", err)
 				}
+				if uid == 2 {
+					if _, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, 90, uid, true); err != nil {
+						return err
+					}
+					if _, err := self.Call(ctx, id, tableLeaveCommand, uid, "new"); !errors.Is(err, runtime.ErrCallTimeout) {
+						return fmt.Errorf("释放结果未知却返回离桌成功：%v", err)
+					}
+					if _, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, 90, uid, false); err != nil {
+						return err
+					}
+				}
 				if _, err := self.Call(ctx, id, tableLeaveCommand, uid, "new"); err != nil {
 					return err
+				}
+				if uid == 2 {
+					value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, uid, "new")
+					if err != nil || value != nil {
+						return fmt.Errorf("查看回执后离桌未释放游戏占用：%v %v", value, err)
+					}
 				}
 			}
 			ticker := time.NewTicker(20 * time.Millisecond)

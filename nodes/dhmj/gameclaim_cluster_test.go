@@ -1,0 +1,112 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/cnooljaw/gsr"
+	"github.com/cnooljaw/gsr/cluster"
+	"github.com/cnooljaw/gsr/logging"
+	"github.com/cnooljaw/gsr/runtime"
+	dhmjrpc "github.com/cnooljaw/gsrdemo/common/rpc/dhmj"
+	"github.com/cnooljaw/gsrdemo/common/rpc/dhmjattack"
+	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
+)
+
+type claimDirectoryBackend struct {
+	directoryBackend
+	claims      map[uint64]string
+	failRelease bool
+}
+
+func (backend *claimDirectoryBackend) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
+	uid := args[0].(uint64)
+	switch cmd {
+	case onlinerpc.GetGameCommand:
+		if backend.logins[uid] != args[1] {
+			return nil, errStaleLogin
+		}
+		if id := backend.claims[uid]; id != "" {
+			return map[string]any{"game": "dhmj", "game_node": "dhmj", "claim_id": id}, nil
+		}
+		return nil, nil
+	case onlinerpc.ReleaseGameCommand:
+		if backend.failRelease {
+			return nil, runtime.ErrCallTimeout
+		}
+		if args[1] != "dhmj" || args[2] != "dhmj" || args[3] != backend.claims[uid] {
+			return false, nil
+		}
+		delete(backend.claims, uid)
+		return true, nil
+	case 90:
+		backend.failRelease = args[1].(bool)
+		return nil, nil
+	}
+	return backend.directoryBackend.Handle(self, cmd, args...)
+}
+
+func resumeClaimedDhmjSeat(ctx context.Context, self gsr.ServiceContext, table runtime.ServiceID, uid uint64, claimID string) (map[string]any, error) {
+	value, err := self.CallName(ctx, directoryName, resumeCommand, uid, "new", claimID)
+	if err != nil {
+		return nil, err
+	}
+	value, err = self.Call(ctx, table, tableJoinGameCommand, uid, "new", "access-01", "agent", value.(map[string]any)["membership"], claimID, true)
+	if err != nil {
+		return nil, err
+	}
+	return value.(map[string]any), nil
+}
+
+// TestDhmjResumeDoesNotCreateSeat 保护无原路由或原桌从未入座时只释放原占用，不创建新座位。
+func TestDhmjResumeDoesNotCreateSeat(t *testing.T) {
+	routes := map[cluster.NodeID]string{}
+	const lost, pending = uint64(1), uint64(2)
+	startDirectoryFixture(t, routes, "online", onlinerpc.ServiceName, &claimDirectoryBackend{
+		directoryBackend: directoryBackend{logins: map[uint64]string{lost: "login", pending: "login"}},
+		claims:           map[uint64]string{lost: "lost", pending: "pending"},
+	})
+	startDirectoryFixture(t, routes, "dhmj", dhmjrpc.ServiceName, newDirectory(defaultRoomRules, settlementJournal{}))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var verified bool
+	cfg := gsr.Config{Logging: logging.Config{Directory: t.TempDir()}, Cluster: gsr.ClusterConfig{Nodes: routes}}
+	err := gsr.Run(ctx, cfg, fixtureMain{onStart: func(ctx context.Context, self gsr.ServiceContext) error {
+		if _, err := self.Cluster().Call(ctx, "dhmj", dhmjrpc.ServiceName, dhmjrpc.ResumeCommand, lost, "login", "lost"); !errors.Is(err, errOriginalTableGone) {
+			return fmt.Errorf("找不到原桌的结果：%v", err)
+		}
+		value, err := self.Cluster().Call(ctx, "dhmj", dhmjrpc.ServiceName, dhmjrpc.ResolveCommand, pending, "login")
+		if err != nil {
+			return err
+		}
+		route := value.(map[string]any)
+		table := cluster.ServiceName(route["service_name"].(string))
+		tryJoin := func(claim string) error {
+			_, err := self.Cluster().Call(ctx, "dhmj", table, dhmjattack.TableJoinGameCommand,
+				pending, "login", "access-01", "agent", route["membership"], claim, true)
+			return err
+		}
+		if err := tryJoin("wrong"); !errors.Is(err, errGameClaimMismatch) {
+			return fmt.Errorf("没有拒绝错误占用：%v", err)
+		}
+		if err := tryJoin("pending"); !errors.Is(err, errOriginalTableGone) {
+			return fmt.Errorf("把预留当作已有座位：%v", err)
+		}
+		for _, uid := range []uint64{lost, pending} {
+			value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, uid, "login")
+			if err != nil || value != nil {
+				return fmt.Errorf("原占用未释放：%v %v", value, err)
+			}
+		}
+		verified = true
+		self.Exit()
+		cancel()
+		return nil
+	}})
+	if !verified || (err != nil && !errors.Is(err, context.Canceled)) {
+		t.Fatalf("仅恢复原桌验收失败：%v", err)
+	}
+}

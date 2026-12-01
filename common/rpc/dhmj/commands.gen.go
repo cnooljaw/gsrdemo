@@ -8,4 +8,5 @@ const ServiceName = "dhmj"
 const (
 	ResolveCommand = 1
 	DiscardCommand = 2
+	ResumeCommand  = 7
 )
