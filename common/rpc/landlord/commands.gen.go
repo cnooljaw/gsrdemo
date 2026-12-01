@@ -8,4 +8,5 @@ const ServiceName = "landlord"
 const (
 	ResolveCommand = 1
 	DiscardCommand = 5
+	ResumeCommand  = 7
 )

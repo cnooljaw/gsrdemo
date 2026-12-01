@@ -9,6 +9,7 @@ import (
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
+	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 	gametable "github.com/cnooljaw/gsrdemo/common/table"
 )
 
@@ -17,6 +18,7 @@ const (
 	landlordName                     = "landlord"
 	resolveCommand runtime.CommandID = 1
 	discardCommand runtime.CommandID = 5
+	resumeCommand  runtime.CommandID = 7
 )
 
 const (
@@ -31,12 +33,14 @@ const reservationTimeout = 30 * time.Second
 const maxTables = 1000
 
 var (
-	errLandlordInput = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.invalid_request", "invalid landlord request")
-	errLandlordStale = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.stale_login", "login or table membership is not current")
-	errLandlordTurn  = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.invalid_turn", "turn is not current")
-	errLandlordCards = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.invalid_cards", "cards cannot be played")
-	errLandlordBusy  = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.busy", "table is not available")
-	errLandlordFunds = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.insufficient_silver", "wallet requires at least 20 silver")
+	errLandlordInput             = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.invalid_request", "invalid landlord request")
+	errLandlordStale             = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.stale_login", "login or table membership is not current")
+	errLandlordTurn              = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.invalid_turn", "turn is not current")
+	errLandlordCards             = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.invalid_cards", "cards cannot be played")
+	errLandlordBusy              = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.busy", "table is not available")
+	errLandlordFunds             = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.insufficient_silver", "wallet requires at least 20 silver")
+	errLandlordOriginalTableGone = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.original_table_gone", "original landlord seat is unavailable")
+	errLandlordClaimMismatch     = runtime.NewStatusError(runtime.ErrorClassDomain, "landlord.game_claim_mismatch", "landlord game claim is not current")
 )
 
 // landlordService 管理入座目录及牌桌注册，真实座位由各桌持有。
@@ -57,6 +61,7 @@ func newLandlordService(journal landlordJournal, settlementNode cluster.NodeID) 
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		resolveCommand:               service.handleResolve,
+		resumeCommand:                service.handleResume,
 		releaseCommand:               service.handleRelease,
 		checkRouteCommand:            service.handleCheck,
 		sealCommand:                  service.handleSeal,
@@ -112,10 +117,6 @@ func (service *landlordService) handleResolve(self gsr.CommandContext, uid uint6
 	if uid == 0 || !validIdentity(login) {
 		return nil, errLandlordInput
 	}
-	membership, err := identifier("seat-")
-	if err != nil {
-		return nil, err
-	}
 	tableID := service.tables.Pick(uid)
 	if tableID == "" {
 		if service.tables.Len() >= maxTables {
@@ -134,11 +135,62 @@ func (service *landlordService) handleResolve(self gsr.CommandContext, uid uint6
 		}
 		service.tables.Add(tableID, tableService)
 	}
+	return service.reserve(tableID, uid, login)
+}
+
+// handleResume 只刷新原桌的路由身份；真实座位仍由牌桌确认。
+func (service *landlordService) handleResume(self gsr.CommandContext, uid uint64, login, claimID string) (map[string]any, error) {
+	if uid == 0 || !validIdentity(login) || !validIdentity(claimID) {
+		return nil, errLandlordInput
+	}
+	if err := checkLandlordClaim(self, uid, login, claimID); err != nil {
+		return nil, err
+	}
+	tableID := service.tables.TableFor(uid)
+	if _, exists := service.tables.Address(tableID); !exists {
+		// 没有原桌可接纳该占用；确认释放成功或记录已变更后才能返回原桌消失。
+		if err := releaseLandlordClaim(self, uid, claimID); err != nil {
+			return nil, err
+		}
+		return nil, errLandlordOriginalTableGone
+	}
+	return service.reserve(tableID, uid, login)
+}
+
+func (service *landlordService) reserve(tableID gametable.ID, uid uint64, login string) (map[string]any, error) {
+	membership, err := identifier("seat-")
+	if err != nil {
+		return nil, err
+	}
 	member := gametable.Member{UserID: uid, LoginID: login, Membership: membership}
 	if !service.tables.Reserve(tableID, member, time.Now().Add(reservationTimeout)) {
 		return nil, errLandlordBusy
 	}
 	return map[string]any{"table_id": string(tableID), "service_name": string(tableServiceName(tableID)), "membership": membership}, nil
+}
+
+func checkLandlordClaim(self gsr.ServiceContext, uid uint64, login, claimID string) error {
+	value, err := remote(self, "online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, uid, login)
+	if err != nil {
+		return err
+	}
+	claim, _ := value.(map[string]any)
+	if claim["game"] != landlordName || claim["game_node"] != landlordName || claim["claim_id"] != claimID {
+		return errLandlordClaimMismatch
+	}
+	return nil
+}
+
+func releaseLandlordClaim(self gsr.ServiceContext, uid uint64, claimID string) error {
+	value, err := remote(self, "online", onlinerpc.ServiceName, onlinerpc.ReleaseGameCommand, uid, landlordName, landlordName, claimID)
+	if err != nil {
+		return err
+	}
+	// false 也已确认原占用不存在；不能清理更新的占用。
+	if _, ok := value.(bool); !ok {
+		return errLandlordInput
+	}
+	return nil
 }
 
 // checkTableSource 校验本地消息。目录已移除桌时，调用方仍可确认这次操作无须再处理。

@@ -13,4 +13,5 @@ const (
 	TableRobCommand      = 7
 	TableTickCommand     = 8
 	TableTrusteeCommand  = 9
+	TableJoinGameCommand = 10
 )

@@ -253,8 +253,10 @@ Node 为 `landlord`，表中的跨节点请求由 access Agent 使用 Call 发�
 | Service | Command 常量 | CommandID | 顺序参数 | 成功结果 |
 | --- | --- | ---: | --- | --- |
 | `landlord` | `ResolveCommand` | 1 | `U, L` | map 含 `table_id`、`service_name`、`membership`（均为 string），预留有效 30 秒。重试生成新 Membership 并更新期限 |
+| `landlord` | `ResumeCommand` | 7 | `U, L, claimID string` | 仅为原桌刷新 Membership，返回同 Resolve 的路由 map；Access 尚未接线 |
 | `landlord` | `DiscardCommand` | 5 | `tableID string` | 确认桌已消失后清理路由，Agent 再重新 Resolve。无业务结果 |
 | `ServiceName` | `TableJoinCommand` | 1 | `U, L, N, A, M` | 本人桌快照 map。核对 Online、目录成员实例及预留期限，过期返回 stale_login。重登原座时解除托管 |
+| `ServiceName` | `TableJoinGameCommand` | 10 | `U, L, N, A, M, claimID string, resumeOnly bool` | 核对并绑定账号占用后返回本人快照。`true` 只可恢复实际座位；`false` 用于用新占用首次进桌。Access 尚未接线 |
 | `ServiceName` | `TableReadyCommand` | 2 | `U, L` | true。准入余额至少 20，无资金冻结。失败保持原桌状态，发牌后再 Ready 返回 busy |
 | `ServiceName` | `TableBidCommand` | 6 | `U, L, turn uint64, yes bool` | true，已接纳叫或不叫 |
 | `ServiceName` | `TableRobCommand` | 7 | `U, L, turn uint64, yes bool` | true，已接纳抢或不抢 |
@@ -266,6 +268,8 @@ Node 为 `landlord`，表中的跨节点请求由 access Agent 使用 Call 发�
 Access 核对 Join、Snapshot 回包的 `table_id`，将快照 map 转成公共 `TableSnapshot` 及对应的斗地主字段。Ready、Call、Rob、Play、Trustee、Leave 的 `true` 转为 `ActionAck`。异常回包走[非法回包流程](DESIGN.md#33-失败替换与断线)。Join 超时可能已加入，只有明确目标不存在、已关闭或已崩溃才走 Discard 并重新选桌。目录和牌桌之间的本地消息见[节点内协作](#29-节点内协作)。
 
 Join 失败仍可能伴随旧成员回收的更新推送；该推送不代表本次进入成功，Call 继续返回原错误。成功 Join 广播入座事件，回收通知规则见[设计](DESIGN.md#63-重试清理与恢复)。
+
+走账号占用时，`landlord.game_claim_mismatch` 表示请求与当前占用不一致。仅恢复请求可返回 `landlord.original_table_gone`：目录已无原桌，或原桌确认只有预留、没有实际座位，且原占用已释放或已不存在。该结果不会触发自动选桌；调用方重新读取账号占用后另发进入请求。Call 超时或节点不可达不能当作原桌已消失。
 
 ### 2.6 通用银子结算接口
 

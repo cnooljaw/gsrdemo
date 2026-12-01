@@ -21,6 +21,7 @@ const maxMultiplier int64 = 1 << 17
 type landlordPlayer struct {
 	UserID                                     uint64
 	LoginID, AccessNode, AgentName, Membership string
+	ClaimID                                    string
 	Ready                                      bool
 	Trustee                                    bool
 	Hand                                       []int64

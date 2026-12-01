@@ -26,6 +26,7 @@ const (
 	tableRobCommand      runtime.CommandID = 7
 	tableTickCommand     runtime.CommandID = 8
 	tableTrusteeCommand  runtime.CommandID = 9
+	tableJoinGameCommand runtime.CommandID = 10
 )
 
 const releaseRetryDelay = time.Second
@@ -52,6 +53,7 @@ func newAttackService(tableID table.ID, journal landlordJournal, pending *landlo
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		tableJoinCommand:     service.handleJoin,
+		tableJoinGameCommand: service.handleJoinGame,
 		tableReadyCommand:    service.handleReady,
 		tablePlayCommand:     service.handlePlay,
 		tableBidCommand:      service.handleCallLandlord,
@@ -183,8 +185,8 @@ func (service *attackService) releaseDetachedPlayers(self gsr.ServiceContext) (b
 
 func (service *attackService) releaseRoute(self gsr.ServiceContext, player landlordPlayer) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-	defer cancel()
 	value, err := self.CallName(ctx, landlordName, releaseCommand, player.UserID, player.LoginID, string(service.game.tableID), player.Membership, service.game.Phase == "waiting")
+	cancel()
 	if err != nil {
 		service.releaseRetryAt = time.Now().Add(releaseRetryDelay)
 		return false, err
@@ -193,6 +195,13 @@ func (service *attackService) releaseRoute(self gsr.ServiceContext, player landl
 	if !ok {
 		service.releaseRetryAt = time.Now().Add(releaseRetryDelay)
 		return false, errLandlordInput
+	}
+	if released && player.ClaimID != "" {
+		// 目录已撤销原座路由；只有原占用释放结果明确时才移除本桌的重试身份。
+		if err := releaseLandlordClaim(self, player.UserID, player.ClaimID); err != nil {
+			service.releaseRetryAt = time.Now().Add(releaseRetryDelay)
+			return false, err
+		}
 	}
 	return released, nil
 }
@@ -224,6 +233,17 @@ func (service *attackService) deletePendingSettlement(self gsr.ServiceContext) {
 }
 
 func (service *attackService) handleJoin(self gsr.CommandContext, uid uint64, login, node, agent, membership string) (map[string]any, error) {
+	return service.join(self, uid, login, node, agent, membership, "", false)
+}
+
+func (service *attackService) handleJoinGame(self gsr.CommandContext, uid uint64, login, node, agent, membership, claimID string, resumeOnly bool) (map[string]any, error) {
+	if !validIdentity(claimID) {
+		return nil, errLandlordInput
+	}
+	return service.join(self, uid, login, node, agent, membership, claimID, resumeOnly)
+}
+
+func (service *attackService) join(self gsr.CommandContext, uid uint64, login, node, agent, membership, claimID string, resumeOnly bool) (map[string]any, error) {
 	if uid == 0 || !validIdentity(login) || !validIdentity(node) || !validIdentity(agent) || !validIdentity(membership) {
 		return nil, errLandlordInput
 	}
@@ -252,11 +272,32 @@ func (service *attackService) handleJoin(self gsr.CommandContext, uid uint64, lo
 			return nil, err
 		}
 	}
+	seat, exists := service.game.findSeat(uid)
+	if exists && service.game.Players[seat].ClaimID != "" && service.game.Players[seat].ClaimID != claimID {
+		return nil, errLandlordClaimMismatch
+	}
+	if claimID != "" {
+		if err := checkLandlordClaim(self, uid, login, claimID); err != nil {
+			return nil, err
+		}
+	}
+	if resumeOnly && !exists {
+		// 本桌已串行处理所有先到的 Join，此预留没有实际座位。先撤销其入桌资格，再释放占用。
+		released, err := service.releaseRoute(self, landlordPlayer{UserID: uid, LoginID: login, Membership: membership, ClaimID: claimID})
+		if err != nil {
+			return nil, err
+		}
+		if !released {
+			return nil, errLandlordStale
+		}
+		return nil, errLandlordOriginalTableGone
+	}
 	_, currentLoginErr := service.game.member(uid, login)
 	if err := service.game.join(uid, login, node, agent, membership); err != nil {
 		return nil, err
 	}
-	seat, _ := service.game.member(uid, login)
+	seat, _ = service.game.member(uid, login)
+	service.game.Players[seat].ClaimID = claimID
 	service.pushSeat(self, uid, seat, true, service.game.Players[seat].Ready)
 	if currentLoginErr != nil {
 		service.setSeatTrustee(self, seat, false)
