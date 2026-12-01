@@ -45,12 +45,12 @@ func (service *onlineObservedMain) OnStop(ctx context.Context) error {
 	return service.service.OnStop(ctx)
 }
 
-func startOnline(t *testing.T) (string, func()) {
+func startOnline(t *testing.T, claims gameClaimStore) (string, func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan string, 1)
 	done := make(chan error, 1)
-	main := &onlineObservedMain{service: NewMain("online"), ready: ready}
+	main := &onlineObservedMain{service: NewMain("online", claims), ready: ready}
 	directory := t.TempDir()
 	go func() {
 		done <- gsr.Run(ctx, gsr.Config{
@@ -150,7 +150,7 @@ func waitOnlineStep(ctx context.Context, ready <-chan struct{}) error {
 
 // TestOnlineConcurrentBindsHaveOneWinner 保护两个接入节点同时绑定同一用户时，只有一个当前记录，落败连接不能清除胜出连接。
 func TestOnlineConcurrentBindsHaveOneWinner(t *testing.T) {
-	address, _ := startOnline(t)
+	address, _ := startOnline(t, gameClaimStore{})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	ready, start := make(chan struct{}, 2), make(chan struct{})
@@ -219,7 +219,7 @@ func TestOnlineConcurrentBindsHaveOneWinner(t *testing.T) {
 
 // TestOnlineClusterContractAndRestart 保护规范参数、稳定错误、当前绑定重复提交及重启后空目录，不依赖进程内 Go 类型穿透网络。
 func TestOnlineClusterContractAndRestart(t *testing.T) {
-	address, stop := startOnline(t)
+	address, stop := startOnline(t, gameClaimStore{})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	err := runOnlineAccess(ctx, address, "access-01", t.TempDir(), func(self gsr.ServiceContext) error {
@@ -255,7 +255,7 @@ func TestOnlineClusterContractAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	stop()
-	address, _ = startOnline(t)
+	address, _ = startOnline(t, gameClaimStore{})
 	if err := runOnlineAccess(ctx, address, "access-02", t.TempDir(), func(self gsr.ServiceContext) error {
 		return expectOnlineCall(self, onlinerpc.LookupCommand, nil, uint64(7))
 	}); err != nil {

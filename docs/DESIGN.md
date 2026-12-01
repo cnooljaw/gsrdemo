@@ -10,7 +10,7 @@ Demo 包含多人打地鼠、三人随机房斗地主和定海麻将，使用示
 | --- | --- | --- |
 | access | MAC WebSocket 接入、每连接 Agent、Token 登录、游戏协议转发与推送 | 当前 UserID/LoginID、连接地址、各游戏路由；无权威钱包或玩法状态 |
 | login | 密码认证、平台 AccessToken 的签发/校验/撤销 | MySQL 账号；Redis Token 摘要、UserID 和过期时间 |
-| online | Bind/Lookup/Unbind 在线位置目录 | 内存 `UserID → LoginID / AccessNode / AgentName` |
+| online | 登录位置、游戏占用 | 内存保存当前连接，Redis 保存当前游戏占用 |
 | mole | 分桌、共享地鼠、即时内存记账、批量提交及余额校正 | 组状态和余额投影；Redis 源批次与确认统计 |
 | landlord | 凑桌、叫抢出牌、局末三人结算与待请求恢复 | 本桌内存状态；Redis 待结算请求 |
 | dhmj | 四人随机凑桌、回合裁决、局末结算与待请求恢复 | 目录与单桌内存状态；Redis 待结算请求 |
@@ -87,11 +87,12 @@ GSR、nbgameserver、ServerLogic/hlddz 和 GoServerActorFsm 的相邻仓库只�
 
 - 一条连接只允许成功登录一次。客户端的 UserID、LoginID 和后端路由由服务端决定，游戏入口要求已经登录。
 - [clientErrorPolicy](../nodes/access/agent_failure.go) 通过 `protocol.WithErrorPolicy` 在 Agent 组装时注册。未响应的认证/登录失败、未知进入和非法后端回包先设置 `closing`，选择 `ReplyErrorAndClose`；Dispatcher 只编码一次安全 ErrorResponse，保留原 RequestID，交给 Gate `SendAndClose`。普通业务拒绝仍选择 `ReplyError`，业务 Handler 继续返回原错误。
-- 进入流程通过保留原错误的私有标记交给错误策略，不在 Agent 中硬编码各游戏的进入 MsgID。超时、取消、链路故障及未分类 Handler 失败不能证明未加入；业务明确拒绝、邮箱满和明确未接纳/目标消失仍返回原错误，不触发此关闭规则。斗地主 Join 结果未知时保留已知房间，断线按当前 UserID、LoginID 尽力 Leave；地鼠无论是否收到逻辑组名，都按 UserID、LoginID 向固定 MoleService 尽力 Leave，再条件 Unbind；仍不承诺撤销尚在途的入场，残留由后续显式登录/进入覆盖。两者都不自动重试或宣称已回滚。
+- 进入流程通过保留原错误的私有标记交给错误策略，不在 Agent 中硬编码各游戏的进入 MsgID。超时、取消、链路故障及未分类 Handler 失败不能证明未加入；业务明确拒绝、邮箱满和明确未接纳/目标消失仍返回原错误，不触发此关闭规则。斗地主和麻将的 Join 结果未知时保留本桌地址，断线按当前 UserID、LoginID 尽力 Leave。地鼠断线按相同身份向固定 MoleService 尽力 Leave。之后按 LoginID 条件 Unbind。在途入桌的结果仍可能未知，残留由后续显式登录或入桌处理。
 - `HandleClientMessage` 在 closing 时丢弃已入邮箱的后续客户端请求，必要清理 Command 仍正常处理。选择关闭后不立即 Exit/Close，等待原 `ClientDisconnectedCommand`，尽力 Leave、条件 Unbind 后退出；OnStop 幂等 Close。清理失败不代表后端未加入。
 - Gate 沿用默认一秒总预算，覆盖当前写入、旧队列、末帧和关闭；写完立即关闭，接纳失败/写失败/超时仍有界关闭。SendAndClose 的 nil 只表示接纳，不保证客户端送达；无可靠 RequestID、已知 Notify 或错误编码失败只关闭，不伪造响应。请求已成功响应后的错误、Handler panic 不保证经过错误策略。正式边界见 GSR [发送后关闭指南](https://github.com/cnooljaw/gsr/blob/v1.0.4/docs/guides/SEND-AND-CLOSE.md)。
 - Bind 失败或超时不开放游戏，不自动重发 Bind；按候选 LoginID 尽力清理。Bind 可能已替换旧位置，清理不会恢复旧绑定，旧连接也可能尚未收到替换通知；需要后续显式登录重建位置，不能重放旧 Bind 覆盖较新登录。普通断线依次调用游戏组件 Disconnect，再条件 Unbind，清空身份；OnStop 关闭连接。
 - 进程骤停不能执行清理，Online 或游戏目录可能暂留旧位置，由后续显式登录/进入覆盖。旧 LoginID 的替换通知、操作和解绑不能作用于新登录。
+- 同账号换连接时，Online 先替换绑定，Access 随后尽力通知旧 Agent 离桌。新连接可以先开始入桌。旧连接已经在座的操作权随本桌更新登录或旧连接离桌而结束。入桌互斥检查以当前连接为单位。
 
 实现入口：[agent_login.go](../nodes/access/agent_login.go)、[agentSession](../nodes/access/agentsession.go)。
 
@@ -107,13 +108,12 @@ TypeScript CLI 完成密码认证再 Token 登录，也可显式保存 0600 Toke
 
 ## 4. Online 位置目录
 
-单个 [OnlineService](../nodes/online/onlineservice.go) 独占内存 map，只保存当前 UserID 对应的 LoginID、AccessNode 和 AgentName，不访问数据库或同步调用其他节点。
+单个 [OnlineService](../nodes/online/onlineservice.go) 管理两份生命周期不同的状态，不调用其他节点：
 
-- **Bind**：新 LoginID 替换当前位置并返回旧位置；当前 LoginID 的相同地址重复提交返回 nil，不把自身作为待踢连接；相同 LoginID 的不同地址报冲突。
-- **Lookup**：返回当前独立位置快照，无记录返回 nil。
-- **Unbind**：只有 LoginID 匹配才删除，旧连接迟到清理返回 false。
+- **登录位置**在内存。Bind 替换位置，Lookup 读取位置，Unbind 只清除匹配的 LoginID。Online 重启后靠显式登录重建，桌内动作校验桌上的登录身份，不持续查 Online。
+- **游戏占用**在 Redis。每个 UserID 最多一条，只有游戏名、游戏节点和占用 ID，换连接或解绑不删除。记录没有 TTL，不能因断线或时间到期就允许切换；只有确认原游戏已释放时才按完整占用身份删除。Online 重启仍可读到 Redis 中的占用；Redis 访问有 500 毫秒预算，失败时占用命令返回错误，内存位置命令不依赖 Redis。
 
-Online 不保存额外在线布尔值、房间状态、历史或墓碑。重启目录为空，需要显式重新登录建立绑定；已进入游戏的命中和出牌直接访问房间，不依赖持续 Lookup。
+Online 不保存座位、牌局状态或占用历史。命令的参数和返回值见 [Online RPC](PROTOCOL.md#23-online登录位置与游戏占用)。
 
 ## 5. 地鼠：即时玩法与后台入账
 
@@ -439,6 +439,7 @@ Call 超时、临时故障或回执不完整时，牌桌间隔至少 1 秒重提
 | --- | --- |
 | 牌局资金预留（草案，暂不实现） | 为牌局预留额度，附属小游戏实时使用剩余可用余额；不再按“游戏期间禁止整个钱包的其他扣款”推进。额度、封顶基准、并发与异常释放规则待确认，见下方草案。 |
 | 第三方认证 | 微信、苹果及渠道尚未接入；接入时再定义身份映射与认证校验，成功后复用平台 Token 登录。不预建空 Provider 或新节点。 |
+| 账号游戏互斥与重登 | Online 已提供占用命令，Access 和游戏节点尚未接线。接线后，新连接应先恢复仍在进行的原桌；入桌和释放按占用 ID 核对，超时不允许释放或转入其他游戏，原游戏已确认结束才准切换。当前互斥仍以连接为单位。 |
 | 历史存储 | 短 ID、按日表、冷热归档和清理策略尚未实施；不能在破坏原 ID 幂等约束的情况下直接删除去重记录。 |
 | 容量与部署 | 当前性能验证以 12,000 在线为边界，100,000 仅保留容量余量，不作为当前压测验收或增加设计复杂度的依据。持续负载、真实慢客户端积压、全量重连、热点钱包、认证峰值及生产 WSS 仍需专门验收；当前 Gate 模板上限不是这些容量承诺。 |
 | 客户端与自动恢复 | 当前是 CLI，没有图形 UI 或自动重连；自动故障切换、监督拉起、Online 自动重建和进行中牌局恢复均未实现，是否增加需另行确认。 |

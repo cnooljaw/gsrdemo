@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -12,7 +13,14 @@ import (
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/logging"
 	"github.com/cnooljaw/gsrdemo/common/model"
+	"github.com/redis/go-redis/v9"
 )
+
+type onlineConfig struct {
+	Node     model.NodeConfig `yaml:",inline"`
+	RedisURL string           `yaml:"redis_url"`
+	RedisKey string           `yaml:"redis_key"`
+}
 
 func main() {
 	if err := run(); err != nil {
@@ -21,22 +29,49 @@ func main() {
 	}
 }
 
-func run() error {
+func run() (result error) {
 	path := flag.String("config", "", "节点 YAML 配置文件")
 	flag.Parse()
-	config, err := model.LoadNodeConfig(*path, "online")
+	if *path == "" {
+		return errors.New("config path is required")
+	}
+	var config onlineConfig
+	if err := model.ReadYAMLFile(*path, &config); err != nil {
+		return err
+	}
+	node, err := model.ResolveNodeConfig(config.Node, *path, "online")
 	if err != nil {
 		return err
 	}
+	if config.RedisURL == "" {
+		config.RedisURL = "redis://127.0.0.1:6379/0"
+	}
+	if config.RedisKey == "" {
+		config.RedisKey = "gsrdemo:online:game"
+	}
+	if !validOnlineIdentifier(config.RedisKey) {
+		return errors.New("invalid redis_key")
+	}
+	options, err := redis.ParseURL(config.RedisURL)
+	if err != nil {
+		return errors.New("invalid redis_url")
+	}
+	options.Protocol, options.DisableIdentity, options.ContextTimeoutEnabled = 2, true, true
+	options.MaxRetries = -1
+	options.DialerRetries = 1
+	options.DialTimeout, options.ReadTimeout, options.WriteTimeout = gameStoreTimeout, gameStoreTimeout, gameStoreTimeout
+	client := redis.NewClient(options)
+	defer func() { result = errors.Join(result, client.Close()) }()
+	claims := gameClaimStore{client: client, prefix: config.RedisKey}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	nodes := make(map[cluster.NodeID]string, len(config.Nodes))
-	for name, address := range config.Nodes {
+	nodes := make(map[cluster.NodeID]string, len(node.Nodes))
+	for name, address := range node.Nodes {
 		nodes[cluster.NodeID(name)] = address
 	}
 	return gsr.Run(ctx, gsr.Config{
-		Logging: logging.Config{Directory: config.LogDirectory},
+		Logging: logging.Config{Directory: node.LogDirectory},
 		Cluster: gsr.ClusterConfig{Nodes: nodes},
-	}, NewMain(cluster.NodeID(config.Listen)))
+	}, NewMain(cluster.NodeID(node.Listen), claims))
 }

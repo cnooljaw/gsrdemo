@@ -13,7 +13,7 @@ func wantLocation(loginID, accessNode, agentName string) map[string]any {
 
 // TestOnlineReplacementKeepsNewAccessBinding 保护跨接入节点替换后，旧连接的迟到解绑不能删除新连接。
 func TestOnlineReplacementKeepsNewAccessBinding(t *testing.T) {
-	service := newOnlineService()
+	service := newOnlineService(gameClaimStore{})
 	previous, err := service.handleBind(nil, 7, "login-old", "access-01", "agent-1")
 	if err != nil || previous != nil {
 		t.Fatalf("first bind: previous=%v err=%v", previous, err)
@@ -46,7 +46,7 @@ func TestOnlineReplacementKeepsNewAccessBinding(t *testing.T) {
 
 // TestOnlineLoginIDCannotMoveBetweenConnections 保护当前绑定的重复提交不替换连接，同一 LoginID 的不同地址被拒绝。
 func TestOnlineLoginIDCannotMoveBetweenConnections(t *testing.T) {
-	service := newOnlineService()
+	service := newOnlineService(gameClaimStore{})
 	if _, err := service.handleBind(nil, 7, "login-1", "access-01", "agent-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestOnlineLoginIDCannotMoveBetweenConnections(t *testing.T) {
 
 // TestOnlineReturnsIndependentSnapshots 保护本地调用结果也不暴露目录内部可变状态，且不同用户可使用不同节点内的同名 Agent。
 func TestOnlineReturnsIndependentSnapshots(t *testing.T) {
-	service := newOnlineService()
+	service := newOnlineService(gameClaimStore{})
 	for userID, accessNode := range map[uint64]string{7: "access-01", 8: "access-02"} {
 		if _, err := service.handleBind(nil, userID, "login-1", accessNode, "agent-1"); err != nil {
 			t.Fatal(err)
@@ -97,7 +97,7 @@ func TestOnlineReturnsIndependentSnapshots(t *testing.T) {
 
 // TestOnlineRejectsInvalidInputWithoutChangingBinding 保护标识的长度和字符边界，非法操作不会改写已有绑定。
 func TestOnlineRejectsInvalidInputWithoutChangingBinding(t *testing.T) {
-	service := newOnlineService()
+	service := newOnlineService(gameClaimStore{})
 	if _, err := service.handleBind(nil, 7, "valid", "access-01", "agent-1"); err != nil {
 		t.Fatal(err)
 	}

@@ -15,8 +15,8 @@
 | 请求与响应 | `KIND_REQUEST` 使用非零 `request_id`，`KIND_RESPONSE` 携带原 `request_id` |
 | 服务端推送 | `KIND_PUSH` 使用 `request_id=0`，按所属游戏的事件规则更新状态 |
 | 身份与路由 | 客户端不填写 UserID、LoginID、节点或 Service 地址，由 Agent 根据当前连接补齐 |
-| 进入准入 | 游戏请求要求已登录。每条连接同一时间只允许进入一款游戏。游戏节点校验当前 LoginID 和有效的在玩成员关系；Leave 生效后，需要重新进入才能操作或请求快照 |
-| 切换游戏 | 先等当前游戏的 Leave 成功回执，再进入另一款游戏。Leave 超时时，Access 保留原路由，同一连接仍受进入互斥约束 |
+| 进入准入 | 游戏请求要求已登录。每条连接同一时间只允许进入一款游戏。入桌核对 Online 绑定，之后的游戏请求核对服务端座位记录的 LoginID 和成员状态。Leave 生效后，需重新进入才能操作或请求快照 |
+| 切换游戏 | 收到当前游戏的 Leave 成功回执后可进入另一款游戏。超时后的处理见[公共桌协议](#13-公共桌协议) |
 | 64 位整数 | 银子、UserID、SpawnSeq、Turn、版本和修订号在 TS 中使用 bigint，不先转 Number 再计算 |
 | 消息交错 | 推送与其他请求响应可能交错；按当前路由、事件序号和余额修订号处理，不用到达顺序推断业务先后 |
 | 超时 | 超时不表示未执行；客户端不自动重发命中或出牌，不换操作 ID 掩盖未知结果 |
@@ -208,7 +208,7 @@ Node 为 `login`，入口见 [AuthService](../nodes/login/authservice.go)、[Tok
 
 Verify 不续期，Revoke 不踢已登录连接。账号不存在和密码错误统一拒绝；接口不负责创建账号或钱包。Token 的 Redis 格式、TTL 和重启边界归[认证设计](DESIGN.md#32-密码认证与-token-登录)，不在协议文档重复展开。
 
-### 2.3 online：当前位置
+### 2.3 online：登录位置与游戏占用
 
 Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice.go)，共享命令见 [生成契约](../common/rpc/online/commands.gen.go)。
 
@@ -217,10 +217,15 @@ Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice
 | `BindCommand` | 1 | Agent，Call | `U, L, N, A` | 被替换的位置 map，首次绑定或当前同地址重复提交返回 nil |
 | `LookupCommand` | 2 | 游戏进入协调，Call | `U` | 当前位置 map，无记录时返回 nil |
 | `UnbindCommand` | 3 | Agent 通常用 Call，清理未确认登录时用 Send | `U, L` | 仅在 LoginID 匹配时删除当前位置并返回 true |
+| `GetGameCommand` | 4 | Call，待业务接线 | `U, L` | 当前登录查询账号占用；无占用返回 nil |
+| `ClaimGameCommand` | 5 | Call，待业务接线 | `U, L, game string, gameNode string, claimID string` | 当前登录原子取得占用；已有占用时原样返回。调用方比较完整结果和本次候选，不能把已有的其他游戏占用当作准入 |
+| `ReleaseGameCommand` | 6 | Call，待业务接线 | `U, game string, gameNode string, claimID string` | 确认可切换后释放；完整身份匹配并删除返回 true，无记录或不匹配返回 false。无需连接仍在线 |
 
 位置 map 含 `login_id/access_node/agent_name string`。不同 LoginID 按目录实际处理顺序替换；当前 LoginID 绑定不同地址报冲突，不修改状态。已被替换或解绑的旧 LoginID 不得再次 Bind；有限的当前重复提交规则不是永久幂等。
 
 Bind 超时可能已经生效，access 不自动重发，只尝试清理候选 LoginID 并关闭连接；Lookup 只给当时快照，不证明远端从未执行。位置命中不保证连接仍然存活；旧连接清理不会删除新绑定，Online 重启后需要显式登录重建。
+
+占用 map 含 `game/game_node/claim_id string`。调用方为每次新占用生成新的 ID。`online.stale_login` 表示登录已失效；`online.game_claim_unavailable` 或 Call 超时都不表示账号空闲，结果未知时先查当前占用，不能重放旧的 Claim。释放命令属于可信节点之间的 RPC；游戏节点确认可切换后，须停止接纳该占用 ID 的入桌与恢复，再释放记录。Redis 与生命周期边界见 [Online 设计](DESIGN.md#4-online-位置目录)。
 
 ### 2.4 mole：进入与桌内操作
 

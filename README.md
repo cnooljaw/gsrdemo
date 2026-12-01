@@ -63,6 +63,8 @@ chmod 600 configs/login-01.local.yaml configs/settlement-01.local.yaml configs/m
 
 `.local.yaml` 不提交到 Git。节点地址统一在 [configs/nodes.yaml](configs/nodes.yaml)，相对文件路径以配置文件所在目录为基准。
 
+[Online 配置](configs/online-01.yaml)的 `redis_url` 和 `redis_key` 用于游戏占用，默认复用本机 Redis，使用单独的键前缀；需要改 Redis 地址时可配置 `configs/online-01.local.yaml`。
+
 ### 3. 创建演示账号并初始化银子
 
 **执行位置：终端中的 zsh，当前目录为 gsrdemo 根目录。** 完成前两步后，将下面整块命令保留换行粘贴到终端执行；看到密码提示后输入密码并按回车，输入内容不会显示。

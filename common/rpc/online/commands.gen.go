@@ -6,7 +6,10 @@ package online
 const ServiceName = "online"
 
 const (
-	BindCommand   = 1
-	LookupCommand = 2
-	UnbindCommand = 3
+	BindCommand        = 1
+	LookupCommand      = 2
+	UnbindCommand      = 3
+	GetGameCommand     = 4
+	ClaimGameCommand   = 5
+	ReleaseGameCommand = 6
 )

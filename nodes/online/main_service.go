@@ -10,18 +10,19 @@ import (
 )
 
 type mainService struct {
-	node cluster.NodeID
+	node   cluster.NodeID
+	claims gameClaimStore
 }
 
 var _ gsr.Service = (*mainService)(nil)
 
 // NewMain 创建只负责节点启动的 MainService。
-func NewMain(node cluster.NodeID) gsr.Service {
-	return &mainService{node: node}
+func NewMain(node cluster.NodeID, claims gameClaimStore) gsr.Service {
+	return &mainService{node: node, claims: claims}
 }
 
 func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext) error {
-	id, err := self.CreateService(ctx, newOnlineService())
+	id, err := self.CreateService(ctx, newOnlineService(service.claims))
 	if err != nil {
 		return err
 	}

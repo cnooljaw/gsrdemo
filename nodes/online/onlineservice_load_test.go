@@ -27,7 +27,7 @@ func measureOnlineLoad(t *testing.T, population, rate int) {
 	t.Helper()
 	const peers = 4
 	const seconds = 60
-	address, _ := startOnline(t)
+	address, _ := startOnline(t, gameClaimStore{})
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	ready, start := make(chan struct{}, peers), make(chan struct{})

@@ -7,7 +7,7 @@ import (
 	"github.com/cnooljaw/gsr/runtime"
 )
 
-// onlineService 对外提供当前位置目录，所有命令共享同一固定入口。
+// onlineService 对外提供登录位置和账号游戏占用目录。
 //
 //rpc:service online public name=onlineServiceName
 const (
@@ -19,11 +19,18 @@ const (
 	lookupCommand runtime.CommandID = 2
 	// unbindCommand 接收 UserID、LoginID，返回是否删除了匹配的绑定。
 	unbindCommand runtime.CommandID = 3
+	// getGameCommand 接收 UserID、当前 LoginID，返回账号的游戏占用或 nil。
+	getGameCommand runtime.CommandID = 4
+	// claimGameCommand 接收 UserID、当前 LoginID、游戏名、游戏节点、候选占用 ID，返回唯一占用。
+	claimGameCommand runtime.CommandID = 5
+	// releaseGameCommand 接收 UserID、游戏名、游戏节点、占用 ID，仅删除完全匹配的占用。
+	releaseGameCommand runtime.CommandID = 6
 )
 
 var (
 	errInvalidOnlineInput = runtime.NewStatusError(runtime.ErrorClassDomain, "online.invalid_request", "invalid online input")
 	errLoginIDConflict    = runtime.NewStatusError(runtime.ErrorClassDomain, "online.login_id_conflict", "login ID already bound to another connection")
+	errStaleOnlineLogin   = runtime.NewStatusError(runtime.ErrorClassDomain, "online.stale_login", "login is not current")
 )
 
 // onlineLocation 是一条连接的位置；AgentName 仅在 AccessNode 内唯一。
@@ -41,20 +48,24 @@ func (location onlineLocation) snapshot() map[string]any {
 	}
 }
 
-// onlineService 独占在线位置目录；不拥有连接、账号、游戏状态或持久化资源。
+// onlineService 独占登录位置和游戏占用的消息入口，不拥有连接或牌桌。
 type onlineService struct {
 	locations  map[uint64]onlineLocation
+	claims     gameClaimStore
 	dispatcher *gsr.Dispatcher
 }
 
 var _ gsr.Service = (*onlineService)(nil)
 
-func newOnlineService() *onlineService {
-	service := &onlineService{locations: make(map[uint64]onlineLocation)}
+func newOnlineService(claims gameClaimStore) *onlineService {
+	service := &onlineService{locations: make(map[uint64]onlineLocation), claims: claims}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
-		bindCommand:   service.handleBind,
-		lookupCommand: service.handleLookup,
-		unbindCommand: service.handleUnbind,
+		bindCommand:        service.handleBind,
+		lookupCommand:      service.handleLookup,
+		unbindCommand:      service.handleUnbind,
+		getGameCommand:     service.handleGetGame,
+		claimGameCommand:   service.handleClaimGame,
+		releaseGameCommand: service.handleReleaseGame,
 	})
 	return service
 }
@@ -108,6 +119,56 @@ func (service *onlineService) handleUnbind(_ gsr.CommandContext, userID uint64, 
 	}
 	delete(service.locations, userID)
 	return true, nil
+}
+
+func (service *onlineService) handleGetGame(_ gsr.CommandContext, userID uint64, loginID string) (any, error) {
+	if err := service.checkGameLogin(userID, loginID); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), gameStoreTimeout)
+	defer cancel()
+	claim, err := service.claims.get(ctx, userID)
+	if err != nil || claim == (gameClaim{}) {
+		return nil, err
+	}
+	return claim.snapshot(), nil
+}
+
+func (service *onlineService) handleClaimGame(_ gsr.CommandContext, userID uint64, loginID, game, node, id string) (any, error) {
+	want := gameClaim{game: game, node: node, id: id}
+	if !want.valid() {
+		return nil, errInvalidOnlineInput
+	}
+	if err := service.checkGameLogin(userID, loginID); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), gameStoreTimeout)
+	defer cancel()
+	claim, err := service.claims.claim(ctx, userID, want)
+	if err != nil {
+		return nil, err
+	}
+	return claim.snapshot(), nil
+}
+
+func (service *onlineService) handleReleaseGame(_ gsr.CommandContext, userID uint64, game, node, id string) (bool, error) {
+	claim := gameClaim{game: game, node: node, id: id}
+	if userID == 0 || !claim.valid() {
+		return false, errInvalidOnlineInput
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), gameStoreTimeout)
+	defer cancel()
+	return service.claims.release(ctx, userID, claim)
+}
+
+func (service *onlineService) checkGameLogin(userID uint64, loginID string) error {
+	if userID == 0 || !validOnlineIdentifier(loginID) {
+		return errInvalidOnlineInput
+	}
+	if service.locations[userID].LoginID != loginID {
+		return errStaleOnlineLogin
+	}
+	return nil
 }
 
 func (service *onlineService) OnStop(_ context.Context) error {

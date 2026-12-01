@@ -2,3 +2,5 @@ instance: online-01
 listen: online
 nodes_file: nodes.yaml
 log_directory: ../logs/online-01
+redis_url: redis://127.0.0.1:6379/0
+redis_key: gsrdemo:online:game

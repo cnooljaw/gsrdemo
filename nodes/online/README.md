@@ -1,9 +1,8 @@
-# Online · 当前登录位置
+# Online · 登录位置与游戏占用
 
-每个 UserID 只保留一份当前登录位置，包含 LoginID、AccessNode 和 AgentName。OnlineService 独占内存目录，节点重启后由显式登录重建绑定。
+OnlineService 管理内存中的当前连接位置，以及 Redis 中的账号游戏占用。游戏节点仍拥有真实座位和牌局。
 
-- [onlineservice.go](onlineservice.go) 实现 Bind、Lookup 和 Unbind。新绑定返回旧位置，Access 据此通知旧 Agent 退出。
-- Unbind 只删除匹配 LoginID 的绑定，旧连接迟到的断线清理不会删掉新位置。
-- [main_service.go](main_service.go) 注册固定的 OnlineService，供 Access 和需要核对登录位置的游戏入口调用。
+- [onlineservice.go](onlineservice.go) 注册登录位置与占用命令；新绑定返回旧位置，Access 据此通知旧 Agent 退出。
+- [gameclaims.go](gameclaims.go) 原子取得占用、按占用身份释放；占用命令还未接到游戏链路。
 
-[位置目录设计](../../docs/DESIGN.md#4-online-位置目录) · [运行方式](../../README.md#运行-demo)
+[状态与重启边界](../../docs/DESIGN.md#4-online-位置目录) · [命令契约](../../docs/PROTOCOL.md#23-online登录位置与游戏占用) · [运行方式](../../README.md#运行-demo)
