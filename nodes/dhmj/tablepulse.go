@@ -14,7 +14,7 @@ const pulseTickCommand runtime.CommandID = 1
 
 const pulsePeriod = 250 * time.Millisecond
 
-// pulseService 独立唤醒牌桌或目录。目标邮箱满时保留下一次唤醒。
+// pulseService 独立唤醒牌桌。目标邮箱满时保留下一次唤醒。
 type pulseService struct {
 	target  runtime.ServiceID
 	command runtime.CommandID

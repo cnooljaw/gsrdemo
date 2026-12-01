@@ -4,10 +4,14 @@
 package dhmjattack
 
 const (
+	TableSnapshotCommand = 1
 	TableDiscardCommand  = 2
 	TableRespondCommand  = 3
 	TableSelfWinCommand  = 4
 	TableKongCommand     = 5
 	TablePassSelfCommand = 6
 	TableTrusteeCommand  = 7
+	TableJoinCommand     = 8
+	TableReadyCommand    = 9
+	TableLeaveCommand    = 10
 )

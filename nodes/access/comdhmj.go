@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/protocol"
@@ -13,13 +15,12 @@ import (
 
 const dhmjNode = "dhmj"
 
-// comDhmj 属于当前 Agent，目录继续持有实际座位和登录路由。
+// comDhmj 属于当前 Agent，保留目录返回的牌桌地址。
 type comDhmj struct {
 	deps         componentDependencies
 	tableID      table.ID
 	tableService cluster.ServiceName
 	seat         int64
-	cleanupJoin  bool // Join 可能已执行，但没有取得可用快照。
 }
 
 var _ gameComponent = (*comDhmj)(nil)
@@ -152,67 +153,93 @@ func (game *comDhmj) handleSettlementPush(_ gsr.CommandContext, login string, pa
 
 func (game *comDhmj) EnterTable(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
 	identity := game.deps.Identity()
-	value, err := game.deps.Call(self, dhmjNode, dhmjrpc.ServiceName, dhmjrpc.JoinCommand,
-		identity.UserID, identity.LoginID, string(identity.AccessNode), string(identity.AgentName))
-	if err != nil {
-		if enterOutcomeUnknown(err) {
-			game.cleanupJoin = true
+	for attempt := 0; attempt < 2; attempt++ {
+		value, err := game.deps.Call(self, dhmjNode, dhmjrpc.ServiceName, dhmjrpc.ResolveCommand, identity.UserID, identity.LoginID)
+		if err != nil {
+			return nil, enterFailure(err)
 		}
-		return nil, enterFailure(err)
+		fields, ok := value.(map[string]any)
+		if !ok {
+			return nil, errInvalidBackendReply
+		}
+		id, idOK := fields["table_id"].(string)
+		service, serviceOK := fields["service_name"].(string)
+		membership, memberOK := fields["membership"].(string)
+		if !idOK || id == "" || !serviceOK || service == "" || !memberOK || membership == "" {
+			return nil, errInvalidBackendReply
+		}
+		value, err = game.deps.Call(self, dhmjNode, cluster.ServiceName(service), dhmjattack.TableJoinCommand, identity.UserID, identity.LoginID, string(identity.AccessNode), string(identity.AgentName), membership)
+		if err != nil {
+			// 只有明确牌桌消失才丢弃目录；超时可能已加入，不能随机换桌。
+			if errors.Is(err, runtime.ErrServiceNotFound) || errors.Is(err, runtime.ErrServiceClosed) || errors.Is(err, runtime.ErrServicePanicked) {
+				if _, discardErr := game.deps.Call(self, dhmjNode, dhmjrpc.ServiceName, dhmjrpc.DiscardCommand, id); discardErr != nil {
+					return nil, discardErr
+				}
+				continue
+			}
+			var status *runtime.StatusError
+			if errors.As(err, &status) && status.Code == "dhmj.seat_expired" {
+				continue
+			}
+			if enterOutcomeUnknown(err) {
+				// Join 可能已经完成，保留已知目标供 Agent 关闭后尽力 Leave。
+				game.tableID, game.tableService = table.ID(id), cluster.ServiceName(service)
+			}
+			return nil, enterFailure(err)
+		}
+		// Join 已返回，快照非法也必须保留已知目标，供断线时尝试 Leave。
+		game.tableID, game.tableService = table.ID(id), cluster.ServiceName(service)
+		snapshot, err := dhmjSnapshot(value, identity.UserID)
+		if err != nil {
+			return nil, err
+		}
+		if snapshot.TableId != id {
+			return nil, errInvalidBackendReply
+		}
+		game.seat = snapshot.Seat
+		return snapshot, nil
 	}
-	game.cleanupJoin = true
-	fields, _ := value.(map[string]any)
-	serviceName, _ := fields["service_name"].(string)
-	if serviceName == "" {
-		return nil, errInvalidBackendReply
-	}
-	snapshot, err := dhmjSnapshot(value, identity.UserID)
-	if err != nil {
-		return nil, err
-	}
-	game.tableID, game.tableService = table.ID(snapshot.TableId), cluster.ServiceName(serviceName)
-	game.seat, game.cleanupJoin = snapshot.Seat, false
-	return snapshot, nil
+	return nil, runtime.ErrServiceNotFound
 }
 
 func (game *comDhmj) ReadyTable(self gsr.CommandContext) error {
-	value, err := game.callEntered(self, game.deps.Identity(), dhmjrpc.ServiceName, dhmjrpc.ReadyCommand)
+	value, err := game.callTable(self, dhmjattack.TableReadyCommand)
 	return actionResult(value, err)
 }
 
 func (game *comDhmj) onDiscard(self gsr.CommandContext, reply protocol.Context, request *demopb.DhmjDiscardRequest) error {
-	value, err := game.callEntered(self, game.deps.Identity(), game.tableService, dhmjattack.TableDiscardCommand, request.Turn, request.Tile)
+	value, err := game.callTable(self, dhmjattack.TableDiscardCommand, request.Turn, request.Tile)
 	return replyActionAck(reply, actionResult(value, err))
 }
 
 func (game *comDhmj) onRespond(self gsr.CommandContext, reply protocol.Context, request *demopb.DhmjRespondRequest) error {
-	value, err := game.callEntered(self, game.deps.Identity(), game.tableService, dhmjattack.TableRespondCommand, request.WindowId, request.Action)
+	value, err := game.callTable(self, dhmjattack.TableRespondCommand, request.WindowId, request.Action)
 	return replyActionAck(reply, actionResult(value, err))
 }
 
 func (game *comDhmj) onSelfWin(self gsr.CommandContext, reply protocol.Context, request *demopb.DhmjSelfWinRequest) error {
-	value, err := game.callEntered(self, game.deps.Identity(), game.tableService, dhmjattack.TableSelfWinCommand, request.Turn)
+	value, err := game.callTable(self, dhmjattack.TableSelfWinCommand, request.Turn)
 	return replyActionAck(reply, actionResult(value, err))
 }
 
 func (game *comDhmj) onKong(self gsr.CommandContext, reply protocol.Context, request *demopb.DhmjKongRequest) error {
-	value, err := game.callEntered(self, game.deps.Identity(), game.tableService, dhmjattack.TableKongCommand, request.Turn, request.Tile)
+	value, err := game.callTable(self, dhmjattack.TableKongCommand, request.Turn, request.Tile)
 	return replyActionAck(reply, actionResult(value, err))
 }
 
 func (game *comDhmj) onPassSelf(self gsr.CommandContext, reply protocol.Context, request *demopb.DhmjPassSelfRequest) error {
-	value, err := game.callEntered(self, game.deps.Identity(), game.tableService, dhmjattack.TablePassSelfCommand, request.Turn)
+	value, err := game.callTable(self, dhmjattack.TablePassSelfCommand, request.Turn)
 	return replyActionAck(reply, actionResult(value, err))
 }
 
 func (game *comDhmj) onTrustee(self gsr.CommandContext, reply protocol.Context, request *demopb.DhmjTrusteeRequest) error {
-	value, err := game.callEntered(self, game.deps.Identity(), game.tableService, dhmjattack.TableTrusteeCommand, request.Enabled)
+	value, err := game.callTable(self, dhmjattack.TableTrusteeCommand, request.Enabled)
 	return replyActionAck(reply, actionResult(value, err))
 }
 
 func (game *comDhmj) TableSnapshot(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
 	identity := game.deps.Identity()
-	value, err := game.callEntered(self, identity, dhmjrpc.ServiceName, dhmjrpc.SnapshotCommand)
+	value, err := game.callTable(self, dhmjattack.TableSnapshotCommand)
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +251,7 @@ func (game *comDhmj) TableSnapshot(self gsr.CommandContext) (*demopb.TableSnapsh
 }
 
 func (game *comDhmj) LeaveTable(self gsr.CommandContext) error {
-	value, err := game.callEntered(self, game.deps.Identity(), dhmjrpc.ServiceName, dhmjrpc.LeaveCommand)
+	value, err := game.callTable(self, dhmjattack.TableLeaveCommand)
 	if err := actionResult(value, err); err != nil {
 		return err
 	}
@@ -232,23 +259,25 @@ func (game *comDhmj) LeaveTable(self gsr.CommandContext) error {
 	return nil
 }
 
-func (game *comDhmj) callEntered(self gsr.CommandContext, identity agentIdentity, service cluster.ServiceName, cmd runtime.CommandID, args ...any) (any, error) {
+func (game *comDhmj) callTable(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
+	identity := game.deps.Identity()
 	if err := identity.RequireLogin(); err != nil {
 		return nil, err
 	}
 	if !game.Entered() {
 		return nil, errEnterRequired
 	}
-	return game.deps.Call(self, dhmjNode, service, cmd, append([]any{identity.UserID, identity.LoginID}, args...)...)
+	return game.deps.Call(self, dhmjNode, game.tableService, cmd, append([]any{identity.UserID, identity.LoginID}, args...)...)
 }
 
 func (game *comDhmj) Disconnect(self gsr.ServiceContext) error {
-	if !game.Entered() && !game.cleanupJoin {
+	if !game.Entered() {
 		return nil
 	}
-	game.tableID, game.tableService, game.cleanupJoin = "", "", false
+	service := game.tableService
+	game.tableID, game.tableService = "", ""
 	identity := game.deps.Identity()
-	_, err := game.deps.Call(self, dhmjNode, dhmjrpc.ServiceName, dhmjrpc.LeaveCommand, identity.UserID, identity.LoginID)
+	_, err := game.deps.Call(self, dhmjNode, service, dhmjattack.TableLeaveCommand, identity.UserID, identity.LoginID)
 	return err
 }
 

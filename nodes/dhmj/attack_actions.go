@@ -10,12 +10,10 @@ import (
 var errInvalidActionInput = runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.invalid_action", "非法麻将动作参数")
 
 func (service *attackService) playerSeat(uid uint64, login string) (int, error) {
-	for seat, user := range service.users {
-		if user == uid && uid != 0 && login != "" && service.logins[seat] == login {
-			return seat, nil
-		}
+	if !service.started {
+		return -1, errInvalidTableAction
 	}
-	return -1, errStaleLogin
+	return service.currentSeat(uid, login)
 }
 
 func playableTile(value int64) (byte, bool) {

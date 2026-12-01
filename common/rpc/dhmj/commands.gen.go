@@ -6,8 +6,6 @@ package dhmj
 const ServiceName = "dhmj"
 
 const (
-	JoinCommand     = 1
-	ReadyCommand    = 2
-	SnapshotCommand = 3
-	LeaveCommand    = 4
+	ResolveCommand = 1
+	DiscardCommand = 2
 )

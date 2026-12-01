@@ -175,34 +175,37 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 			}, nil
 		}
 	case dhmjrpc.ServiceName:
+		if command == dhmjrpc.ResolveCommand && len(args) == 2 {
+			return map[string]any{"table_id": "dhmj-1", "service_name": "dhmj-table-dhmj-1", "membership": "seat-dhmj"}, nil
+		}
+	case "dhmj-table-dhmj-1":
 		if len(args) < 2 {
 			return nil, runtime.ErrInvalidCommandArguments
 		}
-		if command == dhmjrpc.LeaveCommand {
+		if command == dhmjattack.TableLeaveCommand {
 			service.hits <- []any{"leave-dhmj", args[0], args[1]}
 		}
-		if command == dhmjrpc.JoinCommand && len(args) == 4 && args[2] == "access-01" && args[3] != "" {
+		if command == dhmjattack.TableJoinCommand && len(args) == 5 && args[2] == "access-01" && args[3] != "" && args[4] == "seat-dhmj" {
 			service.current = map[string]any{"user_id": args[0], "login_id": args[1]}
 		}
 		if service.current == nil || service.current["user_id"] != args[0] || service.current["login_id"] != args[1] {
 			return nil, runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.stale_login", "stale mahjong login")
 		}
 		switch command {
-		case dhmjrpc.JoinCommand, dhmjrpc.SnapshotCommand:
+		case dhmjattack.TableJoinCommand, dhmjattack.TableSnapshotCommand:
 			return map[string]any{
-				"table_id": "dhmj-1", "service_name": "dhmj-table-dhmj-1", "seat": int64(0), "phase": "playing",
+				"table_id": "dhmj-1", "seat": int64(0), "phase": "playing",
 				"revision": uint64(8),
 				"players":  []any{map[string]any{"seat": int64(0), "user_id": args[0], "ready": true}},
 				"hand":     []any{int64(1), int64(2)},
 				"discards": []any{[]any{}, []any{}, []any{}, []any{}},
 			}, nil
-		case dhmjrpc.ReadyCommand:
+		case dhmjattack.TableReadyCommand:
 			return true, nil
-		case dhmjrpc.LeaveCommand:
+		case dhmjattack.TableLeaveCommand:
 			service.current = nil
 			return true, nil
 		}
-	case "dhmj-table-dhmj-1":
 		switch command {
 		case dhmjattack.TableDiscardCommand, dhmjattack.TableRespondCommand, dhmjattack.TableSelfWinCommand,
 			dhmjattack.TableKongCommand, dhmjattack.TablePassSelfCommand, dhmjattack.TableTrusteeCommand:

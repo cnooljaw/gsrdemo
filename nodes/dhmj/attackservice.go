@@ -2,61 +2,57 @@ package main
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/runtime"
+	"github.com/cnooljaw/gsrdemo/common/rpc/accessagent"
 	gametable "github.com/cnooljaw/gsrdemo/common/table"
 )
 
 //rpc:service dhmjattack public
 const (
+	tableSnapshotCommand runtime.CommandID = 1
 	tableDiscardCommand  runtime.CommandID = 2
 	tableRespondCommand  runtime.CommandID = 3
 	tableSelfWinCommand  runtime.CommandID = 4
 	tableKongCommand     runtime.CommandID = 5
 	tablePassSelfCommand runtime.CommandID = 6
 	tableTrusteeCommand  runtime.CommandID = 7
+	tableJoinCommand     runtime.CommandID = 8
+	tableReadyCommand    runtime.CommandID = 9
+	tableLeaveCommand    runtime.CommandID = 10
 )
 
-// 牌桌内部命令只允许本地来源。
-const (
-	tableSnapshotCommand runtime.CommandID = 1
-	tableTickCommand     runtime.CommandID = 8
-	tableCloseCommand    runtime.CommandID = 9
-	tableOfflineCommand  runtime.CommandID = 10
-	tableRejoinCommand   runtime.CommandID = 11
-)
+const tableTickCommand runtime.CommandID = 11
 
 var errInvalidTableAction = runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.invalid_turn", "定海麻将当前轮次或动作无效")
 
 // attackService 独占单桌状态。
 type attackService struct {
-	game        round
-	dispatcher  *gsr.Dispatcher
-	users       [seatCount]uint64
-	logins      [seatCount]string // 牌桌按当前登录授权玩法动作，空值表示离线。
-	rules       roomRules
-	journal     settlementJournal
-	settlement  *roundSettlement
-	scoreFailed bool
-	lastTurn    turnState
-	tableID     gametable.ID
-	directory   runtime.ServiceID
-	notified    bool
-	closing     bool
+	game               round
+	dispatcher         *gsr.Dispatcher
+	players            [seatCount]tablePlayer
+	started            bool
+	rules              roomRules
+	journal            settlementJournal
+	settlement         *roundSettlement
+	scoreFailed        bool
+	lastTurn           turnState
+	tableID            gametable.ID
+	pulse              runtime.ServiceID
+	settledAt          time.Time
+	nextDirectoryCheck time.Time
 }
 
 var _ gsr.Service = (*attackService)(nil)
 
-func newAttackService(wall []byte, dealer int, roundWind byte) (*attackService, error) {
-	game, err := dealRound(wall, dealer, roundWind)
-	if err != nil {
-		return nil, err
-	}
-	service := &attackService{game: game}
+func newAttackService(id gametable.ID, rules roomRules, journal settlementJournal) *attackService {
+	service := &attackService{tableID: id, rules: rules, journal: journal}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
+		tableJoinCommand:     service.handleJoin,
+		tableReadyCommand:    service.handleReady,
+		tableLeaveCommand:    service.handleLeave,
 		tableSnapshotCommand: service.handleSnapshot,
 		tableDiscardCommand:  service.playerDiscard,
 		tableRespondCommand:  service.playerRespond,
@@ -65,101 +61,28 @@ func newAttackService(wall []byte, dealer int, roundWind byte) (*attackService, 
 		tablePassSelfCommand: service.playerPassSelf,
 		tableTrusteeCommand:  service.playerTrustee,
 		tableTickCommand:     service.handleTick,
-		tableCloseCommand:    service.handleClose,
-		tableOfflineCommand:  service.handleOffline,
-		tableRejoinCommand:   service.handleRejoin,
 	})
-	return service, nil
+	return service
 }
 
 func (service *attackService) OnStart(ctx context.Context, self gsr.ServiceContext) error {
-	if service.tableID != "" && service.directory != 0 {
+	if service.tableID != "" {
 		if err := self.Node().RegisterService(tableServiceName(service.tableID), self.Self()); err != nil {
 			return err
 		}
 	}
-	service.game.startPlay(time.Now())
-	_, err := self.CreateService(ctx, &pulseService{target: self.Self(), command: tableTickCommand, period: pulsePeriod})
-	if err == nil {
-		service.sendEvents(self)
-	}
+	id, err := self.CreateService(ctx, &pulseService{target: self.Self(), command: tableTickCommand, period: pulsePeriod})
+	service.pulse = id
 	return err
 }
 
 func (*attackService) OnStop(context.Context) error { return nil }
 
 func (service *attackService) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
-	if self.Source() == 0 {
-		switch cmd {
-		case tableSnapshotCommand, tableTickCommand, tableCloseCommand, tableOfflineCommand, tableRejoinCommand:
-			return nil, runtime.ErrUnknownCommand
-		}
+	if cmd == tableTickCommand && self.Source() != service.pulse {
+		return nil, runtime.ErrUnknownCommand
 	}
 	return service.dispatcher.Handle(self, cmd, args...)
-}
-
-type tableView struct {
-	Hand                       []byte
-	HandCounts                 [seatCount]int
-	Out                        [seatCount][]byte
-	Flowers                    [seatCount][]byte
-	Melds                      [seatCount][]meld
-	Trustees                   [seatCount]bool
-	Active                     int
-	Dealer, Remaining          int
-	Turn                       uint64
-	Revision                   uint64
-	WindowID                   uint64
-	WindowTile                 byte
-	OperationPhase             string
-	RobKong, CanDiscard        bool
-	Offer                      actionOptions
-	SelfAction                 bool
-	CanSelfWin                 bool
-	ConcealedKongs, AddedKongs []byte
-	Finished                   bool
-	Deadline                   time.Time
-	Settlement                 map[string]any
-	RoundEnd                   map[string]any
-}
-
-func (service *attackService) handleSnapshot(_ gsr.CommandContext, seat int) (tableView, error) {
-	if !validSeat(seat) {
-		return tableView{}, errInvalidTableAction
-	}
-	game := &service.game
-	state := game.currentTurn()
-	view := tableView{
-		Hand: slices.Clone(game.hands[seat]), Trustees: game.trustees,
-		Active: state.active, Turn: state.turn, Revision: game.revision, Finished: state.phase == "finished",
-		Dealer: game.dealer, Remaining: game.remaining(),
-		OperationPhase: state.phase, WindowID: state.windowID, WindowTile: state.windowTile, RobKong: state.robKong,
-		Deadline: state.deadline, Offer: game.offersFor(seat),
-		SelfAction: state.self && seat == state.active, CanDiscard: state.discard && seat == state.active,
-	}
-	for i := range seatCount {
-		view.HandCounts[i] = len(game.hands[i])
-		view.Out[i] = slices.Clone(game.out[i])
-		view.Flowers[i] = slices.Clone(game.flowers[i])
-		view.Melds[i] = slices.Clone(game.melds[i])
-		for j := range view.Melds[i] {
-			meld := &view.Melds[i][j]
-			meld.tiles = slices.Clone(meld.tiles)
-		}
-	}
-	if view.Finished {
-		view.RoundEnd = game.end.wire()
-	}
-	if s := service.settlement; view.Finished && s != nil {
-		view.Settlement = map[string]any{"operation_id": s.operation.ID, "status": "pending"}
-		if s.receipt != nil {
-			view.Settlement = s.receipt[seat].wire(s.operation.ID)
-		}
-	}
-	if view.SelfAction {
-		view.CanSelfWin, view.ConcealedKongs, view.AddedKongs = game.selfOptions(seat)
-	}
-	return view, nil
 }
 
 func (service *attackService) sendEvents(self gsr.ServiceContext) {
@@ -172,11 +95,22 @@ func (service *attackService) sendEvents(self gsr.ServiceContext) {
 		service.lastTurn = state
 	}
 	for _, event := range service.game.events {
-		if service.directory == 0 {
-			break
+		var playerIDs []any
+		if event.kind == dealEvent {
+			playerIDs = make([]any, seatCount)
+			for seat, player := range service.players {
+				playerIDs[seat] = player.UserID
+			}
 		}
-		if err := self.Send(service.directory, tableEventCommand, service.tableID, event); err != nil {
-			_ = self.Logger().Error("定海麻将牌桌事件未接纳", "table_id", service.tableID, "revision", event.revision, "error", err.Error())
+		for seat, player := range service.players {
+			if !player.connected() {
+				continue
+			}
+			command, payload := event.wire(service.tableID, seat)
+			if playerIDs != nil {
+				payload["player_ids"] = playerIDs
+			}
+			service.push(self, player, command, payload)
 		}
 	}
 	clear(service.game.events)
@@ -197,71 +131,51 @@ func (service *attackService) handleTrustee(self gsr.CommandContext, seat int, e
 	return service.actionResult(self, true)
 }
 
-func (service *attackService) handleOffline(self gsr.CommandContext, seat int) error {
-	if self.Source() != service.directory || !validSeat(seat) {
-		return runtime.ErrUnknownCommand
+func (service *attackService) handleTick(self gsr.CommandContext) error {
+	now := time.Now()
+	if service.started {
+		service.game.tick(now)
+		service.sendEvents(self)
 	}
-	service.logins[seat] = ""
-	if service.game.end != nil {
-		return nil
+	if service.game.end != nil && !service.scoreFailed && (service.settlement != nil || service.journal.client != nil) {
+		if err := service.settle(self); err != nil {
+			return err
+		}
 	}
-	service.game.setTrustee(seat, true, time.Now())
-	service.sendEvents(self)
+	if service.tableID != "" && !now.Before(service.nextDirectoryCheck) {
+		service.nextDirectoryCheck = now.Add(tableSweepPeriod)
+		return service.reconcileSeats(self, now)
+	}
 	return nil
 }
 
-func (service *attackService) handleRejoin(self gsr.CommandContext, seat int, login string) (tableView, error) {
-	if self.Source() != service.directory || !validSeat(seat) || login == "" {
-		return tableView{}, runtime.ErrUnknownCommand
-	}
-	service.logins[seat] = login
-	if service.game.end == nil {
-		service.game.resumeManualControl(seat, time.Now())
-		service.sendEvents(self)
-	}
-	return service.handleSnapshot(self, seat)
-}
-
-func (service *attackService) handleTick(self gsr.CommandContext) error {
-	service.game.tick(time.Now())
-	service.sendEvents(self)
-	if service.game.end == nil || service.scoreFailed {
-		return nil
-	}
+func (service *attackService) settle(self gsr.ServiceContext) error {
 	if service.settlement == nil {
-		if service.journal.client == nil {
-			return nil
+		var users [seatCount]uint64
+		for seat, player := range service.players {
+			users[seat] = player.UserID
 		}
-		operation, err := newRoundOperation(service.users, service.rules, *service.game.end)
+		operation, err := newRoundOperation(users, service.rules, *service.game.end)
 		if err != nil {
 			service.scoreFailed = true
-			_ = self.Logger().Error("定海麻将终局无法生成结算请求", "error", err.Error())
+			_ = self.Logger().Error("定海麻将终局无法生成结算请求", "table_id", service.tableID, "error", err.Error())
 			return err
 		}
 		service.settlement = &roundSettlement{operation: operation}
 	}
-	service.settlement.advance(self, service.journal)
-	if service.closing && service.settlement.cleared {
-		self.Exit()
+	settlement := service.settlement
+	settlement.advance(self, service.journal)
+	if settlement.receipt == nil || !service.settledAt.IsZero() {
 		return nil
 	}
-	if !service.notified && service.directory != 0 && service.settlement.receipt != nil {
-		if err := self.Send(service.directory, tableSettledCommand, service.tableID, service.settlement.operation.ID, *service.settlement.receipt); err != nil {
-			return err // 邮箱满时保留未通知状态，下一次 Pulse 重试。
+	service.settledAt = time.Now()
+	for seat, player := range service.players {
+		silver := settlement.receipt[seat]
+		if player.connected() && silver.UserID == player.UserID {
+			service.push(self, player, accessagent.DhmjSettlementPushCommand, map[string]any{
+				"table_id": string(service.tableID), "settlement": silver.wire(settlement.operation.ID),
+			})
 		}
-		service.notified = true
-	}
-	return nil
-}
-
-func (service *attackService) handleClose(self gsr.CommandContext) error {
-	if self.Source() != service.directory || service.settlement == nil || service.settlement.receipt == nil {
-		return runtime.ErrUnknownCommand
-	}
-	service.closing = true
-	if service.settlement.cleared {
-		self.Exit()
-		return nil
 	}
 	return nil
 }

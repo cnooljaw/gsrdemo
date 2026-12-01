@@ -2,41 +2,38 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
-	"github.com/cnooljaw/gsrdemo/common/rpc/accessagent"
-	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
-	"github.com/cnooljaw/gsrdemo/common/rpc/settlementread"
 	gametable "github.com/cnooljaw/gsrdemo/common/table"
 )
 
 //rpc:service dhmj public name=directoryName
 const (
-	directoryName                     = "dhmj"
-	joinCommand     runtime.CommandID = 1
-	readyCommand    runtime.CommandID = 2
-	snapshotCommand runtime.CommandID = 3
-	leaveCommand    runtime.CommandID = 4
-)
-
-// 目录内部命令通过本地 ServiceID 校验来源。
-const (
-	tableSettledCommand runtime.CommandID = 11
-	sweepTablesCommand  runtime.CommandID = 12
-	tableEventCommand   runtime.CommandID = 13
+	directoryName                    = "dhmj"
+	resolveCommand runtime.CommandID = 1
+	discardCommand runtime.CommandID = 2
 )
 
 const (
-	maxTables        = 1000
-	minimumBalance   = int64(3000)
-	callTimeout      = 2 * time.Second
-	rejoinGrace      = 30 * time.Second
-	tableSweepPeriod = time.Second
+	checkRouteCommand            runtime.CommandID = 3
+	sealCommand                  runtime.CommandID = 4
+	releaseCommand               runtime.CommandID = 5
+	reconcileReservationsCommand runtime.CommandID = 6
+)
+
+const (
+	maxTables          = 1000
+	minimumBalance     = int64(3000)
+	callTimeout        = 2 * time.Second
+	rejoinGrace        = 30 * time.Second
+	tableSweepPeriod   = time.Second
+	reservationTimeout = 30 * time.Second
 )
 
 var (
@@ -46,480 +43,273 @@ var (
 	errInvalidReply = errors.New("定海麻将收到无效的内部回包")
 )
 
-type tablePlayer struct {
-	uid                   uint64
-	login                 string
-	access                cluster.NodeID
-	agent                 cluster.ServiceName
-	ready                 bool
-	connected             bool
-	offlineTrusteePending bool
+type tableRoute struct {
+	TableID             gametable.ID
+	LoginID, Membership string
+}
+type tableEntry struct {
+	Service runtime.ServiceID
+	Count   int
+	Sealed  bool
+	Pending map[uint64]time.Time // 保存尚未确认入座的预留期限。
 }
 
-func (player tablePlayer) userID() uint64 { return player.uid }
-
-func tableServiceName(id gametable.ID) cluster.ServiceName {
-	return cluster.ServiceName("dhmj-table-" + string(id))
+// tableMember 是牌桌当前成员的身份快照，不携带手牌或共享引用。
+type tableMember struct {
+	UserID              uint64
+	LoginID, Membership string
 }
 
-type table struct {
-	id        gametable.ID
-	players   [seatCount]tablePlayer
-	revision  uint64 // 等待区序号，开局后由牌桌继续递增。
-	service   runtime.ServiceID
-	settledAt time.Time
-}
-
+// directory 负责分配牌桌和预留座位。真实座位由各桌管理。
 type directory struct {
-	tables     map[gametable.ID]*table
-	routes     map[uint64]*table
-	nextTable  uint64
-	dispatcher *gsr.Dispatcher
-	rules      roomRules
-	journal    settlementJournal
-	pulse      runtime.ServiceID
+	routes          map[uint64]tableRoute
+	tables          map[gametable.ID]tableEntry
+	availableTables gametable.AvailableTables
+	rules           roomRules
+	journal         settlementJournal
+	dispatcher      *gsr.Dispatcher
 }
 
 var _ gsr.Service = (*directory)(nil)
 
 func newDirectory(rules roomRules, journal settlementJournal) *directory {
-	d := &directory{tables: make(map[gametable.ID]*table), routes: make(map[uint64]*table), rules: rules, journal: journal}
-	d.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
-		joinCommand: d.handleJoin, readyCommand: d.handleReady,
-		snapshotCommand: d.handleSnapshot, leaveCommand: d.handleLeave,
-		tableSettledCommand: d.handleTableSettled, sweepTablesCommand: d.handleSweepTables,
-		tableEventCommand: d.handleTableEvent,
+	service := &directory{
+		routes:          make(map[uint64]tableRoute),
+		tables:          make(map[gametable.ID]tableEntry),
+		availableTables: gametable.NewAvailableTables(seatCount),
+		journal:         journal,
+		rules:           rules,
+	}
+	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
+		resolveCommand:               service.handleResolve,
+		releaseCommand:               service.handleRelease,
+		checkRouteCommand:            service.handleCheck,
+		sealCommand:                  service.handleSeal,
+		discardCommand:               service.handleDiscard,
+		reconcileReservationsCommand: service.handleReconcileReservations,
 	})
-	return d
+	return service
 }
 
-func (d *directory) OnStart(ctx context.Context, self gsr.ServiceContext) error {
-	id, err := self.CreateService(ctx, &pulseService{target: self.Self(), command: sweepTablesCommand, period: tableSweepPeriod})
-	d.pulse = id
-	return err
+func (service *directory) OnStart(context.Context, gsr.ServiceContext) error {
+	return nil
 }
 
-func (*directory) OnStop(context.Context) error { return nil }
-
-func (d *directory) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
-	return d.dispatcher.Handle(self, cmd, args...)
+func (service *directory) OnStop(context.Context) error {
+	return nil
 }
 
-func (d *directory) handleJoin(self gsr.CommandContext, uid uint64, login, access, agent string) (map[string]any, error) {
-	if uid == 0 || login == "" || access == "" || agent == "" {
+func (service *directory) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
+	if self.Source() == 0 && cmd >= checkRouteCommand && cmd <= reconcileReservationsCommand {
+		return nil, runtime.ErrUnknownCommand
+	}
+	return service.dispatcher.Handle(self, cmd, args...)
+}
+
+func identifier(prefix string) (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return prefix + hex.EncodeToString(b[:]), nil
+}
+
+func validIdentity(value string) bool {
+	if len(value) == 0 || len(value) > 128 {
+		return false
+	}
+	for _, c := range []byte(value) {
+		if c < 33 || c > 126 {
+			return false
+		}
+	}
+	return true
+}
+
+func tableServiceName(id gametable.ID) cluster.ServiceName {
+	return cluster.ServiceName("dhmj-table-" + string(id))
+}
+
+// setTable 在目录回调内一起更新牌桌和派生索引，预留也计入占位数。
+func (service *directory) setTable(tableID gametable.ID, table tableEntry) {
+	if old, exists := service.tables[tableID]; exists {
+		service.availableTables.Remove(tableID, old.Count)
+	}
+	service.tables[tableID] = table
+	if !table.Sealed {
+		service.availableTables.Add(tableID, table.Count)
+	}
+}
+
+func (service *directory) deleteTable(tableID gametable.ID) {
+	if table, exists := service.tables[tableID]; exists {
+		service.availableTables.Remove(tableID, table.Count)
+	}
+	delete(service.tables, tableID)
+}
+
+func (service *directory) handleResolve(self gsr.CommandContext, uid uint64, login string) (map[string]any, error) {
+	if uid == 0 || !validIdentity(login) {
 		return nil, errStaleLogin
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-	value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.LookupCommand, uid)
-	cancel()
+	membership, err := identifier("seat-")
 	if err != nil {
 		return nil, err
 	}
-	location, ok := value.(map[string]any)
-	if !ok || location["login_id"] != login || location["access_node"] != access || location["agent_name"] != agent {
-		return nil, errStaleLogin
-	}
-	return d.joinPlayer(self, uid, login, cluster.NodeID(access), cluster.ServiceName(agent))
-}
-
-func (d *directory) joinPlayer(self gsr.CommandContext, uid uint64, login string, access cluster.NodeID, agent cluster.ServiceName) (map[string]any, error) {
-	table, seat, joined, err := d.seatPlayer(uid, login)
-	if err != nil {
-		return nil, err
-	}
-	player := &table.players[seat]
-	var view *tableView
-	if table.service != 0 {
-		if table.settledAt.IsZero() && (!player.connected || player.login != login) {
-			view, err = table.readView(self, tableRejoinCommand, seat, login)
-			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, runtime.ErrCallTimeout) || errors.Is(err, errInvalidReply) {
-				// 重登可能已换过登录。撤销未确认的操作权限，后续仍可重新进入。
-				player.connected = false
-				player.access, player.agent = "", ""
-				_ = table.sendOfflineTrustee(self, seat)
+	route, exists := service.routes[uid]
+	if !exists {
+		if len(service.routes) >= maxTables*seatCount {
+			return nil, errTableBusy
+		}
+		route.TableID = service.availableTables.Pick()
+		if route.TableID == "" {
+			if len(service.tables) >= maxTables {
+				return nil, errTableBusy
 			}
-		} else {
-			view, err = table.readView(self, tableSnapshotCommand, seat)
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-	player.login, player.access, player.agent = login, access, agent
-	player.connected, player.offlineTrusteePending = true, false
-	if joined {
-		table.pushSeat(self, seat, uid, true, false, uid)
-	}
-	return table.snapshot(seat, view), nil
-}
-
-func (d *directory) seatPlayer(uid uint64, login string) (*table, int, bool, error) {
-	if table := d.routes[uid]; table != nil {
-		d.expireSeats(table, time.Now())
-		if seat, found := gametable.FindSeat(table.players[:], uid, tablePlayer.userID); found {
-			return table, seat, false, nil
-		}
-	}
-	player := tablePlayer{uid: uid, login: login, connected: true}
-	for _, table := range d.tables {
-		if table.service != 0 {
-			continue
-		}
-		if seat, found := gametable.FindSeat(table.players[:], 0, tablePlayer.userID); found {
-			table.players[seat] = player
-			d.routes[uid] = table
-			return table, seat, true, nil
-		}
-	}
-	if len(d.tables) >= maxTables {
-		return nil, -1, false, errTableBusy
-	}
-	d.nextTable++
-	table := &table{id: gametable.ID(fmt.Sprintf("dhmj-%d", d.nextTable))}
-	table.players[0] = player
-	d.tables[table.id], d.routes[uid] = table, table
-	return table, 0, true, nil
-}
-
-func (d *directory) currentSeat(uid uint64, login string) (*table, int, error) {
-	table := d.routes[uid]
-	if table != nil {
-		if seat, found := gametable.FindSeat(table.players[:], uid, tablePlayer.userID); found {
-			player := table.players[seat]
-			if player.login == login && player.connected {
-				return table, seat, nil
+			id, err := identifier("table-")
+			if err != nil {
+				return nil, err
 			}
+			tableID := gametable.ID(id)
+			ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+			tableService, err := self.CreateService(ctx, newAttackService(tableID, service.rules, service.journal))
+			cancel()
+			if err != nil {
+				return nil, err
+			}
+			route.TableID = tableID
+			service.setTable(tableID, tableEntry{Service: tableService})
 		}
 	}
-	return nil, -1, errStaleLogin
+	table := service.tables[route.TableID]
+	if !exists {
+		table.Count++
+	}
+	route.LoginID, route.Membership = login, membership
+	service.routes[uid] = route
+	if table.Pending == nil {
+		table.Pending = make(map[uint64]time.Time)
+	}
+	table.Pending[uid] = time.Now().Add(reservationTimeout)
+	service.setTable(route.TableID, table)
+	return map[string]any{"table_id": string(route.TableID), "service_name": string(tableServiceName(route.TableID)), "membership": membership}, nil
 }
 
-func (d *directory) handleReady(self gsr.CommandContext, uid uint64, login string) (bool, error) {
-	table, seat, err := d.currentSeat(uid, login)
-	if err != nil {
-		return false, err
+func (service *directory) handleCheck(self gsr.CommandContext, uid uint64, login, id, membership string) (bool, error) {
+	tableID := gametable.ID(id)
+	if self.Source() != service.tables[tableID].Service {
+		return false, runtime.ErrUnknownCommand
 	}
-	if table.service != 0 {
-		return false, errTableBusy
+	if service.routes[uid] != (tableRoute{tableID, login, membership}) {
+		return false, nil
 	}
-	if table.players[seat].ready {
+	deadline := service.tables[tableID].Pending[uid]
+	return deadline.IsZero() || time.Now().Before(deadline), nil
+}
+
+func (service *directory) handleSeal(self gsr.CommandContext, id string) error {
+	tableID := gametable.ID(id)
+	table := service.tables[tableID]
+	if self.Source() != table.Service {
+		return runtime.ErrUnknownCommand
+	}
+	table.Sealed = true
+	service.setTable(tableID, table)
+	return nil
+}
+
+// handleRelease 确认旧成员可移除；同桌的新预留尚未 Join 时返回 false，保留原座位供重连。
+func (service *directory) handleRelease(self gsr.CommandContext, uid uint64, login, id, membership string) (bool, error) {
+	tableID := gametable.ID(id)
+	route, exists := service.routes[uid]
+	if !exists || route.TableID != tableID {
 		return true, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-	value, err := self.Cluster().Call(ctx, "settlement", settlementread.ServiceName, settlementread.GetBalanceCommand, uid)
-	cancel()
-	if err != nil {
-		return false, err
+	if self.Source() != service.tables[tableID].Service {
+		return false, runtime.ErrUnknownCommand
 	}
-	wallet, ok := value.(map[string]any)
-	amount, valid := wallet["amount"].(int64)
-	if !ok || !valid || wallet["user_id"] != uid {
-		return false, errInvalidReply
+	if route != (tableRoute{tableID, login, membership}) {
+		return false, nil
 	}
-	if amount < minimumBalance {
-		return false, errFunds
+	delete(service.routes, uid)
+	table := service.tables[tableID]
+	table.Count--
+	delete(table.Pending, uid)
+	if table.Count == 0 {
+		service.deleteTable(tableID)
+	} else {
+		service.setTable(tableID, table)
 	}
-	for i, player := range table.players {
-		if i != seat && !player.ready {
-			table.players[seat].ready = true
-			table.pushSeat(self, seat, uid, true, true, 0)
-			return true, nil
-		}
-	}
-	wall, err := shuffledWall()
-	if err != nil {
-		return false, err
-	}
-	service, err := newAttackService(wall, 0, 0x31)
-	if err != nil {
-		return false, err
-	}
-	service.rules, service.journal = d.rules, d.journal
-	service.tableID, service.directory = table.id, self.Self()
-	// 预留最后一位玩家的准备事件，创建成功后才发布。
-	service.game.revision = table.revision + 1
-	for i, player := range table.players {
-		service.users[i], service.logins[i] = player.uid, player.login
-	}
-	ctx, cancel = context.WithTimeout(context.Background(), callTimeout)
-	defer cancel()
-	id, err := self.CreateService(ctx, service)
-	if err != nil {
-		return false, err
-	}
-	table.players[seat].ready = true
-	table.service = id
-	table.pushSeat(self, seat, uid, true, true, 0)
 	return true, nil
 }
 
-func (d *directory) handleSnapshot(self gsr.CommandContext, uid uint64, login string) (map[string]any, error) {
-	table, seat, err := d.currentSeat(uid, login)
-	if err != nil {
-		return nil, err
-	}
-	if table.service == 0 {
-		return table.snapshot(seat, nil), nil
-	}
-	view, err := table.readView(self, tableSnapshotCommand, seat)
-	if err != nil {
-		return nil, err
-	}
-	return table.snapshot(seat, view), nil
-}
-
-func (table *table) readView(self gsr.ServiceContext, command runtime.CommandID, args ...any) (*tableView, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-	defer cancel()
-	value, err := self.Call(ctx, table.service, command, args...)
-	if err != nil {
-		return nil, err
-	}
-	view, ok := value.(tableView)
-	if !ok {
-		return nil, errInvalidReply
-	}
-	return &view, nil
-}
-
-func (table *table) snapshot(seat int, view *tableView) map[string]any {
-	members := make([]any, 0, seatCount)
-	for i, player := range table.players {
-		if player.uid != 0 {
-			members = append(members, map[string]any{"user_id": player.uid, "seat": int64(i), "ready": player.ready})
+func (service *directory) handleDiscard(_ gsr.CommandContext, id string) error {
+	tableID := gametable.ID(id)
+	service.deleteTable(tableID)
+	for uid, route := range service.routes {
+		if route.TableID == tableID {
+			delete(service.routes, uid)
 		}
 	}
-	reply := map[string]any{"table_id": string(table.id), "service_name": string(tableServiceName(table.id)), "seat": int64(seat), "players": members}
-	if view == nil {
-		reply["phase"] = "waiting"
-		reply["revision"] = table.revision
-		return reply
-	}
-	reply["phase"] = "playing"
-	if view.Finished {
-		reply["phase"] = "finished"
-		reply["round_end"] = view.RoundEnd
-	}
-	if view.Settlement != nil {
-		reply["settlement"] = view.Settlement
-	}
-	reply["hand"] = wireTiles(view.Hand)
-	reply["dealer_seat"], reply["remaining"] = int64(view.Dealer), int64(view.Remaining)
-	reply["active_seat"], reply["turn"], reply["window_id"] = int64(view.Active), view.Turn, view.WindowID
-	reply["revision"] = view.Revision
-	reply["server_ms"], reply["deadline_ms"] = time.Now().UnixMilli(), int64(0)
-	if !view.Deadline.IsZero() {
-		reply["deadline_ms"] = view.Deadline.UnixMilli()
-	}
-	discards, handCounts, trustees := make([]any, seatCount), make([]any, seatCount), make([]any, seatCount)
-	seatTiles := make([]any, seatCount)
-	for seat := range seatCount {
-		discards[seat] = wireTiles(view.Out[seat])
-		handCounts[seat] = int64(view.HandCounts[seat])
-		trustees[seat] = view.Trustees[seat]
-		melds := make([]any, 0, len(view.Melds[seat]))
-		for _, meld := range view.Melds[seat] {
-			melds = append(melds, meld.wire())
-		}
-		seatTiles[seat] = map[string]any{"melds": melds, "flowers": wireTiles(view.Flowers[seat])}
-	}
-	reply["discards"], reply["hand_counts"], reply["trustees"] = discards, handCounts, trustees
-	reply["seat_tiles"] = seatTiles
-	reply["window_tile"] = int64(view.WindowTile)
-	reply["offers"] = wireOffers(view.Offer)
-	reply["operation_phase"], reply["rob_kong"], reply["can_discard"] = view.OperationPhase, view.RobKong, view.CanDiscard
-	reply["self_action"], reply["can_self_win"] = view.SelfAction, view.CanSelfWin
-	reply["concealed_kongs"], reply["added_kongs"] = wireTiles(view.ConcealedKongs), wireTiles(view.AddedKongs)
-	return reply
+	return nil
 }
 
-func (m meld) wire() map[string]any {
-	var kind string
-	switch m.action {
-	case eatRight, eatMiddle, eatLeft:
-		kind = "eat"
-	case pong:
-		kind = "pong"
-	case directKong:
-		kind = "direct_kong"
-	case concealedKong:
-		kind = "concealed_kong"
-	case addedKong:
-		kind = "added_kong"
+func (service *directory) handleReconcileReservations(self gsr.CommandContext, id string, members [seatCount]tableMember) (bool, error) {
+	tableID := gametable.ID(id)
+	if entry, exists := service.tables[tableID]; exists && self.Source() != entry.Service {
+		return false, runtime.ErrUnknownCommand
 	}
-	return map[string]any{"kind": kind, "source_seat": int64(m.source), "tiles": wireTiles(m.tiles)}
-}
-
-func wireTiles(tiles []byte) []any {
-	result := make([]any, len(tiles))
-	for i, tile := range tiles {
-		result[i] = int64(tile)
-	}
-	return result
-}
-
-func (d *directory) handleLeave(self gsr.CommandContext, uid uint64, login string) (bool, error) {
-	table := d.routes[uid]
-	if table == nil {
-		return true, nil
-	}
-	for seat, member := range table.players {
-		if member.uid != uid {
+	seen := make(map[uint64]bool, seatCount)
+	for _, member := range members {
+		if member.UserID == 0 {
 			continue
 		}
-		if member.login != login {
+		if seen[member.UserID] || !validIdentity(member.LoginID) || !validIdentity(member.Membership) {
 			return false, errStaleLogin
 		}
-		if member.offlineTrusteePending {
-			err := table.sendOfflineTrustee(self, seat)
-			return err == nil, err
+		seen[member.UserID] = true
+	}
+	return service.reconcileReservations(tableID, members, time.Now()), nil
+}
+
+func (service *directory) reconcileReservations(tableID gametable.ID, members [seatCount]tableMember, now time.Time) bool {
+	table, exists := service.tables[tableID]
+	if !exists {
+		return false
+	}
+	for uid, deadline := range table.Pending {
+		route := service.routes[uid]
+		if route.TableID != tableID {
+			delete(table.Pending, uid)
+			continue
 		}
-		if !member.connected {
-			return true, nil
+		var current tableMember
+		for _, member := range members {
+			if member.UserID == uid {
+				current = member
+				break
+			}
 		}
-		if table.service != 0 && table.settledAt.IsZero() {
-			table.players[seat].connected = false
-			table.players[seat].access, table.players[seat].agent = "", ""
-			err := table.sendOfflineTrustee(self, seat)
-			return err == nil, err
+		if current.UserID != 0 && current.LoginID == route.LoginID && current.Membership == route.Membership {
+			delete(table.Pending, uid) // 实际入座已发生，Call 的回执是否收到不影响确认。
+			continue
+		}
+		if now.Before(deadline) {
+			continue
+		}
+		if current.UserID != 0 {
+			// 未完成的新登录不能永久挡住原成员的离开，也不能清掉原手牌。
+			service.routes[uid] = tableRoute{tableID, current.LoginID, current.Membership}
 		} else {
-			d.releaseSeat(table, seat)
-			if table.service == 0 {
-				table.pushSeat(self, seat, uid, false, false, 0)
-			}
-			d.closeEmptyTable(self, table)
+			delete(service.routes, uid)
+			table.Count--
 		}
-		return true, nil
+		delete(table.Pending, uid)
 	}
-	return false, errStaleLogin
-}
-
-func (table *table) sendOfflineTrustee(self gsr.CommandContext, seat int) error {
-	err := self.Send(table.service, tableOfflineCommand, seat)
-	table.players[seat].offlineTrusteePending = errors.Is(err, runtime.ErrMailboxFull)
-	if err != nil && !table.players[seat].offlineTrusteePending {
-		_ = self.Logger().Error("定海麻将离线托管未接纳", "table_id", table.id, "seat", seat, "error", err.Error())
+	if table.Count == 0 {
+		service.deleteTable(tableID)
+		return false
 	}
-	if errors.Is(err, runtime.ErrServiceNotFound) || errors.Is(err, runtime.ErrServiceClosed) || errors.Is(err, runtime.ErrServiceStopping) {
-		return nil
-	}
-	return err
-}
-
-func (table *table) pushSeat(self gsr.CommandContext, seat int, uid uint64, joined, ready bool, skipUID uint64) {
-	table.revision++
-	payload := map[string]any{
-		"table_id": string(table.id), "revision": table.revision, "seat": int64(seat),
-		"user_id": uid, "joined": joined, "ready": ready,
-	}
-	for _, player := range table.players {
-		if !player.connected || player.uid == skipUID || player.access == "" || player.agent == "" {
-			continue
-		}
-		if err := self.Cluster().Send(player.access, player.agent, accessagent.DhmjSeatPushCommand, player.login, payload); err != nil {
-			_ = self.Logger().Error("定海麻将座位推送未接纳", "table_id", table.id, "revision", table.revision, "user_id", player.uid, "error", err.Error())
-		}
-	}
-}
-
-func (d *directory) handleTableEvent(self gsr.CommandContext, tableID gametable.ID, event roundEvent) error {
-	table := d.tables[tableID]
-	if table == nil || table.service == 0 || table.service != self.Source() {
-		return runtime.ErrUnknownCommand
-	}
-	var playerIDs []any
-	if event.kind == dealEvent {
-		playerIDs = make([]any, seatCount)
-		for seat, player := range table.players {
-			playerIDs[seat] = player.uid
-		}
-	}
-	for seat, player := range table.players {
-		if !player.connected || player.access == "" || player.agent == "" {
-			continue
-		}
-		command, payload := event.wire(tableID, seat)
-		if playerIDs != nil {
-			payload["player_ids"] = playerIDs
-		}
-		if err := self.Cluster().Send(player.access, player.agent, command, player.login, payload); err != nil {
-			_ = self.Logger().Error("定海麻将牌桌推送未接纳", "table_id", tableID, "revision", event.revision, "user_id", player.uid, "error", err.Error())
-		}
-	}
-	return nil
-}
-
-func (d *directory) handleTableSettled(self gsr.CommandContext, tableID gametable.ID, operationID string, receipt [seatCount]roundSilver) error {
-	table := d.tables[tableID]
-	if table == nil || table.service == 0 || table.service != self.Source() {
-		return runtime.ErrUnknownCommand
-	}
-	if !table.settledAt.IsZero() {
-		return nil
-	}
-	table.settledAt = time.Now()
-	for seat, player := range table.players {
-		if !player.connected || player.access == "" || player.agent == "" || receipt[seat].UserID != player.uid {
-			continue
-		}
-		payload := map[string]any{"table_id": string(tableID), "settlement": receipt[seat].wire(operationID)}
-		if err := self.Cluster().Send(player.access, player.agent, accessagent.DhmjSettlementPushCommand, player.login, payload); err != nil {
-			_ = self.Logger().Error("定海麻将结算推送未接纳", "operation_id", operationID, "user_id", player.uid, "error", err.Error())
-		}
-	}
-	return nil
-}
-
-func (d *directory) handleSweepTables(self gsr.CommandContext) error {
-	if d.pulse == 0 || self.Source() != d.pulse {
-		return runtime.ErrUnknownCommand
-	}
-	now := time.Now()
-	for _, table := range d.tables {
-		if !table.settledAt.IsZero() {
-			d.expireSeats(table, now)
-			d.closeEmptyTable(self, table)
-			continue
-		}
-		for seat, player := range table.players {
-			if player.offlineTrusteePending {
-				_ = table.sendOfflineTrustee(self, seat)
-			}
-		}
-	}
-	return nil
-}
-
-func (d *directory) expireSeats(table *table, now time.Time) {
-	if table.settledAt.IsZero() || now.Before(table.settledAt.Add(rejoinGrace)) {
-		return
-	}
-	for seat, member := range table.players {
-		if member.uid != 0 && !member.connected {
-			d.releaseSeat(table, seat)
-		}
-	}
-}
-
-func (d *directory) releaseSeat(table *table, seat int) {
-	delete(d.routes, table.players[seat].uid)
-	table.players[seat] = tablePlayer{}
-}
-
-// closeEmptyTable 保留未接纳关闭命令的空桌，目录 Pulse 会再次尝试。
-func (d *directory) closeEmptyTable(self gsr.CommandContext, table *table) {
-	if table.players != [seatCount]tablePlayer{} {
-		return
-	}
-	if table.service != 0 {
-		err := self.Send(table.service, tableCloseCommand)
-		if err != nil && !errors.Is(err, runtime.ErrServiceNotFound) && !errors.Is(err, runtime.ErrServiceClosed) &&
-			!errors.Is(err, runtime.ErrServiceStopping) {
-			if !errors.Is(err, runtime.ErrMailboxFull) {
-				_ = self.Logger().Error("定海麻将牌桌关闭未接纳", "table_id", table.id, "error", err.Error())
-			}
-			return
-		}
-	}
-	delete(d.tables, table.id)
+	service.setTable(tableID, table)
+	return true
 }

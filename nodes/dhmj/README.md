@@ -1,9 +1,9 @@
 # Dhmj · 四人定海麻将
 
-客户端使用[公共桌协议](../../docs/PROTOCOL.md#13-公共桌协议)。目录负责随机凑桌、准备和重登，入桌时给 Access 返回桌号和服务名。开局后 Access 直呼本桌 AttackService，牌桌串行处理玩法、校验当前登录。
+Access 先 Call 目录取得牌桌地址，再直接 Call 本桌入座、准备、操作和离桌。客户端使用[公共桌协议](../../docs/PROTOCOL.md#13-公共桌协议)。
 
-- [directory.go](directory.go) 管理座位与登录路由，转发同桌事件。开局接续等待区序号。局中离开保留座位并托管，重登确认解除托管后才更新在线路由。
-- [attackservice.go](attackservice.go) 处理牌桌操作和服务端计时。[turn.go](turn.go) 裁决弃牌响应，[selfaction.go](selfaction.go) 处理自摸与杠，[roundevents.go](roundevents.go) 按接收座位生成事件。
-- [scoring.go](scoring.go) 计算理论付款。[roundsettlement.go](roundsettlement.go) 先保存原请求再调用结算写池，确认后由牌桌通知目录转发本人回执。[settlementjournal.go](settlementjournal.go) 实现 Redis 待结算记录。
+- [directory.go](directory.go) 选桌、创建等待桌、核对和回收入座预留。
+- [tableseats.go](tableseats.go) 管理真实座位、准备与当前登录。[attackservice.go](attackservice.go) 推进对局并按座位向 Agent 发送事件。局中离开转托管，重登更新原座并解除托管。
+- [scoring.go](scoring.go) 计算理论付款。[roundsettlement.go](roundsettlement.go) 先保存原请求再 Call 结算写池，牌桌确认后直接推送个人回执，并保留离线座位供重登。
 
 [麻将设计](../../docs/DESIGN.md#10-定海麻将随机房与局末结算) · [运行方式](../../README.md#定海麻将四人演示)

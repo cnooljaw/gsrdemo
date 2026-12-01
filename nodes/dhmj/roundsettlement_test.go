@@ -111,12 +111,11 @@ func TestRoundSettlementRedisRecovery(t *testing.T) {
 	if err := client.Ping(ctx).Err(); err != nil {
 		t.Fatal(err)
 	}
-	table, err := newAttackService(wallWith(t, nil), 0, 0x31)
-	if err != nil {
-		t.Fatal(err)
-	}
+	table := newAttackService("", defaultRoomRules, journal)
 	table.game.end = &roundEnd{kind: draw, dealer: 0}
-	table.users, table.journal, table.rules = [4]uint64{1, 2, 3, 4}, journal, defaultRoomRules
+	for i := range table.players {
+		table.players[i].UserID = uint64(i + 1)
+	}
 	cfg := gsr.Config{Logging: logging.Config{Directory: t.TempDir()}, Cluster: gsr.ClusterConfig{Nodes: routes}}
 	firstCtx, stopFirst := context.WithCancel(ctx)
 	defer stopFirst()

@@ -9,6 +9,7 @@ import (
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
 	dhmjrpc "github.com/cnooljaw/gsrdemo/common/rpc/dhmj"
+	"github.com/cnooljaw/gsrdemo/common/rpc/dhmjattack"
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -17,7 +18,7 @@ import (
 func TestDhmjComponentLifecycle(t *testing.T) {
 	identity := agentIdentity{UserID: 7, LoginID: "current", AccessNode: "access-01", AgentName: "agent-7"}
 	snapshot := map[string]any{
-		"table_id": "dhmj-1", "service_name": "dhmj-table-dhmj-1", "seat": int64(1), "phase": "playing",
+		"table_id": "dhmj-1", "seat": int64(1), "phase": "playing",
 		"dealer_seat": int64(0), "remaining": int64(0),
 		"players": []any{
 			map[string]any{"user_id": uint64(5), "seat": int64(0)},
@@ -41,19 +42,25 @@ func TestDhmjComponentLifecycle(t *testing.T) {
 		Identity: func() agentIdentity { return identity },
 		Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, cmd runtime.CommandID, args ...any) (any, error) {
 			want := []any{identity.UserID, identity.LoginID}
-			if cmd == dhmjrpc.JoinCommand {
-				want = append(want, string(identity.AccessNode), string(identity.AgentName))
+			destination := cluster.ServiceName("dhmj-table-dhmj-1")
+			if service == dhmjrpc.ServiceName && cmd == dhmjrpc.ResolveCommand {
+				destination = dhmjrpc.ServiceName
+			} else if cmd == dhmjattack.TableJoinCommand {
+				want = append(want, string(identity.AccessNode), string(identity.AgentName), "seat-dhmj")
 			}
-			if node != "dhmj" || service != dhmjrpc.ServiceName || !reflect.DeepEqual(args, want) {
+			if node != "dhmj" || service != destination || !reflect.DeepEqual(args, want) {
 				t.Fatalf("错误麻将路由：%s/%s/%d %v", node, service, cmd, args)
 			}
 			calls = append(calls, cmd)
+			if service == dhmjrpc.ServiceName {
+				return map[string]any{"table_id": "dhmj-1", "service_name": "dhmj-table-dhmj-1", "membership": "seat-dhmj"}, nil
+			}
 			switch cmd {
-			case dhmjrpc.JoinCommand, dhmjrpc.SnapshotCommand:
+			case dhmjattack.TableJoinCommand, dhmjattack.TableSnapshotCommand:
 				return snapshot, nil
-			case dhmjrpc.ReadyCommand:
+			case dhmjattack.TableReadyCommand:
 				return true, nil
-			case dhmjrpc.LeaveCommand:
+			case dhmjattack.TableLeaveCommand:
 				return leaveOK, nil
 			default:
 				t.Fatalf("意外麻将命令：%d", cmd)
@@ -122,22 +129,25 @@ func TestDhmjComponentLifecycle(t *testing.T) {
 	if err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ACTION_ACK) || game.Entered() {
 		t.Fatalf("确认离开后没有清理路由：%v %v", response, err)
 	}
-	if want := []runtime.CommandID{dhmjrpc.JoinCommand, dhmjrpc.ReadyCommand, dhmjrpc.SnapshotCommand, dhmjrpc.LeaveCommand, dhmjrpc.LeaveCommand}; !reflect.DeepEqual(calls, want) {
+	if want := []runtime.CommandID{dhmjrpc.ResolveCommand, dhmjattack.TableJoinCommand, dhmjattack.TableReadyCommand, dhmjattack.TableSnapshotCommand, dhmjattack.TableLeaveCommand, dhmjattack.TableLeaveCommand}; !reflect.DeepEqual(calls, want) {
 		t.Fatalf("麻将调用链错误：%v", calls)
 	}
 }
 
-// TestDhmjUnconfirmedEntryDisconnects 保护进桌超时后按固定目录和原登录清理。
+// TestDhmjUnconfirmedEntryDisconnects 保护进桌超时后按已解析的牌桌地址和原登录清理。
 func TestDhmjUnconfirmedEntryDisconnects(t *testing.T) {
 	calls := 0
 	game := newComDhmj(componentDependencies{
 		Identity: func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "original"} },
 		Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, cmd runtime.CommandID, args ...any) (any, error) {
 			calls++
-			if cmd == dhmjrpc.JoinCommand {
+			if service == dhmjrpc.ServiceName && cmd == dhmjrpc.ResolveCommand {
+				return map[string]any{"table_id": "dhmj-1", "service_name": "dhmj-table-dhmj-1", "membership": "seat-dhmj"}, nil
+			}
+			if service == "dhmj-table-dhmj-1" && cmd == dhmjattack.TableJoinCommand {
 				return nil, runtime.ErrCallTimeout
 			}
-			if node != "dhmj" || service != dhmjrpc.ServiceName || cmd != dhmjrpc.LeaveCommand ||
+			if node != "dhmj" || service != "dhmj-table-dhmj-1" || cmd != dhmjattack.TableLeaveCommand ||
 				!reflect.DeepEqual(args, []any{uint64(7), "original"}) {
 				t.Fatalf("断线没有按原身份清理：%d %v", cmd, args)
 			}
@@ -155,7 +165,7 @@ func TestDhmjUnconfirmedEntryDisconnects(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if calls != 2 || game.Entered() {
+	if calls != 3 || game.Entered() {
 		t.Fatalf("断线清理未收口：calls=%d entered=%v", calls, game.Entered())
 	}
 }
