@@ -407,7 +407,7 @@ Redis 与 MySQL 之间没有跨库事务。恢复依赖 Redis 中已经保存的
 
 ## 10. 定海麻将：随机房与局末结算
 
-[节点目录](../nodes/dhmj/directory.go)管理桌地址和入座预留，复用 [common/table](../common/table/available.go) 的可选桌索引，优先补人数最多的等待桌。创建等待桌时注册本桌服务名。[牌桌](../nodes/dhmj/attackservice.go)从等待阶段起持有四个座位、准备、登录路由和牌局状态。牌桌核对 Online 和入座预留，准备时读钱包，四人准备后封桌发牌。
+[节点目录](../nodes/dhmj/directory.go)管理桌地址和入座预留，通过 [common/table](../common/table/directory.go) 维护可选桌、成员路由和预留期限，优先补人数最多的等待桌。创建等待桌时注册本桌服务名。[牌桌](../nodes/dhmj/attackservice.go)从等待阶段起持有四个座位、准备、登录路由和牌局状态。牌桌核对 Online 和入座预留，准备时读钱包，四人准备后封桌发牌。
 
 [comDhmj](../nodes/access/comdhmj.go)先向目录解析地址，再直呼本桌入座。准备、快照、离桌和玩法动作都使用该地址。Join 结果未知时，Agent 回错并关闭连接，再按已知牌桌地址和当前登录尽力离桌。请求和回包见[定海麻将协议](PROTOCOL.md#16-定海麻将协议)。
 

@@ -43,42 +43,21 @@ var (
 	errInvalidReply = errors.New("定海麻将收到无效的内部回包")
 )
 
-type tableRoute struct {
-	TableID             gametable.ID
-	LoginID, Membership string
-}
-type tableEntry struct {
-	Service runtime.ServiceID
-	Count   int
-	Sealed  bool
-	Pending map[uint64]time.Time // 保存尚未确认入座的预留期限。
-}
-
-// tableMember 是牌桌当前成员的身份快照，不携带手牌或共享引用。
-type tableMember struct {
-	UserID              uint64
-	LoginID, Membership string
-}
-
-// directory 负责分配牌桌和预留座位。真实座位由各桌管理。
+// directory 负责注册牌桌和核对本地消息来源。预留状态由 tables 管理。
 type directory struct {
-	routes          map[uint64]tableRoute
-	tables          map[gametable.ID]tableEntry
-	availableTables gametable.AvailableTables
-	rules           roomRules
-	journal         settlementJournal
-	dispatcher      *gsr.Dispatcher
+	tables     gametable.Directory[runtime.ServiceID]
+	rules      roomRules
+	journal    settlementJournal
+	dispatcher *gsr.Dispatcher
 }
 
 var _ gsr.Service = (*directory)(nil)
 
 func newDirectory(rules roomRules, journal settlementJournal) *directory {
 	service := &directory{
-		routes:          make(map[uint64]tableRoute),
-		tables:          make(map[gametable.ID]tableEntry),
-		availableTables: gametable.NewAvailableTables(seatCount),
-		journal:         journal,
-		rules:           rules,
+		tables:  gametable.NewDirectory[runtime.ServiceID](seatCount),
+		journal: journal,
+		rules:   rules,
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		resolveCommand:               service.handleResolve,
@@ -130,24 +109,6 @@ func tableServiceName(id gametable.ID) cluster.ServiceName {
 	return cluster.ServiceName("dhmj-table-" + string(id))
 }
 
-// setTable 在目录回调内一起更新牌桌和派生索引，预留也计入占位数。
-func (service *directory) setTable(tableID gametable.ID, table tableEntry) {
-	if old, exists := service.tables[tableID]; exists {
-		service.availableTables.Remove(tableID, old.Count)
-	}
-	service.tables[tableID] = table
-	if !table.Sealed {
-		service.availableTables.Add(tableID, table.Count)
-	}
-}
-
-func (service *directory) deleteTable(tableID gametable.ID) {
-	if table, exists := service.tables[tableID]; exists {
-		service.availableTables.Remove(tableID, table.Count)
-	}
-	delete(service.tables, tableID)
-}
-
 func (service *directory) handleResolve(self gsr.CommandContext, uid uint64, login string) (map[string]any, error) {
 	if uid == 0 || !validIdentity(login) {
 		return nil, errStaleLogin
@@ -156,107 +117,69 @@ func (service *directory) handleResolve(self gsr.CommandContext, uid uint64, log
 	if err != nil {
 		return nil, err
 	}
-	route, exists := service.routes[uid]
-	if !exists {
-		if len(service.routes) >= maxTables*seatCount {
+	tableID := service.tables.Pick(uid)
+	if tableID == "" {
+		if service.tables.Len() >= maxTables {
 			return nil, errTableBusy
 		}
-		route.TableID = service.availableTables.Pick()
-		if route.TableID == "" {
-			if len(service.tables) >= maxTables {
-				return nil, errTableBusy
-			}
-			id, err := identifier("table-")
-			if err != nil {
-				return nil, err
-			}
-			tableID := gametable.ID(id)
-			ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-			tableService, err := self.CreateService(ctx, newAttackService(tableID, service.rules, service.journal))
-			cancel()
-			if err != nil {
-				return nil, err
-			}
-			route.TableID = tableID
-			service.setTable(tableID, tableEntry{Service: tableService})
+		id, err := identifier("table-")
+		if err != nil {
+			return nil, err
 		}
+		tableID = gametable.ID(id)
+		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+		tableService, err := self.CreateService(ctx, newAttackService(tableID, service.rules, service.journal))
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		service.tables.Add(tableID, tableService)
 	}
-	table := service.tables[route.TableID]
-	if !exists {
-		table.Count++
+	member := gametable.Member{UserID: uid, LoginID: login, Membership: membership}
+	if !service.tables.Reserve(tableID, member, time.Now().Add(reservationTimeout)) {
+		return nil, errTableBusy
 	}
-	route.LoginID, route.Membership = login, membership
-	service.routes[uid] = route
-	if table.Pending == nil {
-		table.Pending = make(map[uint64]time.Time)
-	}
-	table.Pending[uid] = time.Now().Add(reservationTimeout)
-	service.setTable(route.TableID, table)
-	return map[string]any{"table_id": string(route.TableID), "service_name": string(tableServiceName(route.TableID)), "membership": membership}, nil
+	return map[string]any{"table_id": string(tableID), "service_name": string(tableServiceName(tableID)), "membership": membership}, nil
 }
 
 func (service *directory) handleCheck(self gsr.CommandContext, uid uint64, login, id, membership string) (bool, error) {
 	tableID := gametable.ID(id)
-	if self.Source() != service.tables[tableID].Service {
+	if address, exists := service.tables.Address(tableID); !exists || self.Source() != address {
 		return false, runtime.ErrUnknownCommand
 	}
-	if service.routes[uid] != (tableRoute{tableID, login, membership}) {
-		return false, nil
-	}
-	deadline := service.tables[tableID].Pending[uid]
-	return deadline.IsZero() || time.Now().Before(deadline), nil
+	member := gametable.Member{UserID: uid, LoginID: login, Membership: membership}
+	return service.tables.Check(tableID, member, time.Now()), nil
 }
 
 func (service *directory) handleSeal(self gsr.CommandContext, id string) error {
 	tableID := gametable.ID(id)
-	table := service.tables[tableID]
-	if self.Source() != table.Service {
+	if address, exists := service.tables.Address(tableID); !exists || self.Source() != address {
 		return runtime.ErrUnknownCommand
 	}
-	table.Sealed = true
-	service.setTable(tableID, table)
+	service.tables.SetSealed(tableID, true)
 	return nil
 }
 
-// handleRelease 确认旧成员可移除；同桌的新预留尚未 Join 时返回 false，保留原座位供重连。
 func (service *directory) handleRelease(self gsr.CommandContext, uid uint64, login, id, membership string) (bool, error) {
 	tableID := gametable.ID(id)
-	route, exists := service.routes[uid]
-	if !exists || route.TableID != tableID {
+	if current := service.tables.TableFor(uid); current == "" || current != tableID {
 		return true, nil
 	}
-	if self.Source() != service.tables[tableID].Service {
+	if address, exists := service.tables.Address(tableID); !exists || self.Source() != address {
 		return false, runtime.ErrUnknownCommand
 	}
-	if route != (tableRoute{tableID, login, membership}) {
-		return false, nil
-	}
-	delete(service.routes, uid)
-	table := service.tables[tableID]
-	table.Count--
-	delete(table.Pending, uid)
-	if table.Count == 0 {
-		service.deleteTable(tableID)
-	} else {
-		service.setTable(tableID, table)
-	}
-	return true, nil
+	member := gametable.Member{UserID: uid, LoginID: login, Membership: membership}
+	return service.tables.Release(tableID, member), nil
 }
 
 func (service *directory) handleDiscard(_ gsr.CommandContext, id string) error {
-	tableID := gametable.ID(id)
-	service.deleteTable(tableID)
-	for uid, route := range service.routes {
-		if route.TableID == tableID {
-			delete(service.routes, uid)
-		}
-	}
+	service.tables.Discard(gametable.ID(id))
 	return nil
 }
 
-func (service *directory) handleReconcileReservations(self gsr.CommandContext, id string, members [seatCount]tableMember) (bool, error) {
+func (service *directory) handleReconcileReservations(self gsr.CommandContext, id string, members [seatCount]gametable.Member) (bool, error) {
 	tableID := gametable.ID(id)
-	if entry, exists := service.tables[tableID]; exists && self.Source() != entry.Service {
+	if address, exists := service.tables.Address(tableID); exists && self.Source() != address {
 		return false, runtime.ErrUnknownCommand
 	}
 	seen := make(map[uint64]bool, seatCount)
@@ -269,47 +192,5 @@ func (service *directory) handleReconcileReservations(self gsr.CommandContext, i
 		}
 		seen[member.UserID] = true
 	}
-	return service.reconcileReservations(tableID, members, time.Now()), nil
-}
-
-func (service *directory) reconcileReservations(tableID gametable.ID, members [seatCount]tableMember, now time.Time) bool {
-	table, exists := service.tables[tableID]
-	if !exists {
-		return false
-	}
-	for uid, deadline := range table.Pending {
-		route := service.routes[uid]
-		if route.TableID != tableID {
-			delete(table.Pending, uid)
-			continue
-		}
-		var current tableMember
-		for _, member := range members {
-			if member.UserID == uid {
-				current = member
-				break
-			}
-		}
-		if current.UserID != 0 && current.LoginID == route.LoginID && current.Membership == route.Membership {
-			delete(table.Pending, uid) // 实际入座已发生，Call 的回执是否收到不影响确认。
-			continue
-		}
-		if now.Before(deadline) {
-			continue
-		}
-		if current.UserID != 0 {
-			// 未完成的新登录不能永久挡住原成员的离开，也不能清掉原手牌。
-			service.routes[uid] = tableRoute{tableID, current.LoginID, current.Membership}
-		} else {
-			delete(service.routes, uid)
-			table.Count--
-		}
-		delete(table.Pending, uid)
-	}
-	if table.Count == 0 {
-		service.deleteTable(tableID)
-		return false
-	}
-	service.setTable(tableID, table)
-	return true
+	return service.tables.Reconcile(tableID, members[:], time.Now()), nil
 }

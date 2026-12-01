@@ -10,6 +10,7 @@ import (
 
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/logging"
+	gametable "github.com/cnooljaw/gsrdemo/common/table"
 )
 
 // TestTableSnapshotOwnsWireValues 保护快照公开牌面和本人暗手不引用牌桌状态。
@@ -88,7 +89,7 @@ func TestAttackServicePulsePlaysForTrustee(t *testing.T) {
 	}
 	table.game, table.started = game, true
 	table.game.startPlay(time.Now())
-	table.players[0] = tablePlayer{tableMember: tableMember{UserID: 7, LoginID: "login"}, access: "access-01"}
+	table.players[0] = tablePlayer{Member: gametable.Member{UserID: 7, LoginID: "login"}, access: "access-01"}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	verified := false

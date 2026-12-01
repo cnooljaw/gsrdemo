@@ -15,6 +15,7 @@ import (
 	"github.com/cnooljaw/gsr/runtime"
 	"github.com/cnooljaw/gsrdemo/common/rpc/accessagent"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
+	gametable "github.com/cnooljaw/gsrdemo/common/table"
 )
 
 const testReadOfflineTableCommand runtime.CommandID = 100
@@ -30,14 +31,20 @@ func (table reclaimTable) Handle(self gsr.CommandContext, cmd runtime.CommandID,
 
 func startReclaimTable(ctx context.Context, self gsr.ServiceContext, table *attackService) (runtime.ServiceID, error) {
 	d := newDirectory(defaultRoomRules, settlementJournal{})
-	for _, player := range table.players {
-		d.routes[player.UserID] = tableRoute{table.tableID, player.LoginID, player.Membership}
+	var members [seatCount]gametable.Member
+	for seat, player := range table.players {
+		members[seat] = player.Member
 	}
 	id, err := self.CreateService(ctx, reclaimTable{table})
 	if err != nil {
 		return 0, err
 	}
-	d.setTable(table.tableID, tableEntry{Service: id, Count: seatCount, Sealed: true})
+	d.tables.Add(table.tableID, id)
+	for _, member := range members {
+		d.tables.Reserve(table.tableID, member, time.Now().Add(reservationTimeout))
+	}
+	d.tables.Reconcile(table.tableID, members[:], time.Now())
+	d.tables.SetSealed(table.tableID, true)
 	directoryID, err := self.CreateService(ctx, d)
 	if err != nil {
 		return 0, err
@@ -67,7 +74,7 @@ func TestAllOfflineTableContinuesToRoundEnd(t *testing.T) {
 	attack := newAttackService("original", defaultRoomRules, settlementJournal{})
 	attack.started = true
 	for seat := range attack.players {
-		attack.players[seat] = tablePlayer{tableMember: tableMember{uint64(seat + 1), "old", fmt.Sprintf("seat-%d", seat)}, access: "access-01", agent: "agent"}
+		attack.players[seat] = tablePlayer{Member: gametable.Member{UserID: uint64(seat + 1), LoginID: "old", Membership: fmt.Sprintf("seat-%d", seat)}, access: "access-01", agent: "agent"}
 	}
 	// 下一次摸牌耗尽牌墙，终局必须由离线后的自动出牌触发。
 	attack.game = round{
@@ -143,7 +150,7 @@ func TestSettledTableClosesAfterRejoinAndLeave(t *testing.T) {
 		uid := uint64(seat + 1)
 		users[seat] = uid
 		player := &attack.players[seat]
-		player.tableMember = tableMember{uid, "old", fmt.Sprintf("seat-%d", seat)}
+		player.Member = gametable.Member{UserID: uid, LoginID: "old", Membership: fmt.Sprintf("seat-%d", seat)}
 		if seat == 0 || seat == seatCount-1 {
 			player.access, player.agent = "access-01", "agent"
 			player.LoginID = fmt.Sprintf("current-%d", uid)
@@ -268,7 +275,7 @@ func TestSettledTableClosesAfterRejoinAndLeave(t *testing.T) {
 func TestDisconnectedSeatExpiryStartsAtReceipt(t *testing.T) {
 	service := &attackService{started: true, game: round{end: &roundEnd{kind: draw}}}
 	now := time.Now()
-	player := tablePlayer{tableMember: tableMember{UserID: 1}}
+	player := tablePlayer{Member: gametable.Member{UserID: 1}}
 	if service.seatExpired(player, now.Add(time.Hour)) {
 		t.Fatal("终局尚未结算就回收了离线座位")
 	}

@@ -16,7 +16,7 @@ import (
 var errSeatExpired = runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.seat_expired", "离线座位已回收，请重新入桌")
 
 type tablePlayer struct {
-	tableMember
+	gametable.Member
 	access cluster.NodeID
 	agent  cluster.ServiceName
 	ready  bool
@@ -75,7 +75,7 @@ func (service *attackService) handleJoin(self gsr.CommandContext, uid uint64, lo
 		}
 	}
 	player := &service.players[seat]
-	member := tableMember{UserID: uid, LoginID: login, Membership: membership}
+	member := gametable.Member{UserID: uid, LoginID: login, Membership: membership}
 	if rejoin && service.seatExpired(*player, time.Now()) {
 		released, err := service.releaseSeat(self, seat, member)
 		if err != nil {
@@ -87,7 +87,7 @@ func (service *attackService) handleJoin(self gsr.CommandContext, uid uint64, lo
 		return nil, errSeatExpired
 	}
 	resume := rejoin && (!player.connected() || player.LoginID != login)
-	player.tableMember, player.access, player.agent = member, cluster.NodeID(access), cluster.ServiceName(agent)
+	player.Member, player.access, player.agent = member, cluster.NodeID(access), cluster.ServiceName(agent)
 	if !rejoin {
 		service.pushSeat(self, seat, uid, true, false, uid)
 	} else if resume && service.started && service.game.end == nil {
@@ -178,7 +178,7 @@ func (service *attackService) handleLeave(self gsr.CommandContext, uid uint64, l
 		player.ready = false
 	}
 	if !service.started || !service.settledAt.IsZero() {
-		_, err := service.releaseSeat(self, seat, player.tableMember)
+		_, err := service.releaseSeat(self, seat, player.Member)
 		return err == nil, err
 	}
 	if service.game.end == nil {
@@ -193,7 +193,7 @@ func (service *attackService) seatExpired(player tablePlayer, now time.Time) boo
 }
 
 // releaseSeat 以成员身份核对目录，避免旧登录释放新登录预留的座位。
-func (service *attackService) releaseSeat(self gsr.ServiceContext, seat int, member tableMember) (bool, error) {
+func (service *attackService) releaseSeat(self gsr.ServiceContext, seat int, member gametable.Member) (bool, error) {
 	value, err := service.callDirectory(self, releaseCommand, member.UserID, member.LoginID, string(service.tableID), member.Membership)
 	if err != nil {
 		return false, err
@@ -214,7 +214,7 @@ func (service *attackService) releaseSeat(self gsr.ServiceContext, seat int, mem
 func (service *attackService) reclaimSeats(self gsr.ServiceContext, now time.Time) error {
 	for seat, player := range service.players {
 		if player.UserID != 0 && !player.connected() && (!service.started || service.seatExpired(player, now)) {
-			if _, err := service.releaseSeat(self, seat, player.tableMember); err != nil {
+			if _, err := service.releaseSeat(self, seat, player.Member); err != nil {
 				return err
 			}
 		}
@@ -226,9 +226,9 @@ func (service *attackService) reconcileSeats(self gsr.ServiceContext, now time.T
 	if err := service.reclaimSeats(self, now); err != nil {
 		return err
 	}
-	var members [seatCount]tableMember
+	var members [seatCount]gametable.Member
 	for seat, player := range service.players {
-		members[seat] = player.tableMember
+		members[seat] = player.Member
 	}
 	value, err := service.callDirectory(self, reconcileReservationsCommand, string(service.tableID), members)
 	if err != nil {
@@ -238,7 +238,7 @@ func (service *attackService) reconcileSeats(self gsr.ServiceContext, now time.T
 	if !ok {
 		return errInvalidReply
 	}
-	if !live && members == ([seatCount]tableMember{}) && (service.settlement == nil || service.settlement.cleared) {
+	if !live && members == ([seatCount]gametable.Member{}) && (service.settlement == nil || service.settlement.cleared) {
 		self.Exit()
 	}
 	return nil
