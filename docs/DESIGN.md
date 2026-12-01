@@ -198,11 +198,11 @@ MoleService 的 `handleSettlementReceipt → accounting.applyReceipt` 更新较�
 
 ### 6.1 凑桌、规则与可见性
 
-[LandlordService](../nodes/landlord/landlordservice.go) 只管理桌预留、人数和用户路由。目录使用 [common/table 的选桌索引](../common/table/available.go)，占位人数包含有效预留；优先补两人桌、再补一人桌，空闲桌最后选择，同占位数任选。封桌、满桌不参与补位；预留、释放、封桌/解封和到期核对均在同一目录回调更新索引，删除桌时一起清理。客户端不指定桌号。每桌一个 [AttackService](../nodes/landlord/attackservice.go)，具名组合私有 `attackGame` 和 `roundSettlement`，由本桌串行修改，不增加规则 Service 或共享游戏基类。
+[LandlordService](../nodes/landlord/landlordservice.go) 只管理桌预留、人数和用户路由。目录与麻将共用 [common/table](../common/table/directory.go)，占位人数包含有效预留；优先补两人桌、再补一人桌，空闲桌最后选择，同占位数任选。封桌和满桌不参与补位。无人叫地主回到等待阶段后，释放座位会把本桌重新放进选桌索引。正常结算后的桌继续封闭，离席玩家的座位照常回收。目录在同一回调内更新占位与索引。客户端不指定桌号。每桌一个 [AttackService](../nodes/landlord/attackservice.go)，具名组合私有 `attackGame` 和 `roundSettlement`，由本桌串行修改，不增加规则 Service 或共享游戏基类。
 
 目录和牌桌分别整体生成 `landlord`、`landlordattack` 契约，节点内协作仍引用源常量。恢复实例复用牌桌实现，但不注册远程名称；私有 `landlordPulse` 的计时命令不生成共享契约。牌桌 Tick 即使有共享编号，也继续拒绝远程来源。
 
-Resolve 返回 `table_id`、`service_name` 和本次进入的 Membership，预留固定有效 30 秒；再次 Resolve 更新当前预留和期限，不重复增加人数。目录在每桌 `Pending` 中只存最多三份期限，真实成员仍由牌桌拥有。Join 核对 Online、当前 Membership 及期限，过期预留不能用于迟到 Join。
+Resolve 返回 `table_id`、`service_name` 和本次进入的 Membership，预留固定有效 30 秒；再次 Resolve 更新当前预留和期限，不重复增加人数。目录只为尚未确认入座的成员保存期限，真实成员仍由牌桌拥有。Join 核对 Online、当前 Membership 及期限，过期预留不能用于迟到 Join。
 
 牌桌由 Pulse 唤醒后，通过本地 `reconcileReservationsCommand` 报送三人的身份值快照。实际成员与当前预留一致时，目录解除期限，即使 Call 回执丢失也仍生效。到期且未入座时条件释放。新登录未完成且到期时，目录恢复实际成员的原路由，保留原手牌和待结算身份。目录只检查当前桌的待预留，不反向 Call 牌桌。恢复服务不参与入座预留核对。
 

@@ -16,22 +16,28 @@ import (
 	"github.com/cnooljaw/gsrdemo/common/table"
 )
 
-// reservationDirectoryProbe 只在 owner 回调内推进预留期限，避免测试等待三十秒或跨 Service 改状态。
-type reservationDirectoryProbe struct{ *landlordService }
+// reservationDirectoryProbe 只在目录回调内缩短尚未确认的预留期限。
+type reservationDirectoryProbe struct {
+	*landlordService
+	members []table.Member
+}
 
 var _ gsr.Service = (*reservationDirectoryProbe)(nil)
 
 func (probe *reservationDirectoryProbe) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
 	if cmd == 98 || cmd == 99 {
 		id := table.ID(args[0].(string))
-		table, exists := probe.tables[id]
-		if cmd == 99 {
-			for uid := range table.Pending {
-				table.Pending[uid] = time.Now().Add(-time.Second)
+		_, exists := probe.tables.Address(id)
+		now := time.Now()
+		confirmed := int64(0)
+		for _, member := range probe.members {
+			if probe.tables.Check(id, member, now.Add(reservationTimeout)) {
+				confirmed++
+			} else if cmd == 99 && probe.tables.TableFor(member.UserID) == id {
+				probe.tables.Reserve(id, member, now.Add(-time.Second))
 			}
-			return nil, nil
 		}
-		return map[string]any{"exists": exists, "count": int64(table.Count), "pending": int64(len(table.Pending))}, nil
+		return map[string]any{"exists": exists, "confirmed": confirmed}, nil
 	}
 	return probe.landlordService.Handle(self, cmd, args...)
 }
@@ -63,7 +69,8 @@ func startReservationTable(t *testing.T, users int, login string, delay time.Dur
 	t.Helper()
 	const room = "reservation-table"
 	directory := newLandlordService(landlordJournal{}, "settlement")
-	directory.setTable(room, landlordTable{})
+	directory.tables.Add(room, 0)
+	probe := &reservationDirectoryProbe{landlordService: directory}
 	memberships := make(map[uint64]string)
 	for uid := uint64(1); uid <= uint64(users); uid++ {
 		route, err := directory.handleResolve(nil, uid, login)
@@ -71,12 +78,13 @@ func startReservationTable(t *testing.T, users int, login string, delay time.Dur
 			t.Fatal(err)
 		}
 		memberships[uid] = route["membership"].(string)
+		probe.members = append(probe.members, table.Member{UserID: uid, LoginID: login, Membership: memberships[uid]})
 	}
 	joined := make(chan struct{})
 	table := &reservationTableProbe{attackService: newAttackService(room, landlordJournal{}, nil, "settlement"), joinDelay: delay, joined: joined}
 	routes := make(map[cluster.NodeID]string)
 	startLandlordTestNode(t, routes, "online", map[string]gsr.Service{onlinerpc.ServiceName: &landlordTestBackend{logins: map[uint64]string{}}})
-	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: &reservationDirectoryProbe{directory}, room: table})
+	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: probe, room: table})
 	return routes, room, memberships, joined
 }
 
@@ -116,7 +124,7 @@ func TestUnjoinedReservationReclaimsLiveTable(t *testing.T) {
 				time.Sleep(20 * time.Millisecond)
 			}
 			view := landlordTestValue(t, routes, "landlord", landlordrpc.ServiceName, 98, room).(map[string]any)
-			if view["exists"] != false || view["count"] != int64(0) {
+			if view["exists"] != false || view["confirmed"] != int64(0) {
 				t.Fatal("空桌退出却残留目录预留")
 			}
 			landlordTestValue(t, routes, "landlord", landlordrpc.ServiceName, landlordrpc.ResolveCommand, uint64(4), "login")
@@ -148,7 +156,7 @@ func TestTimedOutJoinKeepsActualMember(t *testing.T) {
 		t.Fatal("Call 超时后的真实成员被删除")
 	}
 	directory := landlordTestValue(t, routes, "landlord", landlordrpc.ServiceName, 98, room).(map[string]any)
-	if directory["count"] != int64(1) || directory["pending"] != int64(0) {
+	if directory["exists"] != true || directory["confirmed"] != int64(1) {
 		t.Fatal("实际入座没有解除预留期限")
 	}
 }

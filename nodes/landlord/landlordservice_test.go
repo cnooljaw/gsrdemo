@@ -7,121 +7,85 @@ import (
 	"github.com/cnooljaw/gsrdemo/common/table"
 )
 
-// TestLandlordFillsAvailableTables 保护优先填满可入座桌、跳过封桌及重登保留原桌的凑桌规则。
+func seedLandlordTable(t testing.TB, service *landlordService, id table.ID, firstUID uint64, count int) {
+	t.Helper()
+	service.tables.Add(id, 0)
+	now := time.Now()
+	members := make([]table.Member, 0, count)
+	for offset := range count {
+		member := table.Member{UserID: firstUID + uint64(offset), LoginID: "login", Membership: "member"}
+		if !service.tables.Reserve(id, member, now.Add(reservationTimeout)) {
+			t.Fatalf("无法给 %s 预留测试座位：%d", id, member.UserID)
+		}
+		members = append(members, member)
+	}
+	if count != 0 {
+		service.tables.Reconcile(id, members, now)
+	}
+}
+
+// TestLandlordFillsAvailableTables 保护优先填满可入座桌、跳过封桌及重登保留原桌。
 func TestLandlordFillsAvailableTables(t *testing.T) {
 	service := newLandlordService(landlordJournal{}, "settlement")
-	for id, entry := range map[table.ID]landlordTable{
-		"one":    {Count: 1},
-		"two":    {Count: 2},
-		"sealed": {Count: 2, Sealed: true},
-		"full":   {Count: 3},
-	} {
-		service.setTable(id, entry)
-	}
-	// 所有请求均应复用已有桌，不需要创建 Service 或启动 Runtime。
+	seedLandlordTable(t, service, "one", 10, 1)
+	seedLandlordTable(t, service, "two", 20, 2)
+	seedLandlordTable(t, service, "sealed", 30, 2)
+	seedLandlordTable(t, service, "full", 40, 3)
+	service.tables.SetSealed("sealed", true)
+
 	route, err := service.handleResolve(nil, 1, "first-login")
-	if err != nil || route["table_id"] != "two" || route["service_name"] != "landlord-two" || service.tables["two"].Count != 3 {
-		t.Fatalf("没有优先填满两人桌: route=%v err=%v", route, err)
+	if err != nil || route["table_id"] != "two" || route["service_name"] != "landlord-two" {
+		t.Fatalf("没有优先填满两人桌：%v %v", route, err)
 	}
 	membership := route["membership"].(string)
 	rejoined, err := service.handleResolve(nil, 1, "new-login")
-	if err != nil || rejoined["table_id"] != "two" || rejoined["membership"] == membership || service.tables["two"].Count != 3 {
-		t.Fatalf("重登没有保留原桌或重复占座: route=%v err=%v", rejoined, err)
+	if err != nil || rejoined["table_id"] != "two" || rejoined["membership"] == membership {
+		t.Fatalf("重登没有更新原桌预留：%v %v", rejoined, err)
 	}
 	if released, err := service.handleRelease(nil, 1, "first-login", "two", membership, true); err != nil || released {
-		t.Fatalf("旧成员被允许移除: %v %v", released, err)
-	}
-	if service.tables["two"].Count != 3 || service.routes[1].LoginID != "new-login" {
-		t.Fatal("旧预留释放了新登录的座位")
+		t.Fatalf("旧成员被允许移除：%v %v", released, err)
 	}
 	next, err := service.handleResolve(nil, 2, "another-login")
 	if err != nil || next["table_id"] != "one" {
-		t.Fatalf("新成员没有跳过满桌和封桌: route=%v err=%v", next, err)
+		t.Fatalf("新成员没有跳过满桌和封桌：%v %v", next, err)
 	}
 }
 
-// TestLandlordReleaseIsIdempotent 保护目录已释放后的重试不重复减人数，用户转到其他桌也不受旧清理影响。
+// TestLandlordReleaseIsIdempotent 保护重复释放及旧桌清理不影响原桌和新桌的其他成员。
 func TestLandlordReleaseIsIdempotent(t *testing.T) {
 	service := newLandlordService(landlordJournal{}, "settlement")
-	service.routes[1] = landlordRoute{"table", "login", "member"}
-	service.setTable("table", landlordTable{Count: 2})
+	seedLandlordTable(t, service, "table", 1, 2)
 	for range 2 {
-		if released, err := service.handleRelease(nil, 1, "login", "table", "member", true); err != nil || !released {
-			t.Fatalf("release: %v %v", released, err)
-		}
-		if service.tables["table"].Count != 1 {
-			t.Fatal("重复释放改变了其他成员人数")
+		released, err := service.handleRelease(nil, 1, "login", "table", "member", true)
+		if err != nil || !released || service.tables.TableFor(1) != "" || service.tables.TableFor(2) != "table" {
+			t.Fatalf("重复释放影响了同桌成员：%v %v", released, err)
 		}
 	}
-	service.routes[1] = landlordRoute{"another-table", "new-login", "new-member"}
-	if released, err := service.handleRelease(nil, 1, "login", "table", "member", false); err != nil || !released || service.routes[1].TableID != "another-table" {
-		t.Fatal("旧桌回收影响了其他桌的新成员")
+	seedLandlordTable(t, service, "another-table", 1, 1)
+	released, err := service.handleRelease(nil, 1, "login", "table", "member", false)
+	if err != nil || !released || service.tables.TableFor(1) != "another-table" {
+		t.Fatal("旧桌回收影响了其他桌的成员")
 	}
 }
 
-// TestLandlordAvailabilityTransitions 保护封桌不参与补位、解封后可补满、释放和预留到期后重新补位，删除桌不残留索引。
-func TestLandlordAvailabilityTransitions(t *testing.T) {
+// TestLandlordWaitingReleaseReopensTable 保护回到等待阶段后释放座位才恢复补位。
+func TestLandlordWaitingReleaseReopensTable(t *testing.T) {
 	service := newLandlordService(landlordJournal{}, "settlement")
-	service.setTable("table", landlordTable{})
-	reserve := func(uid uint64) map[string]any {
-		t.Helper()
-		route, err := service.handleResolve(nil, uid, "login")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return route
-	}
-	first := reserve(1)
+	seedLandlordTable(t, service, "table", 1, 3)
 	if err := service.handleSeal(nil, "table", true); err != nil {
 		t.Fatal(err)
 	}
-	if name := service.availableTables.Pick(); name != "" {
-		t.Fatal("封桌仍可被选中", name)
+	if released, err := service.handleRelease(nil, 1, "login", "table", "member", false); err != nil || !released || service.tables.Pick(4) != "" {
+		t.Fatalf("已结束的牌桌释放座位后意外开放补位：%v %v", released, err)
 	}
-	if err := service.handleSeal(nil, "table", false); err != nil {
-		t.Fatal(err)
+	if released, err := service.handleRelease(nil, 2, "login", "table", "member", true); err != nil || !released || service.tables.Pick(4) != "table" {
+		t.Fatalf("等待桌释放座位后未开放补位：%v %v", released, err)
 	}
-	reserve(2)
-	reserve(3)
-	if name := service.availableTables.Pick(); name != "" {
-		t.Fatal("满桌仍可被选中", name)
+	route, err := service.handleResolve(nil, 4, "login")
+	if err != nil || route["table_id"] != "table" {
+		t.Fatalf("开放补位后没能分配到原桌：%v %v", route, err)
 	}
-	if released, err := service.handleRelease(nil, 1, "login", "table", first["membership"].(string), true); err != nil || !released {
-		t.Fatal(err)
-	}
-	if name := service.availableTables.Pick(); name != "table" {
-		t.Fatal("释放后未重新补位", name)
-	}
-	if err := service.handleSeal(nil, "table", true); err != nil {
-		t.Fatal(err)
-	}
-	// 只让第二名用户的预留过期，第三名用户的预留仍有效；到期不能意外解除封桌。
-	service.tables["table"].Pending[2] = time.Now().Add(-time.Second)
-	if !service.reconcileReservations("table", [3]landlordMember{}, time.Now()) {
-		t.Fatal("误删仍有有效预留的桌")
-	}
-	if service.tables["table"].Count != 1 || service.availableTables.Pick() != "" {
-		t.Fatal("到期后没有更新补位人数")
-	}
-	if err := service.handleSeal(nil, "table", false); err != nil {
-		t.Fatal(err)
-	}
-	if service.availableTables.Pick() != "table" {
-		t.Fatal("解封后未恢复补位")
-	}
-	reserve(4)
-	if service.tables["table"].Count != 2 {
-		t.Fatal("没有复用释放的预留")
-	}
-	if err := service.handleDiscard(nil, "table"); err != nil {
-		t.Fatal(err)
-	}
-	if service.availableTables.Pick() != "" || len(service.routes) != 0 {
-		t.Fatal("删除桌后残留可加入索引或路由")
-	}
-	service.setTable("expired", landlordTable{})
-	reserve(5)
-	if service.reconcileReservations("expired", [3]landlordMember{}, time.Now().Add(31*time.Second)) || service.availableTables.Pick() != "" {
-		t.Fatal("到期空桌没有清理索引")
+	if err := service.handleDiscard(nil, "table"); err != nil || service.tables.Pick(4) != "" || service.tables.TableFor(3) != "" {
+		t.Fatalf("Discard 后残留成员路由或可选桌：%v", err)
 	}
 }

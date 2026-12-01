@@ -144,9 +144,9 @@ func (service *attackService) handleTick(self gsr.CommandContext) error {
 // reconcileReservations 上报值类型身份快照；目录不反向 Call 本桌，避免相互等待。
 func (service *attackService) reconcileReservations(self gsr.ServiceContext) (bool, error) {
 	defer func() { service.reservationCheckAt = time.Now().Add(reservationCheckInterval) }()
-	var members [3]landlordMember
+	var members [3]table.Member
 	for seat, player := range service.game.Players {
-		members[seat] = landlordMember{player.UserID, player.LoginID, player.Membership}
+		members[seat] = table.Member{UserID: player.UserID, LoginID: player.LoginID, Membership: player.Membership}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()

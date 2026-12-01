@@ -13,9 +13,9 @@ func BenchmarkLandlordResolveFullTables(b *testing.B) {
 		b.Run(fmt.Sprintf("tables=%d", count), func(b *testing.B) {
 			service := newLandlordService(landlordJournal{}, "settlement")
 			for index := 0; index < count; index++ {
-				service.setTable(table.ID(fmt.Sprintf("full-%d", index)), landlordTable{Count: 3})
+				seedLandlordTable(b, service, table.ID(fmt.Sprintf("full-%d", index)), uint64(2+index*3), 3)
 			}
-			service.setTable("available", landlordTable{Count: 2})
+			seedLandlordTable(b, service, "available", uint64(2+count*3), 2)
 			b.ReportAllocs()
 			b.ResetTimer()
 			for iteration := 0; iteration < b.N; iteration++ {

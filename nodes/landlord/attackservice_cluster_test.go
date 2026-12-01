@@ -17,6 +17,7 @@ import (
 	"github.com/cnooljaw/gsrdemo/common/rpc/landlordattack"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 	"github.com/cnooljaw/gsrdemo/common/rpc/settlementread"
+	gametable "github.com/cnooljaw/gsrdemo/common/table"
 )
 
 type landlordTestMain struct {
@@ -433,7 +434,7 @@ func TestReclaimedMembersPushEvents(t *testing.T) {
 				table.game.detach(seat)
 				if scenario.newReservation {
 					uid := table.game.Players[seat].UserID
-					directory.routes[uid] = landlordRoute{table.game.tableID, "new-login", "new-membership"}
+					directory.tables.Reserve(table.game.tableID, gametable.Member{UserID: uid, LoginID: "new-login", Membership: "new-membership"}, time.Now().Add(reservationTimeout))
 				}
 			}
 			routes := map[cluster.NodeID]string{}
