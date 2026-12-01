@@ -12,16 +12,17 @@ import (
 	gametable "github.com/cnooljaw/gsrdemo/common/table"
 )
 
-// 斗地主目录使用固定逻辑名称，全部命令由该 Service 统一维护。
-//
 //rpc:service landlord public name=landlordName
 const (
-	landlordName                                   = "landlord"
-	resolveCommand               runtime.CommandID = 1
+	landlordName                     = "landlord"
+	resolveCommand runtime.CommandID = 1
+	discardCommand runtime.CommandID = 5
+)
+
+const (
 	releaseCommand               runtime.CommandID = 2
 	checkRouteCommand            runtime.CommandID = 3
 	sealCommand                  runtime.CommandID = 4
-	discardCommand               runtime.CommandID = 5
 	reconcileReservationsCommand runtime.CommandID = 6
 )
 
@@ -74,6 +75,12 @@ func (service *landlordService) OnStop(context.Context) error {
 }
 
 func (service *landlordService) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
+	if self.Source() == 0 {
+		switch cmd {
+		case checkRouteCommand, sealCommand, releaseCommand, reconcileReservationsCommand:
+			return nil, runtime.ErrUnknownCommand
+		}
+	}
 	return service.dispatcher.Handle(self, cmd, args...)
 }
 
@@ -134,23 +141,44 @@ func (service *landlordService) handleResolve(self gsr.CommandContext, uid uint6
 	return map[string]any{"table_id": string(tableID), "service_name": string(tableServiceName(tableID)), "membership": membership}, nil
 }
 
-func (service *landlordService) handleCheck(_ gsr.CommandContext, uid uint64, login, id, membership string) (bool, error) {
-	member := gametable.Member{UserID: uid, LoginID: login, Membership: membership}
-	return service.tables.Check(gametable.ID(id), member, time.Now()), nil
+// checkTableSource 校验本地消息。目录已移除桌时，调用方仍可确认这次操作无须再处理。
+func (service *landlordService) checkTableSource(self gsr.CommandContext, tableID gametable.ID) (bool, error) {
+	address, exists := service.tables.Address(tableID)
+	if exists && self.Source() != address {
+		return false, runtime.ErrUnknownCommand
+	}
+	return exists, nil
 }
 
-func (service *landlordService) handleSeal(_ gsr.CommandContext, id string, sealed bool) error {
+func (service *landlordService) handleCheck(self gsr.CommandContext, uid uint64, login, id, membership string) (bool, error) {
 	tableID := gametable.ID(id)
-	if _, exists := service.tables.Address(tableID); !exists {
+	if exists, err := service.checkTableSource(self, tableID); !exists || err != nil {
+		return false, err
+	}
+	member := gametable.Member{UserID: uid, LoginID: login, Membership: membership}
+	return service.tables.Check(tableID, member, time.Now()), nil
+}
+
+func (service *landlordService) handleSeal(self gsr.CommandContext, id string, sealed bool) error {
+	tableID := gametable.ID(id)
+	exists, err := service.checkTableSource(self, tableID)
+	if err != nil {
+		return err
+	}
+	if !exists {
 		return errLandlordStale
 	}
 	service.tables.SetSealed(tableID, sealed)
 	return nil
 }
 
-func (service *landlordService) handleRelease(_ gsr.CommandContext, uid uint64, login, id, membership string, waiting bool) (bool, error) {
+func (service *landlordService) handleRelease(self gsr.CommandContext, uid uint64, login, id, membership string, waiting bool) (bool, error) {
 	tableID := gametable.ID(id)
-	if current := service.tables.TableFor(uid); current == "" || current != tableID {
+	exists, err := service.checkTableSource(self, tableID)
+	if err != nil {
+		return false, err
+	}
+	if !exists || service.tables.TableFor(uid) != tableID {
 		return true, nil
 	}
 	member := gametable.Member{UserID: uid, LoginID: login, Membership: membership}
@@ -167,8 +195,9 @@ func (service *landlordService) handleDiscard(_ gsr.CommandContext, id string) e
 }
 
 func (service *landlordService) handleReconcileReservations(self gsr.CommandContext, id string, members [3]gametable.Member) (bool, error) {
-	if self.Source() == 0 {
-		return false, runtime.ErrUnknownCommand
+	tableID := gametable.ID(id)
+	if _, err := service.checkTableSource(self, tableID); err != nil {
+		return false, err
 	}
 	if !validIdentity(id) {
 		return false, errLandlordInput
@@ -183,7 +212,7 @@ func (service *landlordService) handleReconcileReservations(self gsr.CommandCont
 		}
 		seen[member.UserID] = true
 	}
-	return service.tables.Reconcile(gametable.ID(id), members[:], time.Now()), nil
+	return service.tables.Reconcile(tableID, members[:], time.Now()), nil
 }
 
 func remote(self gsr.ServiceContext, node, name string, command runtime.CommandID, args ...any) (any, error) {

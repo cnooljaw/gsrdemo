@@ -26,7 +26,7 @@ func BenchmarkLandlordResolveFullTables(b *testing.B) {
 				if route["table_id"] != "available" {
 					b.Fatal("没有补可加入桌")
 				}
-				released, err := service.handleRelease(nil, 1, "login", "available", route["membership"].(string), true)
+				released, err := service.handleRelease(&tableCleanupContext{}, 1, "login", "available", route["membership"].(string), true)
 				if err != nil || !released {
 					b.Fatal(err)
 				}

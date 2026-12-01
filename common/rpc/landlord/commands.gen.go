@@ -6,10 +6,6 @@ package landlord
 const ServiceName = "landlord"
 
 const (
-	ResolveCommand               = 1
-	ReleaseCommand               = 2
-	CheckRouteCommand            = 3
-	SealCommand                  = 4
-	DiscardCommand               = 5
-	ReconcileReservationsCommand = 6
+	ResolveCommand = 1
+	DiscardCommand = 5
 )

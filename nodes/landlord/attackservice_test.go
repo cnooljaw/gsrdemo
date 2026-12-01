@@ -46,7 +46,7 @@ func (self *tableCleanupContext) CallName(_ context.Context, name cluster.Servic
 		}
 		return self.directory.Handle(self, command, args...)
 	}
-	if command != landlordrpc.ReleaseCommand {
+	if command != releaseCommand {
 		return nil, runtime.ErrUnknownCommand
 	}
 	self.releaseCalls++
@@ -72,23 +72,8 @@ func occupiedLandlordTable() (*attackService, *landlordService) {
 // directoryForLandlordTables 为直接创建的牌桌配套真实目录，不用通用后端冒充目录命令。
 func directoryForLandlordTables(tables ...*attackService) *landlordService {
 	directory := newLandlordService(landlordJournal{}, "settlement")
-	for _, service := range tables {
-		id := service.game.tableID
-		directory.tables.Add(id, 0)
-		members := make([]table.Member, 0, len(service.game.Players))
-		now := time.Now()
-		for _, player := range service.game.Players {
-			if player.UserID == 0 {
-				continue
-			}
-			member := table.Member{UserID: player.UserID, LoginID: player.LoginID, Membership: player.Membership}
-			directory.tables.Reserve(id, member, now.Add(reservationTimeout))
-			members = append(members, member)
-		}
-		if len(members) != 0 {
-			directory.tables.Reconcile(id, members, now)
-		}
-		directory.tables.SetSealed(id, service.game.Phase != "waiting")
+	for _, seed := range landlordTableSeeds(tables...) {
+		seed.register(directory, 1)
 	}
 	return directory
 }
@@ -270,7 +255,7 @@ func TestDetachedTableKeepsPendingParticipants(t *testing.T) {
 func TestEmptyTableWaitsOnlyForValidReservations(t *testing.T) {
 	service := newAttackService("new-table", landlordJournal{}, nil, "settlement")
 	directory := newLandlordService(landlordJournal{}, "settlement")
-	directory.tables.Add(service.game.tableID, 0)
+	directory.tables.Add(service.game.tableID, 1)
 	unjoined, err := directory.handleResolve(nil, 1, "login")
 	if err != nil {
 		t.Fatal(err)

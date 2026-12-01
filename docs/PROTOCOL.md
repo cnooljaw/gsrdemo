@@ -407,14 +407,14 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 内部验收入口包括 `mole` 的 `moleBalanceCommand`（9，`U` → 余额视图）、`molePoolCommand`（10，无参数 → 确认统计）、`moleOperationStatusCommand`（11，`U, hitID string` → 状态 map 或 nil），以及 `mole-submission` 的 `submissionStateCommand`（3）。它们未接入客户端 MsgID，也不形成网络访问隔离。
 
-斗地主的 AttackService 通过本地消息访问目录。Pulse 通过本地 Send 唤醒对应牌桌。
+斗地主的 AttackService 通过本地消息访问目录。目录拒绝跨节点调用下列四条目录命令，并对已登记的桌核对发起者的 ServiceID。桌记录已回收时，迟到的本地释放仍可幂等确认，成员核对返回 false。Pulse 通过本地 Send 唤醒对应牌桌。
 
 | 调用方 → 目标 Service | 本地 Command 常量 | CommandID | 方式 | 顺序参数 | 结果 |
 | --- | --- | ---: | --- | --- | --- |
 | AttackService → `landlord` | `checkRouteCommand` | 3 | Call | `U, L, tableID string, M` | 当前身份匹配且预留尚未过期或已解除期限时返回 true |
 | AttackService → `landlord` | `sealCommand` | 4 | Send | `tableID string, sealed bool` | 封桌接纳，无业务回执 |
 | AttackService → `landlord` | `releaseCommand` | 2 | Call | `U, L, tableID string, M, waiting bool` | 同桌有新预留时返回 false，保留原座位。true 表示可以移除旧成员 |
-| AttackService → `landlord` | `reconcileReservationsCommand` | 6 | Call | `tableID string, members [3]landlordMember`，元素只含 UserID、LoginID、Membership，空位 UserID=0 | 目录仍占位时返回 true，没有成员或有效预留时返回 false。仅接收非零本地来源 |
+| AttackService → `landlord` | `reconcileReservationsCommand` | 6 | Call | `tableID string, members [3]table.Member`，元素只含 UserID、LoginID、Membership，空位 UserID=0 | 目录仍占位时返回 true，没有成员或有效预留时返回 false |
 | Pulse → 本桌 ServiceID | `tableTickCommand` | 8 | Send | 无 | 推进超时、结算重试及清理。仅接收非零本地来源 |
 
 `reconcileReservationsCommand` 传 Go 值类型身份快照。入座确认、到期回收、重登保护和空桌退出见[斗地主设计](DESIGN.md#61-凑桌规则与可见性)及[恢复边界](DESIGN.md#63-重试清理与恢复)。完整注册见[斗地主目录](../nodes/landlord/landlordservice.go)和[AttackService](../nodes/landlord/attackservice.go)。

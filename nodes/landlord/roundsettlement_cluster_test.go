@@ -207,7 +207,7 @@ func TestLandlordReceiptSurvivesCleanupFailure(t *testing.T) {
 			service := newAttackService(game.tableID, journal, nil, "settlement")
 			service.game = *game
 			startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{
-				string(tableServiceName(game.tableID)): &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordTables(service),
+				string(tableServiceName(game.tableID)): &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordClusterTables(service),
 			})
 			var view map[string]any
 			if scenario.timeout {
@@ -292,7 +292,7 @@ func TestSlowCleanupKeepsSnapshotResponsive(t *testing.T) {
 	service.settlement.operation.Status = "committed"
 	service.settlement.cleanupPending = true
 	routes := map[cluster.NodeID]string{}
-	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{string(tableServiceName(game.tableID)): &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordTables(service)})
+	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{string(tableServiceName(game.tableID)): &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordClusterTables(service)})
 	time.Sleep(2 * time.Second)
 	_, err := landlordTestRPC(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TableSnapshotCommand, uint64(1), "login")
 	if err != nil {
@@ -319,7 +319,7 @@ func TestLandlordJournalOutageRetriesOriginalOperation(t *testing.T) {
 	want := operationForGame(finished).wire()
 	service := newAttackService(game.tableID, journal, nil, "settlement")
 	service.game = *game
-	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{string(tableServiceName(game.tableID)): &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordTables(service)})
+	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{string(tableServiceName(game.tableID)): &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordClusterTables(service)})
 	landlordTestValue(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TablePlayCommand,
 		game.Players[game.Seat].UserID, "login", game.Turn, []any{int64(3)})
 	view := landlordTestValue(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TableSnapshotCommand, uint64(1), "login").(map[string]any)
@@ -373,7 +373,7 @@ func TestLandlordUnconfirmedCallRetriesOriginalOperation(t *testing.T) {
 			game.Players[game.Seat].Hand = []int64{3}
 			service := newAttackService(game.tableID, journal, nil, "settlement")
 			service.game = *game
-			startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{string(tableServiceName(game.tableID)): &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordTables(service)})
+			startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{string(tableServiceName(game.tableID)): &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordClusterTables(service)})
 			landlordTestValue(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TablePlayCommand,
 				game.Players[game.Seat].UserID, "login", game.Turn, []any{int64(3)})
 			view := landlordTestValue(t, routes, "landlord", string(tableServiceName(game.tableID)), landlordattack.TableSnapshotCommand, uint64(1), "login").(map[string]any)
@@ -435,7 +435,7 @@ func TestLandlordSettlementCallTimeoutKeepsOtherTablesResponsive(t *testing.T) {
 	}
 	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{
 		string(tableServiceName(game.tableID)): &landlordSettlementProbe{service}, string(tableServiceName(other.game.tableID)): &landlordSettlementProbe{other},
-		landlordrpc.ServiceName: directoryForLandlordTables(service, other),
+		landlordrpc.ServiceName: directoryForLandlordClusterTables(service, other),
 	})
 	type response struct {
 		value any

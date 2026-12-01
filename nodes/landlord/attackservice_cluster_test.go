@@ -29,12 +29,29 @@ type landlordTestMain struct {
 var _ gsr.Service = (*landlordTestMain)(nil)
 
 func (main *landlordTestMain) OnStart(ctx context.Context, self gsr.ServiceContext) error {
-	for name, service := range main.services {
+	start := func(name string, service gsr.Service) (runtime.ServiceID, error) {
 		id, err := self.CreateService(ctx, service)
+		if err != nil {
+			return 0, err
+		}
+		return id, self.Node().RegisterService(cluster.ServiceName(name), id)
+	}
+	ids := make(map[string]runtime.ServiceID, len(main.services))
+	for name, service := range main.services {
+		if name == landlordName && main.node == landlordName {
+			continue
+		}
+		id, err := start(name, service)
 		if err != nil {
 			return err
 		}
-		if err := self.Node().RegisterService(cluster.ServiceName(name), id); err != nil {
+		ids[name] = id
+	}
+	if directory := main.services[landlordName]; directory != nil && main.node == landlordName {
+		if fixture, ok := directory.(*landlordTestDirectory); ok {
+			fixture.bind(ids)
+		}
+		if _, err := start(landlordName, directory); err != nil {
 			return err
 		}
 	}
@@ -52,6 +69,56 @@ func (main *landlordTestMain) OnStop(context.Context) error {
 
 func (main *landlordTestMain) Handle(gsr.CommandContext, runtime.CommandID, ...any) (any, error) {
 	return nil, runtime.ErrUnknownCommand
+}
+
+// landlordTestDirectory 在目录 runner 启动前用实际 ServiceID 装配预建牌桌。
+type landlordTestDirectory struct {
+	gsr.Service
+	bind func(map[string]runtime.ServiceID)
+}
+
+type landlordTableSeed struct {
+	id      gametable.ID
+	members [3]gametable.Member
+	sealed  bool
+}
+
+func landlordTableSeeds(tables ...*attackService) []landlordTableSeed {
+	seeds := make([]landlordTableSeed, 0, len(tables))
+	for _, service := range tables {
+		seed := landlordTableSeed{id: service.game.tableID, sealed: service.game.Phase != "waiting"}
+		for seat, player := range service.game.Players {
+			seed.members[seat] = gametable.Member{UserID: player.UserID, LoginID: player.LoginID, Membership: player.Membership}
+		}
+		seeds = append(seeds, seed)
+	}
+	return seeds
+}
+
+func (seed landlordTableSeed) register(directory *landlordService, id runtime.ServiceID) {
+	directory.tables.Add(seed.id, id)
+	now := time.Now()
+	occupied := false
+	for _, member := range seed.members {
+		if member.UserID != 0 {
+			directory.tables.Reserve(seed.id, member, now.Add(reservationTimeout))
+			occupied = true
+		}
+	}
+	if occupied {
+		directory.tables.Reconcile(seed.id, seed.members[:], now)
+	}
+	directory.tables.SetSealed(seed.id, seed.sealed)
+}
+
+func directoryForLandlordClusterTables(tables ...*attackService) *landlordTestDirectory {
+	directory := newLandlordService(landlordJournal{}, "settlement")
+	seeds := landlordTableSeeds(tables...)
+	return &landlordTestDirectory{Service: directory, bind: func(ids map[string]runtime.ServiceID) {
+		for _, seed := range seeds {
+			seed.register(directory, ids[string(tableServiceName(seed.id))])
+		}
+	}}
 }
 
 type landlordTestBackend struct{ logins map[uint64]string }
@@ -215,13 +282,13 @@ func (self *landlordReadyContext) SendName(name cluster.ServiceName, cmd runtime
 
 // TestReadyFailureKeepsTableAndRetryDealsOnce 保护第三人准备失败不改变原桌，重试成功后重复 Ready 不再次封桌或发牌。
 func TestReadyFailureKeepsTableAndRetryDealsOnce(t *testing.T) {
-	table, directory := occupiedLandlordTable()
+	table, _ := occupiedLandlordTable()
 	table.game.Players[0].Ready, table.game.Players[1].Ready = true, true
 	serviceName := string(tableServiceName(table.game.tableID))
 	probe := &landlordReadyProbe{attackService: table}
 	routes := map[cluster.NodeID]string{}
 	startLandlordTestNode(t, routes, "settlement", map[string]gsr.Service{settlementread.ServiceName: &landlordTestBackend{}})
-	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: directory, serviceName: probe})
+	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: directoryForLandlordClusterTables(table), serviceName: probe})
 	before := landlordTestValue(t, routes, "landlord", serviceName, landlordattack.TableSnapshotCommand, uint64(3), "login").(map[string]any)
 	if _, err := landlordTestRPC(t, routes, "landlord", serviceName, landlordattack.TableReadyCommand, uint64(3), "login"); !errors.Is(err, runtime.ErrMailboxFull) {
 		t.Fatalf("未注入封桌消息满邮箱错误: %v", err)
@@ -314,7 +381,7 @@ func TestPlayTimeoutBroadcastsTrusteeThenAction(t *testing.T) {
 	events := make(chan map[string]any, 6)
 	routes := map[cluster.NodeID]string{}
 	startLandlordTestNode(t, routes, "access", map[string]gsr.Service{"agent": &landlordTrusteeRecorder{events: events}})
-	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{string(tableServiceName(game.tableID)): &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordTables(service)})
+	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{string(tableServiceName(game.tableID)): &landlordSettlementProbe{service}, landlordrpc.ServiceName: directoryForLandlordClusterTables(service)})
 	var previous uint64
 	for i := range 6 {
 		select {
@@ -422,7 +489,7 @@ func TestReclaimedMembersPushEvents(t *testing.T) {
 		{name: "settled", phase: "finished", players: 1, pushes: 2},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			table, directory := occupiedLandlordTable()
+			table, _ := occupiedLandlordTable()
 			serviceName := string(tableServiceName(table.game.tableID))
 			table.game.Phase = scenario.phase
 			if scenario.phase == "finished" {
@@ -432,9 +499,17 @@ func TestReclaimedMembersPushEvents(t *testing.T) {
 			}
 			for seat := range 2 {
 				table.game.detach(seat)
-				if scenario.newReservation {
-					uid := table.game.Players[seat].UserID
-					directory.tables.Reserve(table.game.tableID, gametable.Member{UserID: uid, LoginID: "new-login", Membership: "new-membership"}, time.Now().Add(reservationTimeout))
+			}
+			directory := directoryForLandlordClusterTables(table)
+			if scenario.newReservation {
+				bind := directory.bind
+				tableID := table.game.tableID
+				directory.bind = func(ids map[string]runtime.ServiceID) {
+					bind(ids)
+					for _, uid := range []uint64{1, 2} {
+						member := gametable.Member{UserID: uid, LoginID: "new-login", Membership: "new-membership"}
+						directory.Service.(*landlordService).tables.Reserve(tableID, member, time.Now().Add(reservationTimeout))
+					}
 				}
 			}
 			routes := map[cluster.NodeID]string{}
@@ -479,17 +554,21 @@ func TestJoinReclaimPushesCurrentMembers(t *testing.T) {
 		{name: "joined_after_reclaim", players: 2, pushes: 3},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			table, directory := occupiedLandlordTable()
+			table, _ := occupiedLandlordTable()
 			serviceName := string(tableServiceName(table.game.tableID))
-			// 模拟第一次 Release 已执行而回执丢失：目录已放位，旧座位还在本桌等待回收。
-			if _, err := directory.handleRelease(nil, 1, "login", string(table.game.tableID), table.game.Players[0].Membership, true); err != nil {
-				t.Fatal(err)
-			}
+			// 目录已放位而旧座仍在本桌，模拟第一次 Release 的回执丢失。
 			table.game.detach(0)
 			table.game.detach(1)
-			route, err := directory.handleResolve(nil, 4, "login")
-			if err != nil {
-				t.Fatal(err)
+			directory := directoryForLandlordClusterTables(table)
+			bind := directory.bind
+			tableID := table.game.tableID
+			old := gametable.Member{UserID: 1, LoginID: "login", Membership: table.game.Players[0].Membership}
+			joining := gametable.Member{UserID: 4, LoginID: "login", Membership: "new-member"}
+			directory.bind = func(ids map[string]runtime.ServiceID) {
+				bind(ids)
+				tables := &directory.Service.(*landlordService).tables
+				tables.Release(tableID, old)
+				tables.Reserve(tableID, joining, time.Now().Add(reservationTimeout))
 			}
 			routes := make(map[cluster.NodeID]string)
 			startLandlordTestNode(t, routes, "access", map[string]gsr.Service{"agent": &landlordMemberPushRecorder{}})
@@ -497,7 +576,7 @@ func TestJoinReclaimPushesCurrentMembers(t *testing.T) {
 			startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{
 				landlordrpc.ServiceName: directory, serviceName: &landlordReclaimProbe{attackService: table, blockedUID: scenario.blockedUID},
 			})
-			_, err = landlordTestRPC(t, routes, "landlord", serviceName, landlordattack.TableJoinCommand, uint64(4), "login", "access-01", "agent", route["membership"])
+			_, err := landlordTestRPC(t, routes, "landlord", serviceName, landlordattack.TableJoinCommand, joining.UserID, joining.LoginID, "access-01", "agent", joining.Membership)
 			if (scenario.blockedUID != 0 && !errors.Is(err, runtime.ErrMailboxFull)) || (scenario.blockedUID == 0 && err != nil) {
 				t.Fatalf("Join 没有保留原处理结果: %v", err)
 			}
@@ -532,6 +611,11 @@ var _ gsr.Service = (*landlordLeaveProbe)(nil)
 func (*landlordLeaveProbe) OnStart(context.Context, gsr.ServiceContext) error { return nil }
 
 func (probe *landlordLeaveProbe) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
+	if cmd == 98 {
+		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+		defer cancel()
+		return self.CallName(ctx, landlordName, releaseCommand, args...)
+	}
 	if cmd == 99 {
 		return int64(probe.releaseCalls), nil
 	}
@@ -546,7 +630,7 @@ type landlordLeaveContext struct {
 var _ gsr.CommandContext = (*landlordLeaveContext)(nil)
 
 func (self *landlordLeaveContext) CallName(ctx context.Context, name cluster.ServiceName, cmd runtime.CommandID, args ...any) (any, error) {
-	if name != landlordrpc.ServiceName || cmd != landlordrpc.ReleaseCommand {
+	if name != landlordrpc.ServiceName || cmd != releaseCommand {
 		return self.CommandContext.CallName(ctx, name, cmd, args...)
 	}
 	self.probe.releaseCalls++
@@ -568,12 +652,12 @@ func TestJoinReconcilesUnconfirmedLeave(t *testing.T) {
 			name, uid, login = "rejoin_before_release", 1, "new-login"
 		}
 		t.Run(name, func(t *testing.T) {
-			table, directory := occupiedLandlordTable()
+			table, _ := occupiedLandlordTable()
 			old := table.game.Players[0]
 			probe := &landlordLeaveProbe{attackService: table, afterRelease: afterRelease}
 			routes := map[cluster.NodeID]string{}
 			startLandlordTestNode(t, routes, "online", map[string]gsr.Service{onlinerpc.ServiceName: &landlordTestBackend{logins: map[uint64]string{}}})
-			startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: directory, string(tableServiceName(table.game.tableID)): probe})
+			startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: directoryForLandlordClusterTables(table), string(tableServiceName(table.game.tableID)): probe})
 			if left := landlordTestValue(t, routes, "landlord", string(tableServiceName(table.game.tableID)), landlordattack.TableLeaveCommand, uint64(1), "login"); left != true {
 				t.Fatal("释放错误阻止了接纳离开")
 			}
@@ -588,7 +672,7 @@ func TestJoinReconcilesUnconfirmedLeave(t *testing.T) {
 				t.Fatal("旧成员仍能访问牌桌")
 			}
 			if !afterRelease {
-				if released := landlordTestValue(t, routes, "landlord", landlordrpc.ServiceName, landlordrpc.ReleaseCommand,
+				if released := landlordTestValue(t, routes, "landlord", string(tableServiceName(table.game.tableID)), 98,
 					old.UserID, old.LoginID, string(table.game.tableID), old.Membership, true); released != false {
 					t.Fatal("旧清理释放了新预留")
 				}
@@ -598,12 +682,40 @@ func TestJoinReconcilesUnconfirmedLeave(t *testing.T) {
 	}
 }
 
+// TestLandlordDirectoryAcceptsOnlyOwningTable 保护目录的本地命令及已登记桌的 ServiceID 校验。
+func TestLandlordDirectoryAcceptsOnlyOwningTable(t *testing.T) {
+	mainTable, _ := occupiedLandlordTable()
+	otherTable := newAttackService("another-table", landlordJournal{}, nil, "settlement")
+	directory := directoryForLandlordClusterTables(mainTable, otherTable)
+	name := string(tableServiceName(mainTable.game.tableID))
+	otherName := string(tableServiceName(otherTable.game.tableID))
+	routes := make(map[cluster.NodeID]string)
+	startLandlordTestNode(t, routes, landlordName, map[string]gsr.Service{
+		landlordName: directory,
+		name:         &landlordLeaveProbe{attackService: mainTable},
+		otherName:    &landlordLeaveProbe{attackService: otherTable},
+	})
+	for _, command := range []runtime.CommandID{checkRouteCommand, sealCommand, releaseCommand, reconcileReservationsCommand} {
+		_, err := landlordTestRPC(t, routes, landlordName, landlordName, command)
+		if !errors.Is(err, runtime.ErrUnknownCommand) {
+			t.Fatalf("跨节点目录命令 %d 未被拒绝：%v", command, err)
+		}
+	}
+	args := []any{uint64(1), "login", "table-cleanup", "member-0", true}
+	if _, err := landlordTestRPC(t, routes, landlordName, otherName, 98, args...); !errors.Is(err, runtime.ErrUnknownCommand) {
+		t.Fatalf("其他本地桌可以释放原桌成员：%v", err)
+	}
+	if released := landlordTestValue(t, routes, landlordName, name, 98, args...); released != true {
+		t.Fatalf("本桌释放未被确认：%v", released)
+	}
+}
+
 type landlordSlowRelease struct{ *landlordService }
 
 var _ gsr.Service = (*landlordSlowRelease)(nil)
 
 func (directory *landlordSlowRelease) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
-	if cmd == landlordrpc.ReleaseCommand {
+	if cmd == releaseCommand {
 		time.Sleep(1100 * time.Millisecond)
 	}
 	return directory.landlordService.Handle(self, cmd, args...)
@@ -611,11 +723,12 @@ func (directory *landlordSlowRelease) Handle(self gsr.CommandContext, cmd runtim
 
 // TestSlowMemberReleaseKeepsSnapshotResponsive 保护目录释放超过 Call 预算时，Pulse 退避使积压 Tick 不会饿死本桌快照。
 func TestSlowMemberReleaseKeepsSnapshotResponsive(t *testing.T) {
-	table, directory := occupiedLandlordTable()
+	table, _ := occupiedLandlordTable()
 	table.game.detach(0)
+	directory := directoryForLandlordClusterTables(table)
 	routes := map[cluster.NodeID]string{}
 	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{
-		landlordrpc.ServiceName:                      &landlordSlowRelease{directory},
+		landlordrpc.ServiceName:                      &landlordTestDirectory{Service: &landlordSlowRelease{directory.Service.(*landlordService)}, bind: directory.bind},
 		string(tableServiceName(table.game.tableID)): &landlordSettlementProbe{table},
 	})
 	time.Sleep(2200 * time.Millisecond)

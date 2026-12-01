@@ -69,22 +69,27 @@ func startReservationTable(t *testing.T, users int, login string, delay time.Dur
 	t.Helper()
 	const room = "reservation-table"
 	directory := newLandlordService(landlordJournal{}, "settlement")
-	directory.tables.Add(room, 0)
 	probe := &reservationDirectoryProbe{landlordService: directory}
 	memberships := make(map[uint64]string)
 	for uid := uint64(1); uid <= uint64(users); uid++ {
-		route, err := directory.handleResolve(nil, uid, login)
+		membership, err := identifier("seat-")
 		if err != nil {
 			t.Fatal(err)
 		}
-		memberships[uid] = route["membership"].(string)
-		probe.members = append(probe.members, table.Member{UserID: uid, LoginID: login, Membership: memberships[uid]})
+		memberships[uid] = membership
+		probe.members = append(probe.members, table.Member{UserID: uid, LoginID: login, Membership: membership})
 	}
+	fixture := &landlordTestDirectory{Service: probe, bind: func(ids map[string]runtime.ServiceID) {
+		directory.tables.Add(room, ids[room])
+		for _, member := range probe.members {
+			directory.tables.Reserve(room, member, time.Now().Add(reservationTimeout))
+		}
+	}}
 	joined := make(chan struct{})
 	table := &reservationTableProbe{attackService: newAttackService(room, landlordJournal{}, nil, "settlement"), joinDelay: delay, joined: joined}
 	routes := make(map[cluster.NodeID]string)
 	startLandlordTestNode(t, routes, "online", map[string]gsr.Service{onlinerpc.ServiceName: &landlordTestBackend{logins: map[uint64]string{}}})
-	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: probe, room: table})
+	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: fixture, room: table})
 	return routes, room, memberships, joined
 }
 

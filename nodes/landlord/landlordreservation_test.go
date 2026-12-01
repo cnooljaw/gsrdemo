@@ -20,7 +20,7 @@ func (*remoteReservationContext) Source() runtime.ServiceID { return 0 }
 // TestReservationReconcileRejectsInvalidSourceOrRoster 保护零来源和重复成员快照不能驱动目录回收。
 func TestReservationReconcileRejectsInvalidSourceOrRoster(t *testing.T) {
 	service := newLandlordService(landlordJournal{}, "settlement")
-	service.tables.Add("table", 0)
+	service.tables.Add("table", 1)
 	service.tables.Reserve("table", table.Member{UserID: 1, LoginID: "login", Membership: "member"}, time.Now().Add(-time.Second))
 	if _, err := service.handleReconcileReservations(&remoteReservationContext{}, "table", [3]table.Member{}); err != runtime.ErrUnknownCommand {
 		t.Fatalf("零来源未被拒绝: %v", err)
@@ -38,7 +38,7 @@ func TestReservationReconcileRejectsInvalidSourceOrRoster(t *testing.T) {
 func TestReservationReconcileFailureKeepsEmptyTable(t *testing.T) {
 	service := newAttackService("table", landlordJournal{}, nil, "settlement")
 	directory := newLandlordService(landlordJournal{}, "settlement")
-	directory.tables.Add("table", 0)
+	directory.tables.Add("table", 1)
 	directory.tables.Reserve("table", table.Member{UserID: 1, LoginID: "login", Membership: "member"}, time.Now().Add(-time.Second))
 	self := &tableCleanupContext{directory: directory, reconcileError: context.DeadlineExceeded}
 	if err := service.handleTick(self); err != context.DeadlineExceeded || self.exited || directory.tables.TableFor(1) != "table" {
@@ -62,11 +62,11 @@ func TestReservationReconcileFailureKeepsEmptyTable(t *testing.T) {
 // TestResolveRefreshesReservation 保护续期后的 Join 使用新身份，旧期限到期不释放新预留。
 func TestResolveRefreshesReservation(t *testing.T) {
 	service := newLandlordService(landlordJournal{}, "settlement")
-	service.tables.Add("table", 0)
+	service.tables.Add("table", 1)
 	now := time.Now()
 	old := table.Member{UserID: 1, LoginID: "old-login", Membership: "old-member"}
 	service.tables.Reserve("table", old, now.Add(-time.Second))
-	if allowed, err := service.handleCheck(nil, 1, old.LoginID, "table", old.Membership); err != nil || allowed {
+	if allowed, err := service.handleCheck(&tableCleanupContext{}, 1, old.LoginID, "table", old.Membership); err != nil || allowed {
 		t.Fatal("过期 Join 未被拒绝")
 	}
 	reply, err := service.handleResolve(nil, 1, "new-login")

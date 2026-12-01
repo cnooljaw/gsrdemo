@@ -9,7 +9,7 @@ import (
 
 func seedLandlordTable(t testing.TB, service *landlordService, id table.ID, firstUID uint64, count int) {
 	t.Helper()
-	service.tables.Add(id, 0)
+	service.tables.Add(id, 1)
 	now := time.Now()
 	members := make([]table.Member, 0, count)
 	for offset := range count {
@@ -42,7 +42,7 @@ func TestLandlordFillsAvailableTables(t *testing.T) {
 	if err != nil || rejoined["table_id"] != "two" || rejoined["membership"] == membership {
 		t.Fatalf("重登没有更新原桌预留：%v %v", rejoined, err)
 	}
-	if released, err := service.handleRelease(nil, 1, "first-login", "two", membership, true); err != nil || released {
+	if released, err := service.handleRelease(&tableCleanupContext{}, 1, "first-login", "two", membership, true); err != nil || released {
 		t.Fatalf("旧成员被允许移除：%v %v", released, err)
 	}
 	next, err := service.handleResolve(nil, 2, "another-login")
@@ -56,13 +56,13 @@ func TestLandlordReleaseIsIdempotent(t *testing.T) {
 	service := newLandlordService(landlordJournal{}, "settlement")
 	seedLandlordTable(t, service, "table", 1, 2)
 	for range 2 {
-		released, err := service.handleRelease(nil, 1, "login", "table", "member", true)
+		released, err := service.handleRelease(&tableCleanupContext{}, 1, "login", "table", "member", true)
 		if err != nil || !released || service.tables.TableFor(1) != "" || service.tables.TableFor(2) != "table" {
 			t.Fatalf("重复释放影响了同桌成员：%v %v", released, err)
 		}
 	}
 	seedLandlordTable(t, service, "another-table", 1, 1)
-	released, err := service.handleRelease(nil, 1, "login", "table", "member", false)
+	released, err := service.handleRelease(&tableCleanupContext{}, 1, "login", "table", "member", false)
 	if err != nil || !released || service.tables.TableFor(1) != "another-table" {
 		t.Fatal("旧桌回收影响了其他桌的成员")
 	}
@@ -72,13 +72,13 @@ func TestLandlordReleaseIsIdempotent(t *testing.T) {
 func TestLandlordWaitingReleaseReopensTable(t *testing.T) {
 	service := newLandlordService(landlordJournal{}, "settlement")
 	seedLandlordTable(t, service, "table", 1, 3)
-	if err := service.handleSeal(nil, "table", true); err != nil {
+	if err := service.handleSeal(&tableCleanupContext{}, "table", true); err != nil {
 		t.Fatal(err)
 	}
-	if released, err := service.handleRelease(nil, 1, "login", "table", "member", false); err != nil || !released || service.tables.Pick(4) != "" {
+	if released, err := service.handleRelease(&tableCleanupContext{}, 1, "login", "table", "member", false); err != nil || !released || service.tables.Pick(4) != "" {
 		t.Fatalf("已结束的牌桌释放座位后意外开放补位：%v %v", released, err)
 	}
-	if released, err := service.handleRelease(nil, 2, "login", "table", "member", true); err != nil || !released || service.tables.Pick(4) != "table" {
+	if released, err := service.handleRelease(&tableCleanupContext{}, 2, "login", "table", "member", true); err != nil || !released || service.tables.Pick(4) != "table" {
 		t.Fatalf("等待桌释放座位后未开放补位：%v %v", released, err)
 	}
 	route, err := service.handleResolve(nil, 4, "login")
