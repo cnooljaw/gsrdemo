@@ -19,7 +19,6 @@ const (
 	tableKongCommand     runtime.CommandID = 5
 	tablePassSelfCommand runtime.CommandID = 6
 	tableTrusteeCommand  runtime.CommandID = 7
-	tableJoinCommand     runtime.CommandID = 8
 	tableReadyCommand    runtime.CommandID = 9
 	tableLeaveCommand    runtime.CommandID = 10
 	tableJoinGameCommand runtime.CommandID = 12
@@ -51,7 +50,6 @@ var _ gsr.Service = (*attackService)(nil)
 func newAttackService(id gametable.ID, rules roomRules, journal settlementJournal) *attackService {
 	service := &attackService{tableID: id, rules: rules, journal: journal}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
-		tableJoinCommand:     service.handleJoin,
 		tableJoinGameCommand: service.handleJoinGame,
 		tableReadyCommand:    service.handleReady,
 		tableLeaveCommand:    service.handleLeave,

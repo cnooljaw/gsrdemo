@@ -142,7 +142,10 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 	startDirectoryFixture(t, routes, "access-01", "agent", agentPushSink{
 		command: accessagent.DhmjDiscardPushCommand, received: pushes, deals: deals, seats: seats,
 	})
-	startDirectoryFixture(t, routes, "online", onlinerpc.ServiceName, directoryBackend{logins: map[uint64]string{}})
+	startDirectoryFixture(t, routes, "online", onlinerpc.ServiceName, &claimDirectoryBackend{
+		directoryBackend: directoryBackend{logins: make(map[uint64]string)},
+		claims:           make(map[uint64]string),
+	})
 	startDirectoryFixture(t, routes, "settlement", settlementread.ServiceName, directoryBackend{})
 	startDirectoryFixture(t, routes, "dhmj", dhmjrpc.ServiceName, newDirectory(defaultRoomRules, settlementJournal{}))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -155,7 +158,21 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 			return self.Cluster().Call(ctx, "dhmj", serviceName, cmd, args...)
 		}
 		join := func(uid uint64, login string) (any, error) {
-			value, err := self.Cluster().Call(ctx, "dhmj", dhmjrpc.ServiceName, dhmjrpc.ResolveCommand, uid, login)
+			candidate, err := identifier("claim-")
+			if err != nil {
+				return nil, err
+			}
+			value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, login, "dhmj", "dhmj", candidate)
+			if err != nil {
+				return nil, err
+			}
+			claimID := value.(map[string]any)["claim_id"].(string)
+			resume := claimID != candidate
+			command, args := runtime.CommandID(dhmjrpc.ResolveCommand), []any{uid, login}
+			if resume {
+				command, args = dhmjrpc.ResumeCommand, append(args, claimID)
+			}
+			value, err = self.Cluster().Call(ctx, "dhmj", dhmjrpc.ServiceName, command, args...)
 			if err != nil {
 				return nil, err
 			}
@@ -165,7 +182,7 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 				return nil, fmt.Errorf("应当留在同桌：已有 %s，返回 %s", serviceName, address)
 			}
 			serviceName = address
-			return callTable(dhmjattack.TableJoinCommand, uid, login, "access-01", "agent", route["membership"])
+			return callTable(dhmjattack.TableJoinGameCommand, uid, login, "access-01", "agent", route["membership"], claimID, resume)
 		}
 		bind := func(uid uint64, login string) error {
 			_, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.BindCommand, uid, login)

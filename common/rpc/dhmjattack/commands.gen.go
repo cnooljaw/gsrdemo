@@ -11,7 +11,6 @@ const (
 	TableKongCommand     = 5
 	TablePassSelfCommand = 6
 	TableTrusteeCommand  = 7
-	TableJoinCommand     = 8
 	TableReadyCommand    = 9
 	TableLeaveCommand    = 10
 	TableJoinGameCommand = 12

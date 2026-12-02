@@ -25,9 +25,12 @@ type claimDirectoryBackend struct {
 func (backend *claimDirectoryBackend) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
 	uid := args[0].(uint64)
 	switch cmd {
-	case onlinerpc.GetGameCommand:
+	case onlinerpc.GetGameCommand, onlinerpc.ClaimGameCommand:
 		if backend.logins[uid] != args[1] {
 			return nil, errStaleLogin
+		}
+		if cmd == onlinerpc.ClaimGameCommand && backend.claims[uid] == "" {
+			backend.claims[uid] = args[4].(string)
 		}
 		if id := backend.claims[uid]; id != "" {
 			return map[string]any{"game": "dhmj", "game_node": "dhmj", "claim_id": id}, nil
@@ -47,6 +50,55 @@ func (backend *claimDirectoryBackend) Handle(self gsr.CommandContext, cmd runtim
 		return nil, nil
 	}
 	return backend.directoryBackend.Handle(self, cmd, args...)
+}
+
+// TestDhmjJoinRequiresGameClaim 保护旧命令和缺少账号占用的请求均不能入座。
+func TestDhmjJoinRequiresGameClaim(t *testing.T) {
+	const uid, claimID = uint64(1), "claim-new"
+	const removedJoinCommand runtime.CommandID = 8
+	routes := map[cluster.NodeID]string{}
+	startDirectoryFixture(t, routes, "online", onlinerpc.ServiceName, &claimDirectoryBackend{
+		directoryBackend: directoryBackend{logins: map[uint64]string{uid: "login"}},
+		claims:           make(map[uint64]string),
+	})
+	startDirectoryFixture(t, routes, "dhmj", dhmjrpc.ServiceName, newDirectory(defaultRoomRules, settlementJournal{}))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cfg := gsr.Config{Logging: logging.Config{Directory: t.TempDir()}, Cluster: gsr.ClusterConfig{Nodes: routes}}
+	err := gsr.Run(ctx, cfg, fixtureMain{onStart: func(ctx context.Context, self gsr.ServiceContext) error {
+		value, err := self.Cluster().Call(ctx, "dhmj", dhmjrpc.ServiceName, dhmjrpc.ResolveCommand, uid, "login")
+		if err != nil {
+			return err
+		}
+		route := value.(map[string]any)
+		name := cluster.ServiceName(route["service_name"].(string))
+		args := []any{uid, "login", "access-01", "agent", route["membership"]}
+		if _, err := self.Cluster().Call(ctx, "dhmj", name, removedJoinCommand, args...); !errors.Is(err, runtime.ErrUnknownCommand) {
+			return fmt.Errorf("旧 Join 仍能绕过占用：%v", err)
+		}
+		join := func(claim string) error {
+			_, err := self.Cluster().Call(ctx, "dhmj", name, dhmjattack.TableJoinGameCommand, append(args, claim, false)...)
+			return err
+		}
+		if err := join(""); !errors.Is(err, errStaleLogin) {
+			return fmt.Errorf("空占用 ID 未被拒绝：%v", err)
+		}
+		if err := join(claimID); !errors.Is(err, errGameClaimMismatch) {
+			return fmt.Errorf("账号没有占用却能入座：%v", err)
+		}
+		if _, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, "login", "dhmj", "dhmj", claimID); err != nil {
+			return err
+		}
+		if err := join(claimID); err != nil {
+			return fmt.Errorf("正确的占用不能入座：%w", err)
+		}
+		self.Exit()
+		cancel()
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func resumeClaimedDhmjSeat(ctx context.Context, self gsr.ServiceContext, table runtime.ServiceID, uid uint64, claimID string) (map[string]any, error) {

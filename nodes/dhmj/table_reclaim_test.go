@@ -52,19 +52,6 @@ func startReclaimTable(ctx context.Context, self gsr.ServiceContext, table *atta
 	return id, self.Node().RegisterService(directoryName, directoryID)
 }
 
-func rejoinFixtureSeat(ctx context.Context, self gsr.ServiceContext, id runtime.ServiceID, uid uint64) (map[string]any, error) {
-	value, err := self.CallName(ctx, directoryName, resolveCommand, uid, "new")
-	if err != nil {
-		return nil, err
-	}
-	route := value.(map[string]any)
-	value, err = self.Call(ctx, id, tableJoinCommand, uid, "new", "access-01", "agent", route["membership"])
-	if err != nil {
-		return nil, err
-	}
-	return value.(map[string]any), nil
-}
-
 // TestAllOfflineTableContinuesToRoundEnd 保护四人局中离开后牌桌仍由 Pulse 推进，并保留原桌成员。
 func TestAllOfflineTableContinuesToRoundEnd(t *testing.T) {
 	routes := make(map[cluster.NodeID]string)
@@ -140,26 +127,29 @@ func TestAllOfflineTableContinuesToRoundEnd(t *testing.T) {
 // TestSettledTableClosesAfterRejoinAndLeave 保护在线玩家收到本人回执、离线玩家重登恢复及空桌退出。
 func TestSettledTableClosesAfterRejoinAndLeave(t *testing.T) {
 	routes := make(map[cluster.NodeID]string)
-	startDirectoryFixture(t, routes, "online", onlinerpc.ServiceName, &claimDirectoryBackend{
-		directoryBackend: directoryBackend{logins: map[uint64]string{1: "new", 2: "new", 3: "new", 4: "new"}},
-		claims:           map[uint64]string{2: "read-result"},
-	})
-	pushes := make(chan []any, seatCount)
-	startDirectoryFixture(t, routes, "access-01", "agent", agentPushSink{command: accessagent.DhmjSettlementPushCommand, received: pushes, includeRoundEnd: true})
 	attack := newAttackService("original", defaultRoomRules, settlementJournal{})
 	attack.started = true
 	var users [seatCount]uint64
+	var claimIDs [seatCount]string
+	claims, logins := make(map[uint64]string), make(map[uint64]string)
 	for seat := range users {
 		uid := uint64(seat + 1)
 		users[seat] = uid
+		claimIDs[seat] = fmt.Sprintf("claim-%d", uid)
+		claims[uid], logins[uid] = claimIDs[seat], "new"
 		player := &attack.players[seat]
 		player.Member = gametable.Member{UserID: uid, LoginID: "old", Membership: fmt.Sprintf("seat-%d", seat)}
+		player.claimID = claimIDs[seat]
 		if seat == 0 || seat == seatCount-1 {
 			player.access, player.agent = "access-01", "agent"
 			player.LoginID = fmt.Sprintf("current-%d", uid)
 		}
 	}
-	attack.players[1].claimID = "read-result"
+	startDirectoryFixture(t, routes, "online", onlinerpc.ServiceName, &claimDirectoryBackend{
+		directoryBackend: directoryBackend{logins: logins}, claims: claims,
+	})
+	pushes := make(chan []any, seatCount)
+	startDirectoryFixture(t, routes, "access-01", "agent", agentPushSink{command: accessagent.DhmjSettlementPushCommand, received: pushes, includeRoundEnd: true})
 	end := roundEnd{kind: draw, dealer: 0}
 	op, err := newRoundOperation(users, defaultRoomRules, end)
 	if err != nil {
@@ -216,13 +206,8 @@ func TestSettledTableClosesAfterRejoinAndLeave(t *testing.T) {
 					return fmt.Errorf("座位 %d 未收到结算推送：%w", seat, ctx.Err())
 				}
 			}
-			for _, uid := range users {
-				var snapshot map[string]any
-				if uid == 2 {
-					snapshot, err = resumeClaimedDhmjSeat(ctx, self, id, uid, "read-result")
-				} else {
-					snapshot, err = rejoinFixtureSeat(ctx, self, id, uid)
-				}
+			for seat, uid := range users {
+				snapshot, err := resumeClaimedDhmjSeat(ctx, self, id, uid, claimIDs[seat])
 				if err != nil {
 					return err
 				}
@@ -255,11 +240,9 @@ func TestSettledTableClosesAfterRejoinAndLeave(t *testing.T) {
 				if _, err := self.Call(ctx, id, tableLeaveCommand, uid, "new"); err != nil {
 					return err
 				}
-				if uid == 2 {
-					value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, uid, "new")
-					if err != nil || value != nil {
-						return fmt.Errorf("查看回执后离桌未释放游戏占用：%v %v", value, err)
-					}
+				value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, uid, "new")
+				if err != nil || value != nil {
+					return fmt.Errorf("查看回执后离桌未释放游戏占用：%v %v", value, err)
 				}
 			}
 			ticker := time.NewTicker(20 * time.Millisecond)

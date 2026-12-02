@@ -39,19 +39,8 @@ func (service *attackService) currentSeat(uid uint64, login string) (int, error)
 	return -1, errStaleLogin
 }
 
-func (service *attackService) handleJoin(self gsr.CommandContext, uid uint64, login, access, agent, membership string) (map[string]any, error) {
-	return service.join(self, uid, login, access, agent, membership, "", false)
-}
-
 func (service *attackService) handleJoinGame(self gsr.CommandContext, uid uint64, login, access, agent, membership, claimID string, resumeOnly bool) (map[string]any, error) {
-	if !validIdentity(claimID) {
-		return nil, errStaleLogin
-	}
-	return service.join(self, uid, login, access, agent, membership, claimID, resumeOnly)
-}
-
-func (service *attackService) join(self gsr.CommandContext, uid uint64, login, access, agent, membership, claimID string, resumeOnly bool) (map[string]any, error) {
-	if uid == 0 || !validIdentity(login) || !validIdentity(access) || !validIdentity(agent) || !validIdentity(membership) {
+	if uid == 0 || !validIdentity(login) || !validIdentity(access) || !validIdentity(agent) || !validIdentity(membership) || !validIdentity(claimID) {
 		return nil, errStaleLogin
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
@@ -73,13 +62,11 @@ func (service *attackService) join(self gsr.CommandContext, uid uint64, login, a
 	}
 
 	seat, rejoin := gametable.FindSeat(service.players[:], uid, tablePlayer.userID)
-	if rejoin && service.players[seat].claimID != "" && service.players[seat].claimID != claimID {
+	if rejoin && service.players[seat].claimID != claimID {
 		return nil, errGameClaimMismatch
 	}
-	if claimID != "" {
-		if err := checkGameClaim(self, uid, login, claimID); err != nil {
-			return nil, err
-		}
+	if err := checkGameClaim(self, uid, login, claimID); err != nil {
+		return nil, err
 	}
 	member := gametable.Member{UserID: uid, LoginID: login, Membership: membership}
 	if resumeOnly && !rejoin {
