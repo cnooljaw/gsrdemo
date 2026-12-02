@@ -6,5 +6,7 @@ package moleentry
 const ServiceName = "mole-entry"
 
 const (
-	MoleEnterCommand = 1
+	MoleEnterCommand     = 1
+	MoleEnterGameCommand = 2
+	MoleLeaveGameCommand = 3
 )

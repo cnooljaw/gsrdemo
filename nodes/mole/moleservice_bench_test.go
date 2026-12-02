@@ -34,10 +34,10 @@ func BenchmarkMoleEnterFullTables(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for iteration := 0; iteration < b.N; iteration++ {
-				if _, err := service.enter(uid, "login", "access-01", "agent", seed); err != nil {
+				if _, err := service.enter(uid, "login", "access-01", "agent", seed, "", false); err != nil {
 					b.Fatal(err)
 				}
-				if _, err := service.leave(uid, "login"); err != nil {
+				if _, err := service.leave(uid, "login", ""); err != nil {
 					b.Fatal(err)
 				}
 			}

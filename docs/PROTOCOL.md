@@ -234,11 +234,15 @@ Node 为 `mole`。access Call 固定 [Entry](../nodes/mole/moleentryservice.go) 
 | Service | Command 常量 | CommandID | 顺序参数 | 成功结果 |
 | --- | --- | ---: | --- | --- |
 | `mole-entry` | `MoleEnterCommand` | 1 | `U, L, N, A` | 地鼠快照 map，附 `silver`。Entry 协调身份核对、缺失余额查询与完整入座 |
+| `mole-entry` | `MoleEnterGameCommand` | 2 | `U, L, N, A, claimID string, resumeOnly bool` | 核对并绑定账号占用，返回同一快照。`true` 只接管仍在桌的原成员，不选新桌；Access 尚未接线 |
+| `mole-entry` | `MoleLeaveGameCommand` | 3 | `U, L, claimID string` | 地鼠移除匹配成员后，确认原占用已释放或已不存在才返回 true。旧登录不能移除新成员；Access 尚未接线 |
 | `mole` | `MoleHitCommand` | 2 | `U, L, tableID string, actionID string, spawnSeq uint64, hole int64` | Hit 字段 map。accepted 附 `balance/available int64, revision uint64`，已拒绝原记录可无余额 |
 | `mole` | `MoleSnapshotCommand` | 3 | `U, L, tableID string` | 快照 map，`players` 为桌成员。Access 转成公共快照和地鼠场景 |
 | `mole` | `MoleLeaveCommand` | 4 | `U, L` | 成员不存在也幂等返回 true，旧登录返回 stale_login。已接纳的账务继续处理 |
 
 access 核对 Snapshot 回包的 `table_id` 与当前桌 ID 一致，成功 Leave 后清理桌标识。断线时按当前 UserID、LoginID 尽力调用 `mole.MoleLeaveCommand`，桌 ID 可以缺失。非法回包处理见[失败与断线](DESIGN.md#33-失败替换与断线)。
+
+携账号占用的请求可能收到 `mole.game_claim_mismatch`。`mole.original_table_gone` 表示确认没有原成员、原占用已释放或已不存在，恢复请求没有选新桌。离桌后如果占用的释放结果未知，返回错误；可按同一占用 ID 重试离桌，或在下一次恢复中核对原成员。已接纳的命中继续入账。
 
 内部余额视图字段为 `balance/confirmed_balance/available int64`、`version/revision uint64`；access 在 C/S 边界把 confirmed_balance/version 转成 ConfirmedSilver。只有 MoleService 明确返回 `mole.balance_required`，Entry 才调用 `settlementread.GetBalanceCommand`；已有内存账不接受查询结果覆盖。
 
@@ -407,7 +411,8 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 | 调用方 → 目标 Service | 本地 Command 常量 | CommandID | 方式 | 顺序参数 | 结果与来源限制 |
 | --- | --- | ---: | --- | --- | --- |
-| Entry → `mole` | `moleJoinTableCommand` | 1 | Call | `U, L, N, A, seed map`，seed 可为 nil，否则含 `amount int64, version uint64` | 完整快照及 silver。缺账户且无 seed 返回 balance_required，无状态变更。仅非零本地来源 |
+| Entry → `mole` | `moleJoinTableCommand` | 1 | Call | `U, L, N, A, seed map, claimID string, resumeOnly bool`。seed 可为 nil，否则含 `amount int64, version uint64` | 完整快照及 silver。缺账户且无 seed 返回 balance_required，无状态变更。仅非零本地来源 |
+| Entry → `mole` | `moleLeaveGameLocalCommand` | 13 | Call | `U, L, claimID string` | 移除匹配成员或确认没有成员后返回 true；仅非零本地来源。随后由 Entry 释放占用 |
 | Pulse → `mole` | `moleTickCommand` | 5 | Send | 无 | 先归批，再推进一批到期刷新。仅非零本地来源 |
 | MoleService → 自身 ServiceID | `moleRefreshCommand` | 12 | Send | 无 | 分批刷新剩余到期的桌，仅接受自身来源，最多一条续批在途。预算与失败边界见[刷新调度](DESIGN.md#54-检查点与故障边界) |
 | Submission → `mole` | `moleInitAccountingCommand` | 6 | Send | `pool molePool, sequence uint64` | 初始化恢复统计。仅非零本地来源 |

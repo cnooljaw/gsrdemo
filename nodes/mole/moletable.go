@@ -13,6 +13,7 @@ type moleMember struct {
 	LoginID    string
 	AccessNode string
 	AgentName  string
+	ClaimID    string
 	Seat       int64
 }
 

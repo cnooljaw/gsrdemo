@@ -83,7 +83,7 @@ func TestMoleRefreshYieldsAndResumes(t *testing.T) {
 		if _, err := service.handleSnapshot(self, uid, "load", string(removed.game.tableID)); err != nil {
 			t.Fatal("分批期间快照不能执行", err)
 		}
-		if _, err := service.leave(uid, "load"); err != nil {
+		if _, err := service.leave(uid, "load", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
