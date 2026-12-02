@@ -228,12 +228,14 @@ Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice
 | `GetGameCommand` | 4 | Agent 获取登录提示或恢复原桌，游戏节点校验占用。均用 Call | `U, L` | 按当前登录读取账号占用，无占用返回 nil |
 | `ClaimGameCommand` | 5 | Agent 普通入桌时 Call | `U, L, game string, gameNode string, claimID string` | 当前登录原子取得占用；已有占用时原样返回。Agent 区分本次新占用和已有原游戏 |
 | `ReleaseGameCommand` | 6 | 游戏确认回收后调用。Agent 在本次占用申请结果未知或首次入桌被明确拒绝时也可调用 | `U, game string, gameNode string, claimID string` | 只删除完整匹配的占用并返回 true，无记录或不匹配返回 false。无需连接仍在线 |
+| `StartGameNodeCommand` | 7 | 游戏节点启动方，Call | `gameNode, instanceID, stoppedInstanceID string` | 返回 `int64` 剩余租约毫秒，`0` 表示未取得。正常申请传空旧实例 ID，现有租约到期后可取得。确认旧进程已退出时传其实例 ID，匹配当前实例后立即替换。重复提交仍有效的同一实例只返回剩余时间 |
+| `RenewGameNodeCommand` | 8 | 当前游戏实例，Call | `gameNode, instanceID string` | 有效实例续期后返回 `int64` 租期毫秒，`0` 表示该实例已无法续约 |
 
 位置 map 含 `login_id/access_node/agent_name string`。不同 LoginID 按目录实际处理顺序替换；当前 LoginID 绑定不同地址报冲突，不修改状态。已被替换或解绑的旧 LoginID 不得再次 Bind；有限的当前重复提交规则不是永久幂等。
 
 Bind 超时可能已经生效，access 不自动重发，只尝试清理候选 LoginID 并关闭连接；Lookup 只给当时快照，不证明远端从未执行。位置命中不保证连接仍然存活；旧连接清理不会删除新绑定，Online 重启后需要显式登录重建。
 
-占用 map 含 `game/game_node/claim_id string`。Access 为每次新占用生成新的 ID。`online.stale_login` 表示登录已失效。占用申请超时或回包异常时，Access 尚未转发入桌，只用本次生成的 ID 尝试一次条件释放，再返回原错误。
+占用 map 含 `game/game_node/claim_id string`。租约已登记的节点另有 `instance_id string`。读取或申请时会回收已失效实例的旧占用。申请目标已登记但暂无有效租约时，可返回 `online.game_node_unavailable`。Access 为每次新占用生成新的 ID。`online.stale_login` 表示登录已失效。占用申请超时或回包异常时，Access 尚未转发入桌，只用本次生成的 ID 尝试一次条件释放，再返回原错误。
 
 若清理未确认且占用仍在，改选游戏会收到 `resume_game`。客户端对原游戏发起恢复请求，游戏节点确认无原座并释放占用后，Access 返回 `original_table_gone`，玩家可以重新选择。游戏节点须先停止接纳原占用 ID 的入桌与恢复，再释放记录。Redis 与生命周期边界见 [Online 设计](DESIGN.md#4-online-位置目录)。
 

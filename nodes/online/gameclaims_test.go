@@ -114,6 +114,111 @@ func TestOnlineGameClaimsFollowAccount(t *testing.T) {
 	}
 }
 
+// TestOnlineGameNodeTakeover 保护确认旧进程退出后立即换代，旧占用和迟到的续约、释放不能影响新实例。
+func TestOnlineGameNodeTakeover(t *testing.T) {
+	store := gameClaimStore{client: startClaimRedis(t), prefix: "test:takeover"}
+	address, _ := startOnline(t, store)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	const startNode, renewNode = onlinerpc.StartGameNodeCommand, onlinerpc.RenewGameNodeCommand
+	uid := uint64(7)
+	if err := runOnlineAccess(ctx, address, "access-01", t.TempDir(), func(self gsr.ServiceContext) error {
+		if err := expectOnlineCall(self, onlinerpc.BindCommand, nil, uid, "login", "access-01", "agent"); err != nil {
+			return err
+		}
+		if err := expectOnlineCall(self, startNode, int64(30000), "mole", "instance-a", ""); err != nil {
+			return err
+		}
+		old := map[string]any{"game": "mole", "game_node": "mole", "claim_id": "claim-a", "instance_id": "instance-a"}
+		if err := expectOnlineCall(self, onlinerpc.ClaimGameCommand, old, uid, "login", "mole", "mole", "claim-a"); err != nil {
+			return err
+		}
+		if err := expectOnlineCall(self, startNode, int64(0), "mole", "instance-b", ""); err != nil {
+			return err
+		}
+		if err := expectOnlineCall(self, onlinerpc.GetGameCommand, old, uid, "login"); err != nil {
+			return err
+		}
+		if err := expectOnlineCall(self, startNode, int64(30000), "mole", "instance-b", "instance-a"); err != nil {
+			return err
+		}
+		if err := expectOnlineCall(self, onlinerpc.GetGameCommand, nil, uid, "login"); err != nil {
+			return err
+		}
+		if err := expectOnlineCall(self, renewNode, int64(0), "mole", "instance-a"); err != nil {
+			return err
+		}
+		if err := expectOnlineCall(self, startNode, int64(0), "mole", "instance-c", "instance-a"); err != nil {
+			return err
+		}
+		current := map[string]any{"game": "mole", "game_node": "mole", "claim_id": "claim-b", "instance_id": "instance-b"}
+		if err := expectOnlineCall(self, onlinerpc.ClaimGameCommand, current, uid, "login", "mole", "mole", "claim-b"); err != nil {
+			return err
+		}
+		if err := expectOnlineCall(self, onlinerpc.ReleaseGameCommand, false, uid, "mole", "mole", "claim-a"); err != nil {
+			return err
+		}
+		return expectOnlineCall(self, onlinerpc.GetGameCommand, current, uid, "login")
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestGameNodeLeaseExpiryReleasesClaims 保护节点一直未恢复时占用到期可回收，过期实例无法续约或重新启用。
+func TestGameNodeLeaseExpiryReleasesClaims(t *testing.T) {
+	store := gameClaimStore{client: startClaimRedis(t), prefix: "test:expired-node"}
+	service := newOnlineService(store)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	want := gameClaim{game: "mole", node: "mole", id: "mole-claim"}
+	if got, err := store.claim(ctx, 1, want); got != want || err != nil {
+		t.Fatalf("未注册实例的节点应沿用现有占用: %+v %v", got, err)
+	}
+	if remaining, err := service.handleStartGameNode(nil, "mole", "instance-a", ""); remaining != gameNodeLeaseTTL.Milliseconds() || err != nil {
+		t.Fatalf("启动未取得租约: %d %v", remaining, err)
+	}
+	if claim, err := store.get(ctx, 1); claim != (gameClaim{}) || err != nil {
+		t.Fatalf("首次登记实例后仍保留旧进程的无实例占用: %+v %v", claim, err)
+	}
+	for _, uid := range []uint64{1, 2} {
+		if claim, err := store.claim(ctx, uid, want); claim.instance != "instance-a" || err != nil {
+			t.Fatalf("占用缺少实例号: %+v %v", claim, err)
+		}
+	}
+	leaseKey := store.prefix + ":lease:mole"
+	if updated, err := store.client.PExpire(ctx, leaseKey, 10*time.Second).Result(); !updated || err != nil {
+		t.Fatalf("设置租约剩余时间失败: %v %v", updated, err)
+	}
+	if remaining, err := service.handleStartGameNode(nil, "mole", "instance-a", ""); remaining <= 0 || remaining > 10000 || err != nil {
+		t.Fatalf("启动回执丢失后重试不应延长租约: %d %v", remaining, err)
+	}
+	if remaining, err := service.handleRenewGameNode(nil, "mole", "instance-a"); remaining != gameNodeLeaseTTL.Milliseconds() || err != nil {
+		t.Fatalf("当前实例应能续约: %d %v", remaining, err)
+	}
+	if expired, err := store.client.PExpireAt(ctx, leaseKey, time.Unix(1, 0)).Result(); !expired || err != nil {
+		t.Fatalf("模拟 Redis 租约到期失败: %v %v", expired, err)
+	}
+	if remaining, err := service.handleRenewGameNode(nil, "mole", "instance-a"); remaining != 0 || err != nil {
+		t.Fatalf("过期实例仍能续约: %d %v", remaining, err)
+	}
+	if remaining, err := service.handleStartGameNode(nil, "mole", "instance-a", ""); remaining != 0 || err != nil {
+		t.Fatalf("过期实例以同一身份重新启动: %d %v", remaining, err)
+	}
+	if claim, err := store.get(ctx, 1); claim != (gameClaim{}) || err != nil {
+		t.Fatalf("实例未恢复却仍存在有效占用: %+v %v", claim, err)
+	}
+	if _, err := store.claim(ctx, 1, want); !errors.Is(err, errGameNodeUnavailable) {
+		t.Fatalf("节点未恢复却允许新入桌: %v", err)
+	}
+	next := gameClaim{game: "dhmj", node: "dhmj", id: "new-claim"}
+	if claim, err := store.claim(ctx, 2, next); claim != next || err != nil {
+		t.Fatalf("旧占用阻止玩家切换: %+v %v", claim, err)
+	}
+	if remaining, err := service.handleStartGameNode(nil, "mole", "instance-b", ""); remaining != gameNodeLeaseTTL.Milliseconds() || err != nil {
+		t.Fatalf("租约期满后新进程无法接管: %d %v", remaining, err)
+	}
+}
+
 // TestConcurrentGameClaimsKeepOneWinner 保护并发占用最多写入一次，两个请求都读到同一赢家。
 func TestConcurrentGameClaimsKeepOneWinner(t *testing.T) {
 	store := gameClaimStore{client: startClaimRedis(t), prefix: "test:concurrent"}
@@ -158,6 +263,12 @@ func TestGameClaimStoreUnavailable(t *testing.T) {
 	}
 	if released, err := service.handleReleaseGame(nil, 7, "dhmj", "dhmj", "claim-1"); released || !errors.Is(err, errGameClaimUnavailable) {
 		t.Fatalf("ReleaseGame on unavailable Redis: %v, %v", released, err)
+	}
+	if remaining, err := service.handleStartGameNode(nil, "mole", "instance-a", ""); remaining != 0 || !errors.Is(err, errGameClaimUnavailable) {
+		t.Fatalf("Redis 故障时启动未明确失败: %d %v", remaining, err)
+	}
+	if remaining, err := service.handleRenewGameNode(nil, "mole", "instance-a"); remaining != 0 || !errors.Is(err, errGameClaimUnavailable) {
+		t.Fatalf("Redis 故障时续约未明确失败: %d %v", remaining, err)
 	}
 	if location, err := service.handleLookup(nil, 7); location == nil || err != nil {
 		t.Fatalf("Lookup on unavailable Redis: %v, %v", location, err)

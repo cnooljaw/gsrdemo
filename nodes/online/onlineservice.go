@@ -25,6 +25,10 @@ const (
 	claimGameCommand runtime.CommandID = 5
 	// releaseGameCommand 接收 UserID、游戏名、游戏节点、占用 ID，仅删除完全匹配的占用。
 	releaseGameCommand runtime.CommandID = 6
+	// startGameNodeCommand 接收节点、实例 ID 和已确认退出的旧实例 ID。
+	startGameNodeCommand runtime.CommandID = 7
+	// renewGameNodeCommand 接收节点和实例 ID，只续有效租约。
+	renewGameNodeCommand runtime.CommandID = 8
 )
 
 var (
@@ -60,12 +64,14 @@ var _ gsr.Service = (*onlineService)(nil)
 func newOnlineService(claims gameClaimStore) *onlineService {
 	service := &onlineService{locations: make(map[uint64]onlineLocation), claims: claims}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
-		bindCommand:        service.handleBind,
-		lookupCommand:      service.handleLookup,
-		unbindCommand:      service.handleUnbind,
-		getGameCommand:     service.handleGetGame,
-		claimGameCommand:   service.handleClaimGame,
-		releaseGameCommand: service.handleReleaseGame,
+		bindCommand:          service.handleBind,
+		lookupCommand:        service.handleLookup,
+		unbindCommand:        service.handleUnbind,
+		getGameCommand:       service.handleGetGame,
+		claimGameCommand:     service.handleClaimGame,
+		releaseGameCommand:   service.handleReleaseGame,
+		startGameNodeCommand: service.handleStartGameNode,
+		renewGameNodeCommand: service.handleRenewGameNode,
 	})
 	return service
 }
