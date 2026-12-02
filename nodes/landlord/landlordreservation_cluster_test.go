@@ -12,9 +12,10 @@ import (
 	"github.com/cnooljaw/gsr/runtime"
 	landlordrpc "github.com/cnooljaw/gsrdemo/common/rpc/landlord"
 	"github.com/cnooljaw/gsrdemo/common/rpc/landlordattack"
-	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 	"github.com/cnooljaw/gsrdemo/common/table"
 )
+
+const reservationClaimID = "reservation-claim"
 
 // reservationDirectoryProbe 只在目录回调内缩短尚未确认的预留期限。
 type reservationDirectoryProbe struct {
@@ -57,7 +58,7 @@ func (*reservationTableProbe) OnStart(ctx context.Context, self gsr.ServiceConte
 
 func (probe *reservationTableProbe) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
 	value, err := probe.attackService.Handle(self, cmd, args...)
-	if cmd == landlordattack.TableJoinCommand && err == nil && probe.joinDelay != 0 {
+	if cmd == landlordattack.TableJoinGameCommand && err == nil && probe.joinDelay != 0 {
 		close(probe.joined)
 		time.Sleep(probe.joinDelay)
 	}
@@ -71,12 +72,14 @@ func startReservationTable(t *testing.T, users int, login string, delay time.Dur
 	directory := newLandlordService(landlordJournal{}, "settlement")
 	probe := &reservationDirectoryProbe{landlordService: directory}
 	memberships := make(map[uint64]string)
+	claims := make(map[uint64]string)
 	for uid := uint64(1); uid <= uint64(users); uid++ {
 		membership, err := identifier("seat-")
 		if err != nil {
 			t.Fatal(err)
 		}
 		memberships[uid] = membership
+		claims[uid] = reservationClaimID
 		probe.members = append(probe.members, table.Member{UserID: uid, LoginID: login, Membership: membership})
 	}
 	fixture := &landlordTestDirectory{Service: probe, bind: func(ids map[string]runtime.ServiceID) {
@@ -88,7 +91,7 @@ func startReservationTable(t *testing.T, users int, login string, delay time.Dur
 	joined := make(chan struct{})
 	table := &reservationTableProbe{attackService: newAttackService(room, landlordJournal{}, nil, "settlement"), joinDelay: delay, joined: joined}
 	routes := make(map[cluster.NodeID]string)
-	startLandlordTestNode(t, routes, "online", map[string]gsr.Service{onlinerpc.ServiceName: &landlordTestBackend{logins: map[uint64]string{}}})
+	startClaimTestOnline(t, routes, claims)
 	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: fixture, room: table})
 	return routes, room, memberships, joined
 }
@@ -104,7 +107,7 @@ func TestUnjoinedReservationReclaimsLiveTable(t *testing.T) {
 			routes, room, memberships, _ := startReservationTable(t, 3, login, 0)
 			if rejected {
 				for uid := uint64(1); uid <= 3; uid++ {
-					_, err := landlordTestRPC(t, routes, "landlord", room, landlordattack.TableJoinCommand, uid, login, "access-01", "agent", memberships[uid])
+					_, err := landlordTestRPC(t, routes, "landlord", room, landlordattack.TableJoinGameCommand, uid, login, "access-01", "agent", memberships[uid], reservationClaimID, false)
 					if !errors.Is(err, errLandlordStale) {
 						t.Fatalf("未明确拒绝旧登录: %v", err)
 					}
@@ -112,7 +115,7 @@ func TestUnjoinedReservationReclaimsLiveTable(t *testing.T) {
 			}
 			landlordTestValue(t, routes, "landlord", landlordrpc.ServiceName, 99, room)
 			if !rejected {
-				_, err := landlordTestRPC(t, routes, "landlord", room, landlordattack.TableJoinCommand, uint64(1), login, "access-01", "agent", memberships[1])
+				_, err := landlordTestRPC(t, routes, "landlord", room, landlordattack.TableJoinGameCommand, uint64(1), login, "access-01", "agent", memberships[1], reservationClaimID, false)
 				if !errors.Is(err, errLandlordStale) && !errors.Is(err, runtime.ErrServiceNotFound) && !errors.Is(err, runtime.ErrServiceClosed) {
 					t.Fatalf("迟到 Join 没有被拒绝: %v", err)
 				}
@@ -142,8 +145,8 @@ func TestTimedOutJoinKeepsActualMember(t *testing.T) {
 	routes, room, memberships, joined := startReservationTable(t, 1, "login", 1500*time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	caller := &landlordTestCaller{ctx: ctx, cancel: cancel, node: "landlord", name: room, cmd: landlordattack.TableJoinCommand,
-		args: []any{uint64(1), "login", "access-01", "agent", memberships[1]}}
+	caller := &landlordTestCaller{ctx: ctx, cancel: cancel, node: "landlord", name: room, cmd: landlordattack.TableJoinGameCommand,
+		args: []any{uint64(1), "login", "access-01", "agent", memberships[1], reservationClaimID, false}}
 	if err := gsr.Run(ctx, gsr.Config{Logging: logging.Config{Directory: t.TempDir()}, Cluster: gsr.ClusterConfig{Nodes: routes}}, caller); err != nil {
 		t.Fatal(err)
 	}

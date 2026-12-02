@@ -4,7 +4,6 @@
 package landlordattack
 
 const (
-	TableJoinCommand     = 1
 	TableReadyCommand    = 2
 	TablePlayCommand     = 3
 	TableSnapshotCommand = 4

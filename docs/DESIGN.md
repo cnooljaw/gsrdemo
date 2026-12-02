@@ -205,7 +205,7 @@ MoleService 的 `handleSettlementReceipt → accounting.applyReceipt` 更新较�
 
 [LandlordService](../nodes/landlord/landlordservice.go) 只管理桌预留、人数和用户路由。目录与麻将共用 [common/table](../common/table/directory.go)，占位人数包含有效预留；优先补两人桌、再补一人桌，空闲桌最后选择，同占位数任选。封桌和满桌不参与补位。无人叫地主回到等待阶段后，释放座位会把本桌重新放进选桌索引。正常结算后的桌继续封闭，离席玩家的座位照常回收。目录在同一回调内更新占位与索引。客户端不指定桌号。每桌一个 [AttackService](../nodes/landlord/attackservice.go)，具名组合私有 `attackGame` 和 `roundSettlement`，由本桌串行修改，不增加规则 Service 或共享游戏基类。
 
-斗地主恢复时目录只定位原桌，牌桌再核对真实座位和 Online 占用。占用 ID 随座保留，重登替换登录和推送地址。
+斗地主首次入座与恢复共用一个 Join，牌桌都要核对 Online 占用。恢复时目录只定位原桌，牌桌再确认真实座位。占用 ID 随座保留，重登替换登录和推送地址。
 
 目录契约 `landlord` 导出 Access 调用的 Resolve 和 Discard，牌桌命令使用 `landlordattack` 契约。目录在 Handler 中核对本地桌服务的来源，节点内协作引用源常量。恢复实例复用牌桌实现，但不注册远程名称；私有 `landlordPulse` 的计时命令不生成共享契约。牌桌 Tick 即使有共享编号，也继续拒绝远程来源。
 

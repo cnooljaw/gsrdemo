@@ -17,7 +17,6 @@ import (
 //
 //rpc:service landlordattack public
 const (
-	tableJoinCommand     runtime.CommandID = 1
 	tableReadyCommand    runtime.CommandID = 2
 	tablePlayCommand     runtime.CommandID = 3
 	tableSnapshotCommand runtime.CommandID = 4
@@ -52,7 +51,6 @@ func newAttackService(tableID table.ID, journal landlordJournal, pending *landlo
 		recovery:   pending != nil,
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
-		tableJoinCommand:     service.handleJoin,
 		tableJoinGameCommand: service.handleJoinGame,
 		tableReadyCommand:    service.handleReady,
 		tablePlayCommand:     service.handlePlay,
@@ -232,19 +230,8 @@ func (service *attackService) deletePendingSettlement(self gsr.ServiceContext) {
 	}
 }
 
-func (service *attackService) handleJoin(self gsr.CommandContext, uid uint64, login, node, agent, membership string) (map[string]any, error) {
-	return service.join(self, uid, login, node, agent, membership, "", false)
-}
-
 func (service *attackService) handleJoinGame(self gsr.CommandContext, uid uint64, login, node, agent, membership, claimID string, resumeOnly bool) (map[string]any, error) {
-	if !validIdentity(claimID) {
-		return nil, errLandlordInput
-	}
-	return service.join(self, uid, login, node, agent, membership, claimID, resumeOnly)
-}
-
-func (service *attackService) join(self gsr.CommandContext, uid uint64, login, node, agent, membership, claimID string, resumeOnly bool) (map[string]any, error) {
-	if uid == 0 || !validIdentity(login) || !validIdentity(node) || !validIdentity(agent) || !validIdentity(membership) {
+	if uid == 0 || !validIdentity(login) || !validIdentity(node) || !validIdentity(agent) || !validIdentity(membership) || !validIdentity(claimID) {
 		return nil, errLandlordInput
 	}
 	value, err := remote(self, "online", onlinerpc.ServiceName, onlinerpc.LookupCommand, uid)
@@ -273,13 +260,11 @@ func (service *attackService) join(self gsr.CommandContext, uid uint64, login, n
 		}
 	}
 	seat, exists := service.game.findSeat(uid)
-	if exists && service.game.Players[seat].ClaimID != "" && service.game.Players[seat].ClaimID != claimID {
+	if exists && service.game.Players[seat].ClaimID != claimID {
 		return nil, errLandlordClaimMismatch
 	}
-	if claimID != "" {
-		if err := checkLandlordClaim(self, uid, login, claimID); err != nil {
-			return nil, err
-		}
+	if err := checkLandlordClaim(self, uid, login, claimID); err != nil {
+		return nil, err
 	}
 	if resumeOnly && !exists {
 		// 本桌已串行处理所有先到的 Join，此预留没有实际座位。先撤销其入桌资格，再释放占用。

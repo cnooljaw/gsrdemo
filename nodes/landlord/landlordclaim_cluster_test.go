@@ -15,43 +15,47 @@ import (
 
 type claimTestOnline struct {
 	landlordTestBackend
-	claimID     string
+	claims      map[uint64]string
 	failRelease bool
 }
 
 func (backend *claimTestOnline) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
+	uid := args[0].(uint64)
 	switch cmd {
-	case onlinerpc.GetGameCommand:
-		if backend.logins[args[0].(uint64)] != args[1] {
+	case onlinerpc.GetGameCommand, onlinerpc.ClaimGameCommand:
+		if backend.currentLogin(uid) != args[1] {
 			return nil, errLandlordStale
 		}
-		if backend.claimID != "" {
-			return map[string]any{"game": "landlord", "game_node": "landlord", "claim_id": backend.claimID}, nil
+		if cmd == onlinerpc.ClaimGameCommand && backend.claims[uid] == "" {
+			backend.claims[uid] = args[4].(string)
+		}
+		if id := backend.claims[uid]; id != "" {
+			return map[string]any{"game": "landlord", "game_node": "landlord", "claim_id": id}, nil
 		}
 		return nil, nil
 	case onlinerpc.ReleaseGameCommand:
 		if backend.failRelease {
 			return nil, runtime.ErrCallTimeout
 		}
-		if args[0] != uint64(1) || args[1] != "landlord" || args[2] != "landlord" || args[3] != backend.claimID {
+		if args[1] != "landlord" || args[2] != "landlord" || args[3] != backend.claims[uid] {
 			return false, nil
 		}
-		backend.claimID = ""
+		delete(backend.claims, uid)
 		return true, nil
 	case 90:
 		backend.failRelease = args[1].(bool)
-		return nil, nil
-	case 91:
-		backend.claimID = args[1].(string)
 		return nil, nil
 	}
 	return backend.landlordTestBackend.Handle(self, cmd, args...)
 }
 
-func startClaimTestOnline(t *testing.T, routes map[cluster.NodeID]string, uid uint64, claimID string) {
+func startClaimTestOnline(t *testing.T, routes map[cluster.NodeID]string, claims map[uint64]string) {
 	t.Helper()
+	if claims == nil {
+		claims = make(map[uint64]string)
+	}
 	startLandlordTestNode(t, routes, "online", map[string]gsr.Service{onlinerpc.ServiceName: &claimTestOnline{
-		landlordTestBackend: landlordTestBackend{logins: map[uint64]string{uid: "login"}}, claimID: claimID,
+		landlordTestBackend: landlordTestBackend{logins: make(map[uint64]string)}, claims: claims,
 	}})
 }
 
@@ -70,16 +74,42 @@ func (probe *claimTestTable) Handle(self gsr.CommandContext, cmd runtime.Command
 	return probe.attackService.Handle(self, cmd, args...)
 }
 
+// TestLandlordJoinRequiresAccountClaim 保护只有携当前账号占用的正式命令可以入座。
+func TestLandlordJoinRequiresAccountClaim(t *testing.T) {
+	const uid, claimID = uint64(1), "claim-new"
+	const removedJoinCommand runtime.CommandID = 1
+	routes := map[cluster.NodeID]string{}
+	startClaimTestOnline(t, routes, nil)
+	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: newLandlordService(landlordJournal{}, "settlement")})
+	route := landlordTestValue(t, routes, "landlord", landlordrpc.ServiceName, landlordrpc.ResolveCommand, uid, "login").(map[string]any)
+	name := route["service_name"].(string)
+	args := []any{uid, "login", "access-01", "agent", route["membership"]}
+	if _, err := landlordTestRPC(t, routes, "landlord", name, removedJoinCommand, args...); !errors.Is(err, runtime.ErrUnknownCommand) {
+		t.Fatalf("旧 Join 仍能绕过占用：%v", err)
+	}
+	if _, err := landlordTestRPC(t, routes, "landlord", name, landlordattack.TableJoinGameCommand, append(args, "", false)...); !errors.Is(err, errLandlordInput) {
+		t.Fatalf("空占用 ID 未被拒绝：%v", err)
+	}
+	if _, err := landlordTestRPC(t, routes, "landlord", name, landlordattack.TableJoinGameCommand, append(args, claimID, false)...); !errors.Is(err, errLandlordClaimMismatch) {
+		t.Fatalf("账号没有占用却能入座：%v", err)
+	}
+	landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, "login", "landlord", "landlord", claimID)
+	if _, err := landlordTestRPC(t, routes, "landlord", name, landlordattack.TableJoinGameCommand, append(args, claimID, false)...); err != nil {
+		t.Fatalf("正确的占用不能入座：%v", err)
+	}
+}
+
 // TestLandlordClaimFollowsSeatAcrossReconnect 保护局中保留占用、原桌交接后旧登录失效、终局回收按占用 ID 重试。
 func TestLandlordClaimFollowsSeatAcrossReconnect(t *testing.T) {
 	const gameClaim = "claim-1"
 	uid := uint64(1)
 	table, _ := occupiedLandlordTable()
 	table.game.Phase = "playing"
+	table.game.Players[0].ClaimID = gameClaim
 	directory := directoryForLandlordClusterTables(table)
 	name := string(tableServiceName(table.game.tableID))
 	routes := map[cluster.NodeID]string{}
-	startClaimTestOnline(t, routes, uid, gameClaim)
+	startClaimTestOnline(t, routes, map[uint64]string{uid: gameClaim})
 	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{
 		landlordrpc.ServiceName: directory, name: &claimTestTable{attackService: table},
 	})
@@ -124,7 +154,7 @@ func TestLandlordClaimFollowsSeatAcrossReconnect(t *testing.T) {
 func TestLandlordResumeDoesNotCreateSeat(t *testing.T) {
 	uid := uint64(1)
 	routes := map[cluster.NodeID]string{}
-	startClaimTestOnline(t, routes, uid, "lost-table")
+	startClaimTestOnline(t, routes, map[uint64]string{uid: "lost-table"})
 	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: newLandlordService(landlordJournal{}, "settlement")})
 	if _, err := landlordTestRPC(t, routes, "landlord", landlordrpc.ServiceName, landlordrpc.ResumeCommand, uid, "login", "lost-table"); !errors.Is(err, errLandlordOriginalTableGone) {
 		t.Fatalf("找不到原桌仍然恢复：%v", err)
@@ -139,7 +169,7 @@ func TestLandlordResumeDoesNotCreateSeat(t *testing.T) {
 		return landlordTestRPC(t, routes, "landlord", route["service_name"].(string), landlordattack.TableJoinGameCommand,
 			uid, "login", "access-01", "agent", route["membership"], id, resume)
 	}
-	landlordTestValue(t, routes, "online", onlinerpc.ServiceName, 91, uid, "seat-pending")
+	landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, "login", "landlord", "landlord", "seat-pending")
 	route := resolve()
 	if _, err := join(route, "wrong-claim", true); !errors.Is(err, errLandlordClaimMismatch) {
 		t.Fatalf("不匹配的占用没有拒绝：%v", err)
@@ -150,7 +180,7 @@ func TestLandlordResumeDoesNotCreateSeat(t *testing.T) {
 	if got := landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, uid, "login"); got != nil {
 		t.Fatalf("未完成的预留仍然占用：%v", got)
 	}
-	landlordTestValue(t, routes, "online", onlinerpc.ServiceName, 91, uid, "new-join")
+	landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, "login", "landlord", "landlord", "new-join")
 	if _, err := join(resolve(), "new-join", false); err != nil {
 		t.Fatalf("核对原占用后的首次入座失败：%v", err)
 	}

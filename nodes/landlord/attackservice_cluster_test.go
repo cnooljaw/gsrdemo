@@ -133,6 +133,13 @@ func (backend *landlordTestBackend) OnStop(context.Context) error {
 	return nil
 }
 
+func (backend *landlordTestBackend) currentLogin(uid uint64) string {
+	if login := backend.logins[uid]; login != "" {
+		return login
+	}
+	return "login"
+}
+
 func (backend *landlordTestBackend) Handle(_ gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
 	uid := args[0].(uint64)
 	switch cmd {
@@ -140,11 +147,7 @@ func (backend *landlordTestBackend) Handle(_ gsr.CommandContext, cmd runtime.Com
 		backend.logins[uid] = args[1].(string)
 		return nil, nil
 	case onlinerpc.LookupCommand:
-		login := backend.logins[uid]
-		if login == "" {
-			login = "login"
-		}
-		return map[string]any{"login_id": login, "access_node": "access-01", "agent_name": "agent"}, nil
+		return map[string]any{"login_id": backend.currentLogin(uid), "access_node": "access-01", "agent_name": "agent"}, nil
 	case settlementread.GetBalanceCommand:
 		return map[string]any{"user_id": uid, "amount": int64(10000), "version": uint64(1)}, nil
 	}
@@ -241,9 +244,19 @@ func landlordTestValue(t *testing.T, routes map[cluster.NodeID]string, node, nam
 func joinLandlordTest(t *testing.T, routes map[cluster.NodeID]string, uid uint64, login string) (map[string]any, string) {
 	t.Helper()
 	landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.BindCommand, uid, login)
-	route := landlordTestValue(t, routes, "landlord", landlordrpc.ServiceName, landlordrpc.ResolveCommand, uid, login).(map[string]any)
+	candidate, err := identifier("claim-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, login, "landlord", "landlord", candidate).(map[string]any)
+	resume := claim["claim_id"] != candidate
+	command, args := runtime.CommandID(landlordrpc.ResolveCommand), []any{uid, login}
+	if resume {
+		command, args = landlordrpc.ResumeCommand, append(args, claim["claim_id"])
+	}
+	route := landlordTestValue(t, routes, "landlord", landlordrpc.ServiceName, command, args...).(map[string]any)
 	serviceName := route["service_name"].(string)
-	return landlordTestValue(t, routes, "landlord", serviceName, landlordattack.TableJoinCommand, uid, login, "access-01", "agent", route["membership"]).(map[string]any), serviceName
+	return landlordTestValue(t, routes, "landlord", serviceName, landlordattack.TableJoinGameCommand, uid, login, "access-01", "agent", route["membership"], claim["claim_id"], resume).(map[string]any), serviceName
 }
 
 // landlordReadyProbe 不创建 Pulse，固定快照观察时序；仅让第一次封桌 Send 未被接纳。
@@ -441,7 +454,7 @@ var _ gsr.Service = (*landlordReclaimProbe)(nil)
 
 func (*landlordReclaimProbe) OnStart(context.Context, gsr.ServiceContext) error { return nil }
 func (probe *landlordReclaimProbe) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
-	if cmd != 98 && cmd != landlordattack.TableJoinCommand {
+	if cmd != 98 && cmd != landlordattack.TableJoinGameCommand {
 		return probe.attackService.Handle(self, cmd, args...)
 	}
 	current := &landlordReclaimContext{CommandContext: self, blockedUID: probe.blockedUID}
@@ -572,11 +585,11 @@ func TestJoinReclaimPushesCurrentMembers(t *testing.T) {
 			}
 			routes := make(map[cluster.NodeID]string)
 			startLandlordTestNode(t, routes, "access", map[string]gsr.Service{"agent": &landlordMemberPushRecorder{}})
-			startLandlordTestNode(t, routes, "online", map[string]gsr.Service{onlinerpc.ServiceName: &landlordTestBackend{logins: map[uint64]string{}}})
+			startClaimTestOnline(t, routes, map[uint64]string{joining.UserID: "claim-4"})
 			startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{
 				landlordrpc.ServiceName: directory, serviceName: &landlordReclaimProbe{attackService: table, blockedUID: scenario.blockedUID},
 			})
-			_, err := landlordTestRPC(t, routes, "landlord", serviceName, landlordattack.TableJoinCommand, joining.UserID, joining.LoginID, "access-01", "agent", joining.Membership)
+			_, err := landlordTestRPC(t, routes, "landlord", serviceName, landlordattack.TableJoinGameCommand, joining.UserID, joining.LoginID, "access-01", "agent", joining.Membership, "claim-4", false)
 			if (scenario.blockedUID != 0 && !errors.Is(err, runtime.ErrMailboxFull)) || (scenario.blockedUID == 0 && err != nil) {
 				t.Fatalf("Join 没有保留原处理结果: %v", err)
 			}
@@ -653,10 +666,15 @@ func TestJoinReconcilesUnconfirmedLeave(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			table, _ := occupiedLandlordTable()
+			var claims map[uint64]string
+			if !afterRelease {
+				table.game.Players[0].ClaimID = "original-claim"
+				claims = map[uint64]string{uid: "original-claim"}
+			}
 			old := table.game.Players[0]
 			probe := &landlordLeaveProbe{attackService: table, afterRelease: afterRelease}
 			routes := map[cluster.NodeID]string{}
-			startLandlordTestNode(t, routes, "online", map[string]gsr.Service{onlinerpc.ServiceName: &landlordTestBackend{logins: map[uint64]string{}}})
+			startClaimTestOnline(t, routes, claims)
 			startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: directoryForLandlordClusterTables(table), string(tableServiceName(table.game.tableID)): probe})
 			if left := landlordTestValue(t, routes, "landlord", string(tableServiceName(table.game.tableID)), landlordattack.TableLeaveCommand, uint64(1), "login"); left != true {
 				t.Fatal("释放错误阻止了接纳离开")
@@ -740,7 +758,7 @@ func TestSlowMemberReleaseKeepsSnapshotResponsive(t *testing.T) {
 // TestAttackRejoinAndPulse 保护随机凑桌、叫抢中的原手牌重连、旧身份清理隔离及真实 Pulse 超时推进，其他桌仍可准备。
 func TestAttackRejoinAndPulse(t *testing.T) {
 	routes := map[cluster.NodeID]string{}
-	startLandlordTestNode(t, routes, "online", map[string]gsr.Service{onlinerpc.ServiceName: &landlordTestBackend{logins: map[uint64]string{}}})
+	startClaimTestOnline(t, routes, nil)
 	reads := map[string]gsr.Service{}
 	for _, name := range []string{settlementread.ServiceName} {
 		reads[name] = &landlordTestBackend{}
