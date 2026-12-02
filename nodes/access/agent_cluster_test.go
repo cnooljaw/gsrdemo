@@ -312,6 +312,42 @@ func TestAccessCanSwitchAfterOriginalTableGone(t *testing.T) {
 	}
 }
 
+// TestAccessUnconfirmedGameClaim 保护占用申请回执丢失时，只清理本次申请，保留更早的占用。
+func TestAccessUnconfirmedGameClaim(t *testing.T) {
+	for _, test := range []struct {
+		name, scenario string
+		originalClaim  bool
+	}{
+		{name: "调用超时", scenario: "claim-reply-lost"},
+		{name: "存储响应丢失", scenario: "claim-store-reply-lost"},
+		{name: "已有同游戏占用", scenario: "claim-reply-lost", originalClaim: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			address, backend, _ := startAccessBusinessFixture(t, test.scenario, nil)
+			client := dialAccess(t, address)
+			accessLoginResponse(t, client, "alice", "password", &demopb.LoginResponse{})
+			if test.originalClaim {
+				login := accessFixtureRPC(t, backend, 99).(map[string]any)["login_id"]
+				accessFixtureRPC(t, backend, onlinerpc.ClaimGameCommand, uint64(7), login, "mole", "mole", "original-claim")
+			}
+			failed := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"})
+			if failed.GetMsgId() != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
+				t.Fatalf("占用申请结果未知应返回原错误：%v", failed)
+			}
+			request := &demopb.EnterTableRequest{Game: "dhmj"}
+			if test.originalClaim {
+				accessExpectResumeGame(t, client, request, "mole")
+				return
+			}
+			var entered demopb.EnterTableResponse
+			accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, request, &entered)
+			if entered.GetSnapshot().GetDhmj() == nil {
+				t.Fatalf("只写入占用却挡住改选麻将：%v", &entered)
+			}
+		})
+	}
+}
+
 func accessExpectResumeGame(t *testing.T, client *accessClient, request *demopb.EnterTableRequest, game string) {
 	t.Helper()
 	var response demopb.EnterTableResponse

@@ -227,13 +227,13 @@ Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice
 | `UnbindCommand` | 3 | Agent 通常用 Call，清理未确认登录时用 Send | `U, L` | 仅在 LoginID 匹配时删除当前位置并返回 true |
 | `GetGameCommand` | 4 | Agent 登录后 Call | `U, L` | 当前登录查询账号占用；无占用返回 nil。登录回包只带游戏名，查询出错时省略提示 |
 | `ClaimGameCommand` | 5 | Agent 普通入桌时 Call | `U, L, game string, gameNode string, claimID string` | 当前登录原子取得占用；已有占用时原样返回。Agent 区分本次新占用和已有原游戏 |
-| `ReleaseGameCommand` | 6 | 游戏确认回收，或 Agent 确认首次进入被拒后 Call | `U, game string, gameNode string, claimID string` | 只删除完整匹配的占用并返回 true，无记录或不匹配返回 false。无需连接仍在线 |
+| `ReleaseGameCommand` | 6 | 游戏确认回收后调用。Agent 在本次占用申请结果未知或首次入桌被明确拒绝时也可调用 | `U, game string, gameNode string, claimID string` | 只删除完整匹配的占用并返回 true，无记录或不匹配返回 false。无需连接仍在线 |
 
 位置 map 含 `login_id/access_node/agent_name string`。不同 LoginID 按目录实际处理顺序替换；当前 LoginID 绑定不同地址报冲突，不修改状态。已被替换或解绑的旧 LoginID 不得再次 Bind；有限的当前重复提交规则不是永久幂等。
 
 Bind 超时可能已经生效，access 不自动重发，只尝试清理候选 LoginID 并关闭连接；Lookup 只给当时快照，不证明远端从未执行。位置命中不保证连接仍然存活；旧连接清理不会删除新绑定，Online 重启后需要显式登录重建。
 
-占用 map 含 `game/game_node/claim_id string`。调用方为每次新占用生成新的 ID。`online.stale_login` 表示登录已失效；`online.game_claim_unavailable` 或 Call 超时都不表示账号空闲，结果未知时先查当前占用，不能重放旧的 Claim。释放命令属于可信节点之间的 RPC；游戏节点确认可切换后，须停止接纳该占用 ID 的入桌与恢复，再释放记录。Redis 与生命周期边界见 [Online 设计](DESIGN.md#4-online-位置目录)。
+占用 map 含 `game/game_node/claim_id string`。Access 为每次新占用生成新的 ID。`online.stale_login` 表示登录已失效。占用申请超时或回包异常时，Access 尚未转发入桌，只用本次生成的 ID 尝试一次条件释放，再返回原错误。释放未确认时按后续入桌请求核对当前占用。游戏节点确认可切换后，须停止接纳该占用 ID 的入桌与恢复，再释放记录。Redis 与生命周期边界见 [Online 设计](DESIGN.md#4-online-位置目录)。
 
 ### 2.4 mole：进入与桌内操作
 

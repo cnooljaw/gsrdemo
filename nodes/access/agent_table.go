@@ -35,11 +35,11 @@ func (agent *agent) onEnterTable(self gsr.CommandContext, reply protocol.Context
 	}
 	snapshot, err := game.EnterTable(self, entry)
 	if err != nil {
-		if gameEntryError(err, game.Name(), "original_table_gone") {
+		if entryStatusIs(err, runtime.ErrorCode(game.Name()+".original_table_gone")) {
 			return replyEnterFailure(reply, game, errOriginalGameGone)
 		}
 		// 原连接可能在读取占用之后完成离桌。只在 Online 确认后给客户端明确结果。
-		if entry.resumeOnly && gameEntryError(err, game.Name(), "game_claim_mismatch") {
+		if entry.resumeOnly && entryStatusIs(err, runtime.ErrorCode(game.Name()+".game_claim_mismatch")) {
 			if _, claimErr := agent.claimEntry(self, game.Name(), true); claimErr != nil {
 				return replyEnterFailure(reply, game, claimErr)
 			}
@@ -47,10 +47,7 @@ func (agent *agent) onEnterTable(self gsr.CommandContext, reply protocol.Context
 		// 只有本次新占用且游戏已明确拒绝进入时才释放。未知结果交给原游戏核对。
 		var unknown *unknownEnterError
 		if !entry.resumeOnly && !errors.As(err, &unknown) && !errors.Is(err, errInvalidBackendReply) && !enterOutcomeUnknown(err) {
-			name := game.Name()
-			if _, releaseErr := agent.call(self, "online", onlinerpc.ServiceName, onlinerpc.ReleaseGameCommand, agent.session.userID, name, name, entry.claimID); releaseErr != nil {
-				_ = self.Logger().Error("未确认释放被拒绝的入桌占用", "game", name, "error", releaseErr.Error())
-			}
+			agent.releaseEntryClaim(self, game.Name(), entry.claimID)
 		}
 		return err
 	}
@@ -93,6 +90,10 @@ func (agent *agent) claimEntry(self gsr.ServiceContext, game string, resumeOnly 
 			return gameEntry{}, err
 		}
 		value, err = agent.call(self, "online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, login, game, game, candidate)
+		// 请求还未发给游戏，候选占用可能已写入。按候选 ID 尝试释放一次。
+		if enterOutcomeUnknown(err) || errors.Is(err, runtime.ErrServicePanicked) || entryStatusIs(err, "online.game_claim_unavailable") {
+			agent.releaseEntryClaim(self, game, candidate)
+		}
 	}
 	if err != nil {
 		return gameEntry{}, err
@@ -102,6 +103,9 @@ func (agent *agent) claimEntry(self gsr.ServiceContext, game string, resumeOnly 
 	node, _ := claim["game_node"].(string)
 	id, _ := claim["claim_id"].(string)
 	if name == "" || node != name || id == "" {
+		if candidate != "" {
+			agent.releaseEntryClaim(self, game, candidate)
+		}
 		return gameEntry{}, errInvalidBackendReply
 	}
 	if name != game {
@@ -110,9 +114,19 @@ func (agent *agent) claimEntry(self gsr.ServiceContext, game string, resumeOnly 
 	return gameEntry{claimID: id, resumeOnly: id != candidate}, nil
 }
 
-func gameEntryError(err error, game, code string) bool {
+func (agent *agent) releaseEntryClaim(self gsr.ServiceContext, game, claimID string) {
+	value, err := agent.call(self, "online", onlinerpc.ServiceName, onlinerpc.ReleaseGameCommand, agent.session.userID, game, game, claimID)
+	if _, ok := value.(bool); err == nil && !ok {
+		err = errInvalidBackendReply
+	}
+	if err != nil {
+		_ = self.Logger().Error("入桌占用释放未确认", "game", game, "error", err.Error())
+	}
+}
+
+func entryStatusIs(err error, code runtime.ErrorCode) bool {
 	var status *runtime.StatusError
-	return errors.As(err, &status) && status.Code == runtime.ErrorCode(game+"."+code)
+	return errors.As(err, &status) && status.Code == code
 }
 
 // gameForEntry 在同一次遍历中找到目标组件并检查同连接的入桌互斥。

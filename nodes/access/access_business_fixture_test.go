@@ -139,6 +139,14 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 			if service.claim == nil {
 				service.claim = map[string]any{"game": args[2], "game_node": args[3], "claim_id": args[4]}
 			}
+			if args[2] == "mole" && args[4] != "original-claim" {
+				switch service.scenario {
+				case "claim-reply-lost":
+					return nil, runtime.ErrCallTimeout
+				case "claim-store-reply-lost":
+					return nil, runtime.NewStatusError(runtime.ErrorClassDomain, "online.game_claim_unavailable", "game claim storage is unavailable")
+				}
+			}
 			return service.claim, nil
 		case onlinerpc.ReleaseGameCommand:
 			if service.claim != nil && service.claim["game"] == args[1] && service.claim["game_node"] == args[2] && service.claim["claim_id"] == args[3] {
