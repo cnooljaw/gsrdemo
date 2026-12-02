@@ -370,10 +370,7 @@ func verifyLandlordRecovery(t *testing.T, ctx context.Context, gates []string, p
 				if login.GetResumeGame() != "landlord" {
 					t.Fatalf("重启前的占用丢失：%v", &login)
 				}
-				result := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "landlord", ResumeOnly: true})
-				if result.GetMsgId() != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
-					t.Fatalf("严格恢复不存在的原桌却开了新桌：%v", result)
-				}
+				accessExpectOriginalTableGone(t, client, "landlord")
 				_ = client.Close()
 			}
 			// 结算记录删除与离线座位回收虽在同一次 Pulse 中推进，外部可先看到结算已入账。

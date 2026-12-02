@@ -4,7 +4,7 @@ import { create, fromBinary } from "@bufbuild/protobuf";
 import type { DemoClient } from "./client.js";
 import { runLandlord } from "./landlord.js";
 import { landlordView, type LandlordView } from "./landlord_state.js";
-import { EnterTableRequestSchema, LandlordSettlementSchema, MsgId, TableSnapshotSchema } from "./gen/demo/v1/game_pb.js";
+import { EnterTableRequestSchema, EnterTableResponseSchema, LandlordSettlementSchema, MsgId, TableSnapshotSchema } from "./gen/demo/v1/game_pb.js";
 
 // 保护重新进入正在进行的牌局时不发送 Ready，也没有 90 秒整局限制。
 test("斗地主重入继续当前阶段", async () => {
@@ -28,7 +28,7 @@ test("斗地主重入继续当前阶段", async () => {
       calls.push(id);
       if (id === MsgId.C2S_ENTER_TABLE) {
         assert.equal(fromBinary(EnterTableRequestSchema, payload).game, "landlord");
-        return { snapshot };
+        return create(EnterTableResponseSchema, { result: { case: "snapshot", value: snapshot } });
       }
       if (id === MsgId.C2S_LEAVE_TABLE) return {};
       throw new Error(`unexpected request ${id}`);
@@ -66,7 +66,8 @@ test("斗地主动作失败后恢复而不重复提交", async () => {
     },
     async request(id: number) {
       calls.push(id);
-      if (id === MsgId.C2S_ENTER_TABLE || id === MsgId.C2S_GET_TABLE_SNAPSHOT) return { snapshot };
+      if (id === MsgId.C2S_ENTER_TABLE) return create(EnterTableResponseSchema, { result: { case: "snapshot", value: snapshot } });
+      if (id === MsgId.C2S_GET_TABLE_SNAPSHOT) return { snapshot };
       if (id === MsgId.C2S_LANDLORD_PLAY) throw new Error("unknown outcome");
       if (id === MsgId.C2S_LEAVE_TABLE) return {};
       throw new Error(`unexpected request ${id}`);
@@ -105,7 +106,7 @@ test("斗地主回到等待阶段后重新准备一次", async () => {
     },
     async request(id: number) {
       calls.push(id);
-      if (id === MsgId.C2S_ENTER_TABLE) return { snapshot };
+      if (id === MsgId.C2S_ENTER_TABLE) return create(EnterTableResponseSchema, { result: { case: "snapshot", value: snapshot } });
       if (id === MsgId.C2S_READY_TABLE || id === MsgId.C2S_LEAVE_TABLE) return {};
       throw new Error(`unexpected request ${id}`);
     },
@@ -139,7 +140,7 @@ test("斗地主准备结果未知时通过场景确认", async () => {
       },
       async request(id: number) {
         calls.push(id);
-        if (id === MsgId.C2S_ENTER_TABLE) return { snapshot };
+        if (id === MsgId.C2S_ENTER_TABLE) return create(EnterTableResponseSchema, { result: { case: "snapshot", value: snapshot } });
         if (id === MsgId.C2S_READY_TABLE) throw new Error("ready outcome unknown");
         if (id === MsgId.C2S_GET_TABLE_SNAPSHOT) return { snapshot: recovered };
         if (id === MsgId.C2S_LEAVE_TABLE) return {};

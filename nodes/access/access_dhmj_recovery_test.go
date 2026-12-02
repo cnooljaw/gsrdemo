@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	commonv1 "github.com/cnooljaw/gsr/protocol/gen/go/gsr/common/v1"
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -43,10 +42,7 @@ func joinDhmjProcessTable(t *testing.T, gate string, player accessDemoPlayer, re
 		t.Fatalf("原麻将局仍在，重登未提示恢复：%v", &login)
 	}
 	if checkSwitch {
-		rejected := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"})
-		if rejected.GetMsgId() != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
-			t.Fatalf("换连接后绕过麻将占用进入地鼠：%v", rejected)
-		}
+		accessExpectResumeGame(t, client, &demopb.EnterTableRequest{Game: "mole"}, "dhmj")
 	}
 	var enter demopb.EnterTableResponse
 	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj", ResumeOnly: resume}, &enter)

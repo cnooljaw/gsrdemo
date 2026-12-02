@@ -10,6 +10,7 @@ import (
 	"github.com/cnooljaw/gsr/runtime"
 	"github.com/cnooljaw/gsrdemo/common/rpc/accessagent"
 	"github.com/cnooljaw/gsrdemo/common/rpc/dhmjattack"
+	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 	"github.com/gorilla/websocket"
 	"google.golang.org/protobuf/proto"
@@ -98,9 +99,7 @@ func TestAccessSharedTableSnapshot(t *testing.T) {
 		t.Fatalf("斗地主快照没有保留对应座位的玩法状态：%v", players)
 	}
 	dhmj := &demopb.EnterTableRequest{Game: "dhmj"}
-	if got := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, dhmj); got.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
-		t.Fatalf("尚在斗地主桌时可以进入麻将：%v", got)
-	}
+	accessExpectResumeGame(t, client, dhmj, "landlord")
 	accessProcessResponse(t, client, demopb.MsgId_C2S_LEAVE_TABLE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveTableRequest{}, &demopb.ActionAck{})
 	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, dhmj, &demopb.EnterTableResponse{})
 	var current demopb.GetTableSnapshotResponse
@@ -230,18 +229,14 @@ func TestAccessDhmjReconnectAndLeave(t *testing.T) {
 	if got := accessRequest(t, old, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"}); got.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) {
 		t.Fatal(got)
 	}
-	if got := accessRequest(t, old, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}); got.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
-		t.Fatalf("麻将入桌后仍能进入地鼠：%v", got)
-	}
+	accessExpectResumeGame(t, old, &demopb.EnterTableRequest{Game: "mole"}, "dhmj")
 	current := dialAccess(t, gateAddress)
 	var login demopb.LoginResponse
 	accessLoginResponse(t, current, "alice", "password", &login)
 	if login.GetResumeGame() != "dhmj" {
 		t.Fatalf("换连接丢失原游戏：%v", &login)
 	}
-	if got := accessRequest(t, current, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}); got.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
-		t.Fatalf("新连接绕过账号占用进入其他游戏：%v", got)
-	}
+	accessExpectResumeGame(t, current, &demopb.EnterTableRequest{Game: "mole"}, "dhmj")
 	response := accessRequest(t, current, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj", ResumeOnly: true})
 	var joined demopb.EnterTableResponse
 	if err := proto.Unmarshal(response.Payload, &joined); err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) ||
@@ -272,12 +267,43 @@ func TestAccessResumeNeverCreatesNewGame(t *testing.T) {
 	gateAddress, _, _ := startAccessBusiness(t)
 	client := dialAccess(t, gateAddress)
 	accessLoginResponse(t, client, "alice", "password", &demopb.LoginResponse{})
-	got := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "landlord", ResumeOnly: true})
-	if got.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
-		t.Fatalf("没有原游戏时恢复请求反而开了新桌：%v", got)
-	}
+	accessExpectOriginalTableGone(t, client, "landlord")
 	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE,
 		&demopb.EnterTableRequest{Game: "mole"}, &demopb.EnterTableResponse{})
+}
+
+// TestAccessResumeAfterConcurrentRelease 保护原占用在读取后、恢复前被旧连接释放时，明确返回原座消失。
+func TestAccessResumeAfterConcurrentRelease(t *testing.T) {
+	gateAddress, backend, _ := startAccessBusinessFixture(t, "release-before-resume", nil)
+	client := dialAccess(t, gateAddress)
+	accessLoginResponse(t, client, "alice", "password", &demopb.LoginResponse{})
+	login := accessFixtureRPC(t, backend, 99).(map[string]any)["login_id"]
+	accessFixtureRPC(t, backend, onlinerpc.ClaimGameCommand, uint64(7), login, "mole", "mole", "original-claim")
+	accessExpectOriginalTableGone(t, client, "mole")
+	var enter demopb.EnterTableResponse
+	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}, &enter)
+	if enter.GetSnapshot() == nil {
+		t.Fatalf("重新选择后应正常入桌：%v", &enter)
+	}
+}
+
+func accessExpectResumeGame(t *testing.T, client *accessClient, request *demopb.EnterTableRequest, game string) {
+	t.Helper()
+	var response demopb.EnterTableResponse
+	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, request, &response)
+	if response.GetResumeGame() != game {
+		t.Fatalf("应提示恢复 %q：%v", game, &response)
+	}
+}
+
+func accessExpectOriginalTableGone(t *testing.T, client *accessClient, game string) {
+	t.Helper()
+	var response demopb.EnterTableResponse
+	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE,
+		&demopb.EnterTableRequest{Game: game, ResumeOnly: true}, &response)
+	if response.GetOriginalTableGone() == nil {
+		t.Fatalf("应确认 %q 原桌已消失：%v", game, &response)
+	}
 }
 
 // TestAccessDhmjActionRequests 保护六种客户端动作的 RPC 类型与参数顺序、通用成功回包和麻将规则错误。

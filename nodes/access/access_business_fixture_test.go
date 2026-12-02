@@ -168,6 +168,12 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 		if command != moleentry.MoleEnterGameCommand || len(args) != 6 || args[4] == "" {
 			return nil, runtime.ErrUnknownCommand
 		}
+		if service.scenario == "release-before-resume" && args[5] == true {
+			if err := fixtureReleaseGame(self, args[0], "mole", args[4]); err != nil {
+				return nil, err
+			}
+			return nil, runtime.NewStatusError(runtime.ErrorClassDomain, "mole.game_claim_mismatch", "game claim has changed")
+		}
 		if service.scenario == "enter-busy-domain" {
 			return nil, runtime.NewStatusError(runtime.ErrorClassDomain, "mole.busy", "busy")
 		}

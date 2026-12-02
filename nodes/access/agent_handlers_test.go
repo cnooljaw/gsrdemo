@@ -98,7 +98,7 @@ func TestAgentGameListAdmissionAndDispatch(t *testing.T) {
 	if got, err := agent.gameForEntry(third.Name()); err != nil || got != third {
 		t.Fatalf("未选择当前游戏供重入：%v %v", got, err)
 	}
-	if _, err := agent.gameForEntry(first.Name()); !errors.Is(err, errEnterRequired) {
+	if _, err := agent.gameForEntry(first.Name()); !errors.Is(err, resumeGameRequired(third.Name())) {
 		t.Fatal(err)
 	}
 	if err := agent.onLogin(nil, protocol.Context{}, &demopb.LoginRequest{}); !errors.Is(err, errAlreadyLoggedIn) {

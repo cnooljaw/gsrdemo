@@ -8,7 +8,7 @@ import {
   DhmjDealPushSchema, DhmjDiscardPushSchema, DhmjDiscardRequestSchema, DhmjDrawPushSchema, DhmjFlowerPushSchema,
   DhmjMeldPushSchema, DhmjMeldSchema, DhmjRespondRequestSchema, DhmjRoundEndPushSchema,
   DhmjSeatPushSchema, DhmjSettlementPushSchema, DhmjSnapshotSchema, DhmjTrusteePushSchema,
-  DhmjTurnPushSchema, EnterTableRequestSchema, MsgId, TableSnapshotSchema,
+  DhmjTurnPushSchema, EnterTableRequestSchema, EnterTableResponseSchema, MsgId, TableSnapshotSchema,
 } from "./gen/demo/v1/game_pb.js";
 
 type ViewInit = MessageInitShape<typeof DhmjSnapshotSchema>
@@ -230,7 +230,7 @@ for (const nextWindowFirst of [false, true]) {
       async request(id: MsgId, payload: Uint8Array) {
         if (id === MsgId.C2S_ENTER_TABLE) {
           assert.equal(fromBinary(EnterTableRequestSchema, payload).game, "dhmj");
-          return { snapshot: tableSnapshot(snapshot) };
+          return create(EnterTableResponseSchema, { result: { case: "snapshot", value: tableSnapshot(snapshot) } });
         }
         if (id === MsgId.C2S_DHMJ_RESPOND) {
           windows.push(fromBinary(DhmjRespondRequestSchema, payload).windowId);
@@ -263,7 +263,7 @@ test("麻将出牌结果未知时恢复同一轮次也只提交一次", async ()
       sent.push(id);
       if (id === MsgId.C2S_ENTER_TABLE) {
         assert.equal(fromBinary(EnterTableRequestSchema, payload).game, "dhmj");
-        return { snapshot: tableSnapshot(snapshot) };
+        return create(EnterTableResponseSchema, { result: { case: "snapshot", value: tableSnapshot(snapshot) } });
       }
       if (id === MsgId.C2S_DHMJ_DISCARD) {
         const discard = fromBinary(DhmjDiscardRequestSchema, payload);

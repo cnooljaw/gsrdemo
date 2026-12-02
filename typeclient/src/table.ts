@@ -8,7 +8,16 @@ import {
 export async function enterTable(client: DemoClient, game: string, resumeOnly = false) {
   const response = await client.request(MsgId.C2S_ENTER_TABLE,
     toBinary(EnterTableRequestSchema, create(EnterTableRequestSchema, { game, resumeOnly })), MsgId.S2C_ENTER_TABLE, EnterTableResponseSchema);
-  return response.snapshot;
+  switch (response.result.case) {
+    case "snapshot":
+      return response.result.value;
+    case "resumeGame":
+      throw new Error(`账号仍在 ${response.result.value}，请先恢复原游戏`);
+    case "originalTableGone":
+      throw new Error("原座位已消失，请重新选择游戏");
+    default:
+      throw new Error("入桌回包缺少结果");
+  }
 }
 
 export async function getTableSnapshot(client: DemoClient) {

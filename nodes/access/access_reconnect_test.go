@@ -72,21 +72,26 @@ func accessLoginMole(t *testing.T, address string, player *accessDemoPlayer, ori
 	if login.UserId != player.id {
 		t.Fatalf("跨接入身份变化: got=%d want=%d", login.UserId, player.id)
 	}
-	if originalGone {
-		if game := login.GetResumeGame(); game != "" && game != "mole" {
-			t.Fatalf("返回了错误的恢复目标：%v", &login)
-		}
-		result := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole", ResumeOnly: true})
-		if result.GetMsgId() != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
-			t.Fatalf("没有原桌却返回恢复成功：%v", result)
-		}
+	if game := login.GetResumeGame(); game != "" && game != "mole" {
+		t.Fatalf("返回了错误的恢复目标：%v", &login)
 	}
 	var enter demopb.EnterTableResponse
-	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}, &enter)
+	newEntry := true
+	if originalGone {
+		accessExpectOriginalTableGone(t, client, "mole")
+	} else if login.GetResumeGame() == "mole" {
+		accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE,
+			&demopb.EnterTableRequest{Game: "mole", ResumeOnly: true}, &enter)
+		newEntry = enter.GetOriginalTableGone() != nil
+	}
+	if newEntry {
+		// 验收程序在确认旧座消失后明确选择一次新入桌。
+		accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}, &enter)
+	}
 	if enter.GetSnapshot().GetTableId() == "" || enter.GetSnapshot().GetMole().GetSilver() == nil {
 		t.Fatalf("重连缺少快照或初始余额: %v", &enter)
 	}
-	return client, enter.Snapshot
+	return client, enter.GetSnapshot()
 }
 
 func accessNextSnapshot(t *testing.T, client *accessClient, tableId string) *demopb.TableSnapshot {

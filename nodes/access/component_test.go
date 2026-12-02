@@ -173,8 +173,12 @@ func TestLeaveAllowsGameSwitchOnlyAfterConfirmation(t *testing.T) {
 			} {
 				callErr = failure
 				response, err := requestWithHandlers(t, handlers, demopb.MsgId_C2S_LEAVE_TABLE, nil)
-				_, enterErr := requestWithHandlers(t, handlers, demopb.MsgId_C2S_ENTER_TABLE, enter)
-				if !errors.Is(err, failure) || !game.Entered() || !errors.Is(enterErr, errEnterRequired) ||
+				blocked, enterErr := requestWithHandlers(t, handlers, demopb.MsgId_C2S_ENTER_TABLE, enter)
+				var entry demopb.EnterTableResponse
+				if enterErr != nil || blocked.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) || proto.Unmarshal(blocked.Payload, &entry) != nil || entry.GetResumeGame() != test.game {
+					t.Fatalf("离桌未确认后应提示原游戏：%v %v", blocked, enterErr)
+				}
+				if !errors.Is(err, failure) || !game.Entered() ||
 					next.Entered() || response.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
 					t.Fatalf("离桌未确认却解除互斥：%v %v", response, err)
 				}

@@ -476,7 +476,15 @@ message EnterTableRequest {
 }
 
 message EnterTableResponse {
-  TableSnapshot snapshot = 1;
+  message OriginalSeatMissing {}
+
+  oneof result {
+    TableSnapshot snapshot = 1;
+    // 账号仍占用的游戏。客户端可以对该游戏发起恢复请求。
+    string resume_game = 2;
+    // 原座位已消失。客户端可以重新选择游戏。
+    OriginalSeatMissing original_table_gone = 3;
+  }
 }
 
 message ReadyTableRequest {}

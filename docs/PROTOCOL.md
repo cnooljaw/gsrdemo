@@ -40,12 +40,18 @@
 
 | 操作 | 请求 ID → 响应 ID | 请求字段 | 成功响应 |
 | --- | --- | --- | --- |
-| `EnterTable` | 1301 → 1302 | `game string, resume_only bool` | `EnterTableResponse.snapshot`。正常选择游戏时允许新入桌；根据登录提示回原桌时传 `resume_only=true`，无原座返回错误 |
+| `EnterTable` | 1301 → 1302 | `game string, resume_only bool` | `EnterTableResponse.result`，三种结果见下表 |
 | `ReadyTable` | 1311 → 1005 | 空 | `ActionAck`，斗地主或麻将确认准备，准备和开局状态由事件通知。地鼠入桌即玩 |
 | `GetTableSnapshot` | 1321 → 1322 | 空 | `GetTableSnapshotResponse.snapshot`，恢复当前可见场景 |
 | `LeaveTable` | 1331 → 1005 | 空 | `ActionAck`，清除本连接的当前桌路由 |
 
-登录回包有 `resume_game` 时，客户端优先对该游戏发起 `resume_only=true` 的入桌请求。普通入桌发现同一游戏仍有占用时，也只恢复原桌。原座已消失和账号仍占用其他游戏，两种情况都返回相同的通用 `ErrorResponse`。用户可另发普通入桌请求，Access 会重新核对占用。超时、通信故障导致入桌结果未知时，保留已有占用供后续核对。
+| 入桌结果 | 客户端处理 |
+| --- | --- |
+| `snapshot TableSnapshot` | 已入桌，应用快照 |
+| `resume_game string` | 账号仍占用该游戏，对该游戏发起 `resume_only=true` 的请求 |
+| `original_table_gone` | 原座已消失，或已无原占用。让玩家重新选择，再发普通入桌请求 |
+
+登录回包有 `resume_game` 时，客户端优先恢复该游戏。普通入桌发现同一游戏仍有占用时，也只恢复原桌。若恢复时游戏节点报告占用已变更，Access 向 Online 核对当前占用后再返回业务结果。超时和通信故障仍走通用错误处理，已有占用留待后续核对。
 
 地鼠确认成员已移除且占用已释放后回应离桌成功。斗地主和麻将的局中离桌只撤销当前连接的操作权，牌局继续托管；原占用按游戏本身的回收规则释放。Leave 未确认时可按原路由重试。
 

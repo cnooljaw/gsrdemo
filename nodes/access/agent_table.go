@@ -12,9 +12,12 @@ import (
 
 var (
 	errTableGameUnavailable = runtime.NewStatusError(runtime.ErrorClassDomain, "access.table_game_unavailable", "game unavailable for this table operation")
-	errResumeGameRequired   = runtime.NewStatusError(runtime.ErrorClassDomain, "access.resume_game_required", "return to the original game before switching")
-	errOriginalGameGone     = runtime.NewStatusError(runtime.ErrorClassDomain, "access.original_table_gone", "original table is unavailable")
+	errOriginalGameGone     = errors.New("original table is unavailable")
 )
+
+type resumeGameRequired string
+
+func (resumeGameRequired) Error() string { return "return to the original game before switching" }
 
 type gameEntry struct {
 	claimID    string
@@ -24,16 +27,22 @@ type gameEntry struct {
 func (agent *agent) onEnterTable(self gsr.CommandContext, reply protocol.Context, request *demopb.EnterTableRequest) error {
 	game, err := agent.gameForEntry(request.Game)
 	if err != nil {
-		return err
+		return replyEnterFailure(reply, err)
 	}
 	entry, err := agent.claimEntry(self, game.Name(), request.GetResumeOnly())
 	if err != nil {
-		return err
+		return replyEnterFailure(reply, err)
 	}
 	snapshot, err := game.EnterTable(self, entry)
 	if err != nil {
 		if originalTableGone(err, game.Name()) {
-			return errOriginalGameGone
+			return replyEnterFailure(reply, errOriginalGameGone)
+		}
+		// 原连接可能在读取占用之后完成离桌。只在 Online 确认后给客户端明确结果。
+		if entry.resumeOnly && gameEntryError(err, game.Name(), "game_claim_mismatch") {
+			if _, claimErr := agent.claimEntry(self, game.Name(), true); claimErr != nil {
+				return replyEnterFailure(reply, claimErr)
+			}
 		}
 		// 只有本次新占用且游戏已明确拒绝进入时才释放。未知结果交给原游戏核对。
 		var unknown *unknownEnterError
@@ -45,7 +54,23 @@ func (agent *agent) onEnterTable(self gsr.CommandContext, reply protocol.Context
 		}
 		return err
 	}
-	return reply.Response(uint32(demopb.MsgId_S2C_ENTER_TABLE), &demopb.EnterTableResponse{Snapshot: snapshot})
+	return reply.Response(uint32(demopb.MsgId_S2C_ENTER_TABLE), &demopb.EnterTableResponse{
+		Result: &demopb.EnterTableResponse_Snapshot{Snapshot: snapshot},
+	})
+}
+
+func replyEnterFailure(reply protocol.Context, err error) error {
+	var resume resumeGameRequired
+	response := &demopb.EnterTableResponse{}
+	switch {
+	case errors.As(err, &resume):
+		response.Result = &demopb.EnterTableResponse_ResumeGame{ResumeGame: string(resume)}
+	case errors.Is(err, errOriginalGameGone):
+		response.Result = &demopb.EnterTableResponse_OriginalTableGone{OriginalTableGone: &demopb.EnterTableResponse_OriginalSeatMissing{}}
+	default:
+		return err
+	}
+	return reply.Response(uint32(demopb.MsgId_S2C_ENTER_TABLE), response)
 }
 
 // claimEntry 只在进入时访问 Online；恢复请求绝不创建新的占用。
@@ -77,14 +102,18 @@ func (agent *agent) claimEntry(self gsr.ServiceContext, game string, resumeOnly 
 		return gameEntry{}, errInvalidBackendReply
 	}
 	if name != game {
-		return gameEntry{}, errResumeGameRequired
+		return gameEntry{}, resumeGameRequired(name)
 	}
 	return gameEntry{claimID: id, resumeOnly: id != candidate}, nil
 }
 
 func originalTableGone(err error, game string) bool {
+	return gameEntryError(err, game, "original_table_gone")
+}
+
+func gameEntryError(err error, game, code string) bool {
 	var status *runtime.StatusError
-	return errors.As(err, &status) && status.Code == runtime.ErrorCode(game+".original_table_gone")
+	return errors.As(err, &status) && status.Code == runtime.ErrorCode(game+"."+code)
 }
 
 // gameForEntry 在同一次遍历中找到目标组件并检查同连接的入桌互斥。
@@ -93,15 +122,19 @@ func (agent *agent) gameForEntry(name string) (gameComponent, error) {
 		return nil, err
 	}
 	var target gameComponent
+	var occupied string
 	for _, game := range agent.games {
 		if game.Name() == name {
 			target = game
 		} else if game.Entered() {
-			return nil, errEnterRequired
+			occupied = game.Name()
 		}
 	}
 	if target == nil {
 		return nil, errTableGameUnavailable
+	}
+	if occupied != "" {
+		return nil, resumeGameRequired(occupied)
 	}
 	return target, nil
 }
