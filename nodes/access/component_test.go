@@ -14,6 +14,8 @@ import (
 	landlordrpc "github.com/cnooljaw/gsrdemo/common/rpc/landlord"
 	"github.com/cnooljaw/gsrdemo/common/rpc/landlordattack"
 	molerpc "github.com/cnooljaw/gsrdemo/common/rpc/mole"
+	"github.com/cnooljaw/gsrdemo/common/rpc/moleentry"
+	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -64,14 +66,14 @@ func TestMoleLeaveRequiresConfirmation(t *testing.T) {
 			mole := newComMole(componentDependencies{
 				Identity: func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} },
 				Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, command runtime.CommandID, args ...any) (any, error) {
-					if node != "mole" || service != molerpc.ServiceName || command != molerpc.MoleLeaveCommand ||
-						len(args) != 2 || args[0] != uint64(7) || args[1] != "current" {
+					if node != "mole" || service != moleentry.ServiceName || command != moleentry.MoleLeaveGameCommand ||
+						len(args) != 3 || args[0] != uint64(7) || args[1] != "current" || args[2] != "claim" {
 						t.Fatalf("离开请求未使用当前路由和身份: %s/%s/%d %v", node, service, command, args)
 					}
 					return test.value, test.err
 				},
 			})
-			mole.tableID = "attack"
+			mole.tableID, mole.claimID = "attack", "claim"
 			response, err := componentRequest(t, mole, demopb.MsgId_C2S_LEAVE_TABLE)
 			if !errors.Is(err, test.want) || mole.Entered() != (test.want != nil) {
 				t.Fatalf("离开确认错误: entered=%v err=%v want=%v", mole.Entered(), err, test.want)
@@ -96,10 +98,10 @@ func TestLandlordEnterDiscardsMissingTableByID(t *testing.T) {
 		err     error
 	}{
 		{landlordrpc.ServiceName, landlordrpc.ResolveCommand, map[string]any{"table_id": "table-a", "service_name": "service-a", "membership": "seat-a"}, nil},
-		{"service-a", landlordattack.TableJoinCommand, nil, runtime.ErrServiceNotFound},
+		{"service-a", landlordattack.TableJoinGameCommand, nil, runtime.ErrServiceNotFound},
 		{landlordrpc.ServiceName, landlordrpc.DiscardCommand, nil, nil},
 		{landlordrpc.ServiceName, landlordrpc.ResolveCommand, map[string]any{"table_id": "table-b", "service_name": "service-b", "membership": "seat-b"}, nil},
-		{"service-b", landlordattack.TableJoinCommand, map[string]any{"table_id": "table-b"}, nil},
+		{"service-b", landlordattack.TableJoinGameCommand, map[string]any{"table_id": "table-b"}, nil},
 	}
 	calls := 0
 	game := newComLandlord(componentDependencies{
@@ -126,34 +128,35 @@ func TestLandlordEnterDiscardsMissingTableByID(t *testing.T) {
 	}
 }
 
-// TestLeaveAllowsGameSwitchOnlyAfterConfirmation 保护三款游戏在离桌未确认时继续互斥，原服务消失后才允许切换。
+// TestLeaveAllowsGameSwitchOnlyAfterConfirmation 保护离桌未确认时保留连接路由；地鼠须等明确释放回执。
 func TestLeaveAllowsGameSwitchOnlyAfterConfirmation(t *testing.T) {
 	for _, test := range []struct {
 		game, next string
 		service    cluster.ServiceName
 		command    runtime.CommandID
 	}{
-		{"mole", "landlord", molerpc.ServiceName, molerpc.MoleLeaveCommand},
+		{"mole", "landlord", moleentry.ServiceName, moleentry.MoleLeaveGameCommand},
 		{"landlord", "dhmj", "old-table-service", landlordattack.TableLeaveCommand},
 		{"dhmj", "mole", "old-table-service", dhmjattack.TableLeaveCommand},
 	} {
 		t.Run(test.game, func(t *testing.T) {
 			var callErr error
 			calls := 0
-			agent := &agent{session: agentSession{userID: 7, loginID: "current"}}
+			agent := &agent{session: agentSession{userID: 7, loginID: "current"}, call: fixtureClaimCall}
 			deps := componentDependencies{
 				Identity: agent.session.snapshot,
 				Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, cmd runtime.CommandID, args ...any) (any, error) {
 					if string(node) != test.game || service != test.service || cmd != test.command ||
-						len(args) != 2 || args[0] != uint64(7) || args[1] != "current" {
+						len(args) < 2 || args[0] != uint64(7) || args[1] != "current" ||
+						(test.game == "mole" && (len(args) != 3 || args[2] != "claim")) {
 						t.Fatalf("离桌未使用原路由和当前登录：%s/%s/%d %v", node, service, cmd, args)
 					}
 					calls++
-					return nil, callErr
+					return true, callErr
 				},
 			}
 			mole := newComMole(deps)
-			mole.tableID = "old-table"
+			mole.tableID, mole.claimID = "old-table", "claim"
 			landlord := newComLandlord(deps)
 			landlord.tableID, landlord.tableService = "old-table", "old-table-service"
 			dhmj := newComDhmj(deps)
@@ -177,6 +180,9 @@ func TestLeaveAllowsGameSwitchOnlyAfterConfirmation(t *testing.T) {
 				}
 			}
 			callErr = runtime.ErrServiceNotFound
+			if test.game == "mole" {
+				callErr = nil
+			}
 			response, err := requestWithHandlers(t, handlers, demopb.MsgId_C2S_LEAVE_TABLE, nil)
 			if err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ACTION_ACK) || response.RequestId != 1 ||
 				game.Entered() || calls != 4 {
@@ -268,13 +274,20 @@ func componentRequest(t *testing.T, game gameComponent, id demopb.MsgId) (*commo
 	var request proto.Message
 	switch id {
 	case demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_C2S_READY_TABLE, demopb.MsgId_C2S_LEAVE_TABLE, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT:
-		agent := &agent{games: []gameComponent{game}, session: agentSession{userID: 7}}
+		agent := &agent{games: []gameComponent{game}, session: agentSession{userID: 7}, call: fixtureClaimCall}
 		handlers = agent.protocolHandlers()
 		if id == demopb.MsgId_C2S_ENTER_TABLE {
 			request = &demopb.EnterTableRequest{Game: game.Name()}
 		}
 	}
 	return requestWithHandlers(t, handlers, id, request)
+}
+
+func fixtureClaimCall(_ gsr.ServiceContext, node cluster.NodeID, name cluster.ServiceName, command runtime.CommandID, args ...any) (any, error) {
+	if node == "online" && name == onlinerpc.ServiceName && command == onlinerpc.ClaimGameCommand && len(args) == 5 {
+		return map[string]any{"game": args[2], "game_node": args[3], "claim_id": args[4]}, nil
+	}
+	return nil, runtime.ErrUnknownCommand
 }
 
 func requestWithHandlers(t *testing.T, handlers map[uint32]any, id demopb.MsgId, request proto.Message) (*commonv1.Envelope, error) {
@@ -385,7 +398,7 @@ func TestGameReadsCurrentIdentity(t *testing.T) {
 	}
 }
 
-// TestGameDisconnectClearsRouteOnFailure 保护离开失败仍清空组标识；地鼠固定入口可重复清理，牌桌无路由时不再调用。
+// TestGameDisconnectClearsRouteOnFailure 保护断线清理失败也收口连接状态，关闭后不再从旧连接重发。
 func TestGameDisconnectClearsRouteOnFailure(t *testing.T) {
 	calls := 0
 	deps := componentDependencies{Identity: func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} }, Call: func(_ gsr.ServiceContext, _ cluster.NodeID, _ cluster.ServiceName, _ runtime.CommandID, _ ...any) (any, error) {
@@ -394,6 +407,7 @@ func TestGameDisconnectClearsRouteOnFailure(t *testing.T) {
 	}}
 	mole, landlord := newComMole(deps), newComLandlord(deps)
 	mole.tableID, landlord.tableID, landlord.tableService = "attack", "room", "room-service"
+	mole.claimID = "claim"
 	for _, game := range []gameComponent{mole, landlord} {
 		if !game.Entered() {
 			t.Fatal("缺少测试路由")
@@ -404,16 +418,11 @@ func TestGameDisconnectClearsRouteOnFailure(t *testing.T) {
 		if game.Entered() {
 			t.Fatalf("%s 失败后仍持有路由", game.Name())
 		}
-		err := game.Disconnect(nil)
-		if game.Name() == "mole" {
-			if !errors.Is(err, runtime.ErrCallTimeout) {
-				t.Fatal(err)
-			}
-		} else if err != nil {
+		if err := game.Disconnect(nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if calls != 3 {
+	if calls != 2 {
 		t.Fatalf("清理失败后再次调用了下游: calls=%d", calls)
 	}
 }
@@ -425,12 +434,13 @@ func TestMoleDisconnectWithoutGroup(t *testing.T) {
 		Identity: func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} },
 		Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, command runtime.CommandID, args ...any) (any, error) {
 			calls++
-			if node != "mole" || service != molerpc.ServiceName || command != molerpc.MoleLeaveCommand || len(args) != 2 || args[0] != uint64(7) || args[1] != "current" {
+			if node != "mole" || service != moleentry.ServiceName || command != moleentry.MoleLeaveGameCommand || len(args) != 3 || args[0] != uint64(7) || args[1] != "current" || args[2] != "claim" {
 				t.Fatalf("无组标识清理错误: %s/%s/%d %v", node, service, command, args)
 			}
 			return true, nil
 		},
 	})
+	mole.claimID = "claim"
 	if mole.Entered() {
 		t.Fatal("不应伪造已进入状态")
 	}

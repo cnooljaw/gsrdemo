@@ -1,6 +1,6 @@
 # TypeScript CLI · 游戏演示客户端
 
-CLI 通过 Access 登录，按 `--game` 运行地鼠、斗地主或定海麻将。客户端消费服务端事件，维护用于演示的本地场景。
+CLI 通过 Access 登录，优先按照 `resume_game` 恢复原桌；没有恢复提示时按 `--game` 运行地鼠、斗地主或定海麻将。原桌不可恢复时本次运行结束，可以重新选择游戏。
 
 - [src/index.ts](src/index.ts) 解析参数、完成认证与登录，并运行地鼠演示或转交牌类流程。
 - [src/client.ts](src/client.ts) 处理 WebSocket、请求关联和推送分发。[src/secure_auth.ts](src/secure_auth.ts) 实现传输认证。UserID、银子和序号使用 `bigint`。

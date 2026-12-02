@@ -131,7 +131,7 @@ const (
 
 | 顺序 | 要完成的工作 | 核对位置与结果 |
 | --- | --- | --- |
-| 1. 确认职责 | 明确谁持有玩法和座位状态、需要哪些状态、预期规模与执行频率。按状态归属和等待边界决定 Service 与节点划分 | 写明离开是否释放席位、是否需要托管、重登何时交还操作权。规则写入 DESIGN，未实现事项留在末尾 |
+| 1. 确认职责 | 明确谁持有玩法和座位状态、需要哪些状态、预期规模与执行频率。按状态归属和等待边界决定 Service 与节点划分 | 写明离开何时释放座位和账号占用、是否托管、重登何时交还操作权。规则写入 DESIGN，未实现事项留在末尾 |
 | 2. 定义调用契约 | 在 PROTOCOL 按 C/S、跨节点和本地协作列出调用方、目标、顺序参数、结果、错误及重试身份 | 远程参数遵循 GSR 规范类型；固定入口、动态实例或服务池的寻址方式明确 |
 | 3. 实现 Service | 名称和命令块放在 Service 附近，标记整 Service 的 public/private；显式编写 Dispatcher 和 Handler，再由 MainService 组装 | 固定入口用 `name=`；动态实例省略；编号显式且在同一 Service 内唯一，公私标记不代替来源校验 |
 | 4. 生成 RPC 契约 | 执行 README 的 `generate rpc` 入口，核对 `common/rpc/<service>/commands.gen.go` 后再接调用方 | 跨节点引用生成常量，节点内部优先引用源定义；源定义和产物一并入库，不手改生成文件 |
@@ -142,9 +142,9 @@ const (
 
 **从地鼠 Enter 看一条最小接线**：
 
-1. [game.proto](../nodes/access/proto/demo/v1/game.proto) 定义客户端消息，生成 Go/TS 类型；[comMole.ProtocolHandlers](../nodes/access/commole.go) 将 Enter MsgID 直接绑定 `onEnter`。
-2. `onEnter` 读取当前连接身份、检查进入准入，使用生成的 [moleentry 契约](../common/rpc/moleentry/commands.gen.go) Call 地鼠入口；入口和游戏 Service 的命令、Handler 与组装分别在 [MoleEntryService](../nodes/mole/moleentryservice.go)、[MoleService](../nodes/mole/moleservice.go) 和 [MainService](../nodes/mole/main_service.go)。
-3. `onEnter` 先提取并核对桌 ID，立即保存，再校验快照和余额。完整回包校验通过后才用 `reply.Response` 响应。若回包非法，已知路由供关闭连接时清理。地鼠的 `Disconnect` 即使缺桌 ID，也会按 UserID 和 LoginID 尽力离开。推送由 `CommandHandlers` 注册，[Agent](../nodes/access/agent.go) 的 `games` 清单统一组装注册和清理。
+1. [game.proto](../nodes/access/proto/demo/v1/game.proto) 定义公共 `EnterTable`，由 Agent 的 [onEnterTable](../nodes/access/agent_table.go) 核对账号占用并分发给对应组件。
+2. [comMole](../nodes/access/commole.go) 使用生成的 [moleentry 契约](../common/rpc/moleentry/commands.gen.go) Call 地鼠入口，传占用 ID 和是否仅恢复；[MoleEntryService](../nodes/mole/moleentryservice.go) 核对占用，再 Call [MoleService](../nodes/mole/moleservice.go) 入桌。
+3. 组件提取桌 ID，再校验快照和余额；全部通过后 Agent 才响应。地鼠收到未知结果时，即使没有桌 ID，仍按原占用尽力清理。推送由组件的 `CommandHandlers` 注册，Agent 的 `games` 清单统一组装。
 
 新游戏替换自己的协议、Service 和校验，不复制地鼠记账规则。客户端协议生成与 RPC 常量生成是两个独立步骤；以上只展示进入链路，超时、离开及资金边界须按该游戏实际设计补齐。
 

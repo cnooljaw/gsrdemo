@@ -16,6 +16,7 @@ import (
 type comMole struct {
 	deps    componentDependencies
 	tableID table.ID
+	claimID string // 未确认入桌时也保留，断线清理不依赖桌号。
 }
 
 var _ gameComponent = (*comMole)(nil)
@@ -32,13 +33,19 @@ func (mole *comMole) Name() string {
 
 var errMoleTargetUnavailable = runtime.NewStatusError(runtime.ErrorClassDomain, "mole.target_unavailable", "target is unavailable")
 
-func (mole *comMole) EnterTable(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
+func (mole *comMole) EnterTable(self gsr.CommandContext, entry gameEntry) (*demopb.TableSnapshot, error) {
 	identity := mole.deps.Identity()
-	value, err := mole.deps.Call(self, "mole", moleentry.ServiceName, moleentry.MoleEnterCommand,
-		identity.UserID, identity.LoginID, string(identity.AccessNode), string(identity.AgentName))
+	value, err := mole.deps.Call(self, "mole", moleentry.ServiceName, moleentry.MoleEnterGameCommand,
+		identity.UserID, identity.LoginID, string(identity.AccessNode), string(identity.AgentName), entry.claimID, entry.resumeOnly)
 	if err != nil {
+		if originalTableGone(err, mole.Name()) {
+			mole.tableID, mole.claimID = "", ""
+		} else if enterOutcomeUnknown(err) {
+			mole.claimID = entry.claimID
+		}
 		return nil, enterFailure(err)
 	}
+	mole.claimID = entry.claimID
 	fields, ok := value.(map[string]any)
 	if !ok {
 		return nil, errInvalidBackendReply
@@ -129,11 +136,11 @@ func (mole *comMole) LeaveTable(self gsr.CommandContext) error {
 	if err := mole.requireGame(identity); err != nil {
 		return err
 	}
-	value, err := mole.deps.Call(self, "mole", molerpc.ServiceName, molerpc.MoleLeaveCommand, identity.UserID, identity.LoginID)
-	if err := leaveTableResult(value, err); err != nil {
+	value, err := mole.deps.Call(self, "mole", moleentry.ServiceName, moleentry.MoleLeaveGameCommand, identity.UserID, identity.LoginID, mole.claimID)
+	if err := actionResult(value, err); err != nil {
 		return err
 	}
-	mole.tableID = ""
+	mole.tableID, mole.claimID = "", ""
 	return nil
 }
 
@@ -182,11 +189,11 @@ func (mole *comMole) CommandHandlers() map[runtime.CommandID]any {
 
 // Disconnect 尽力离开并清空路由；失败由所属 Agent 记录，组件不关闭连接。
 func (mole *comMole) Disconnect(self gsr.ServiceContext) error {
-	defer func() { mole.tableID = "" }()
+	defer func() { mole.tableID, mole.claimID = "", "" }()
 	identity := mole.deps.Identity()
-	if identity.UserID == 0 || identity.LoginID == "" {
+	if identity.UserID == 0 || identity.LoginID == "" || mole.claimID == "" {
 		return nil
 	}
-	_, err := mole.deps.Call(self, "mole", molerpc.ServiceName, molerpc.MoleLeaveCommand, identity.UserID, identity.LoginID)
+	_, err := mole.deps.Call(self, "mole", moleentry.ServiceName, moleentry.MoleLeaveGameCommand, identity.UserID, identity.LoginID, mole.claimID)
 	return err
 }

@@ -61,15 +61,17 @@ func verifyAccessOnlineUnavailable(t *testing.T, ctx context.Context, online acc
 		t.Fatalf("Online 不可用时丢账或重复: count=%d err=%v", count, err)
 	}
 
-	accessProcessResponse(t, bound, demopb.MsgId_C2S_LEAVE_TABLE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveTableRequest{}, &demopb.ActionAck{})
+	if result := accessRequest(t, bound, demopb.MsgId_C2S_LEAVE_TABLE, &demopb.LeaveTableRequest{}); result.GetMsgId() != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
+		t.Fatalf("Online 不可用时误确认账号占用已释放：%v", result)
+	}
 	t.Logf("SIGKILL Online：新登录被拒且连接关闭；已有玩家沿原连接收到新推送、命中并入账，余额 %d，版本 %d → %d", amount, previousVersion, version)
 
-	// Online 不持久化目录；只恢复本测试节点，再由客户端重新登录建立新身份。
+	// 登录目录由重登重建；未释放的游戏占用仍留在 Redis。
 	startAccessProcess(t, online.binary, []string{"-config", online.config}, online.address)
 	if location := accessOnlineRPC(t, online.address, onlinerpc.LookupCommand, players[0].id); location != nil {
 		t.Fatalf("Online 重启不应保留旧目录: %v", location)
 	}
-	recovered, snapshot := accessLoginAndEnter(t, gateAddress, &players[0])
+	recovered, snapshot := accessLoginMole(t, gateAddress, &players[0], true)
 	location := accessOnlineRPC(t, online.address, onlinerpc.LookupCommand, players[0].id).(map[string]any)
 	if location["access_node"] != "access-02" || location["login_id"] == previous["login_id"] {
 		t.Fatalf("Online 重启后未建立新绑定: %v", location)

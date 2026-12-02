@@ -10,10 +10,10 @@ import (
 )
 
 type tableEntryRPC struct {
-	node                   cluster.NodeID
-	directory              cluster.ServiceName
-	resolve, discard, join runtime.CommandID
-	retryCode              runtime.ErrorCode // 牌桌确认原座已经回收，可以重新 Resolve。
+	node                           cluster.NodeID
+	directory                      cluster.ServiceName
+	resolve, resume, discard, join runtime.CommandID
+	retryCode                      runtime.ErrorCode // 牌桌确认原座已经回收，可以重新 Resolve。
 }
 
 type tableRoute struct {
@@ -22,9 +22,14 @@ type tableRoute struct {
 }
 
 // joinNamedTable 返回应保留的路由。Join 已执行或结果未知时，断线清理仍需要该地址。
-func joinNamedTable(self gsr.CommandContext, deps componentDependencies, identity agentIdentity, rpc tableEntryRPC) (tableRoute, any, error) {
+func joinNamedTable(self gsr.CommandContext, deps componentDependencies, identity agentIdentity, rpc tableEntryRPC, entry gameEntry) (tableRoute, any, error) {
+	command := rpc.resolve
+	args := []any{identity.UserID, identity.LoginID}
+	if entry.resumeOnly {
+		command, args = rpc.resume, append(args, entry.claimID)
+	}
 	for attempt := 0; attempt < 2; attempt++ {
-		value, err := deps.Call(self, rpc.node, rpc.directory, rpc.resolve, identity.UserID, identity.LoginID)
+		value, err := deps.Call(self, rpc.node, rpc.directory, command, args...)
 		if err != nil {
 			return tableRoute{}, nil, enterFailure(err)
 		}
@@ -37,11 +42,11 @@ func joinNamedTable(self gsr.CommandContext, deps componentDependencies, identit
 		}
 		route := tableRoute{id: table.ID(id), service: cluster.ServiceName(service)}
 		snapshot, err := deps.Call(self, rpc.node, route.service, rpc.join,
-			identity.UserID, identity.LoginID, string(identity.AccessNode), string(identity.AgentName), membership)
+			identity.UserID, identity.LoginID, string(identity.AccessNode), string(identity.AgentName), membership, entry.claimID, entry.resumeOnly)
 		if err == nil {
 			return route, snapshot, nil
 		}
-		// 只有明确桌已消失才清理整张桌的路由。单个座位过期只需重新选桌。
+		// 只有明确桌已消失才清理其路由。再次请求仍遵守进入或原桌恢复的模式。
 		if errors.Is(err, runtime.ErrServiceNotFound) || errors.Is(err, runtime.ErrServiceClosed) || errors.Is(err, runtime.ErrServicePanicked) {
 			if _, discardErr := deps.Call(self, rpc.node, rpc.directory, rpc.discard, id); discardErr != nil {
 				return tableRoute{}, nil, discardErr
@@ -49,7 +54,7 @@ func joinNamedTable(self gsr.CommandContext, deps componentDependencies, identit
 			continue
 		}
 		var status *runtime.StatusError
-		if rpc.retryCode != "" && errors.As(err, &status) && status.Code == rpc.retryCode {
+		if !entry.resumeOnly && rpc.retryCode != "" && errors.As(err, &status) && status.Code == rpc.retryCode {
 			continue
 		}
 		if enterOutcomeUnknown(err) {

@@ -58,6 +58,7 @@ type accessBackendFixture struct {
 	barrier  *accessEntryBarrier
 	role     string
 	current  map[string]any
+	claim    map[string]any
 	hits     chan<- []any
 	failBind bool
 	scenario string
@@ -71,7 +72,7 @@ func (service *accessBackendFixture) OnStart(context.Context, gsr.ServiceContext
 func (service *accessBackendFixture) OnStop(context.Context) error { return nil }
 
 func (service *accessBackendFixture) Handle(self gsr.CommandContext, command runtime.CommandID, args ...any) (any, error) {
-	entry := service.role == moleentry.ServiceName || service.role == "room-service" && command == landlordattack.TableJoinCommand
+	entry := service.role == moleentry.ServiceName && command == moleentry.MoleEnterGameCommand || service.role == "room-service" && command == landlordattack.TableJoinGameCommand
 	snapshot := service.scenario == "landlord-snapshot-order" && service.role == "room-service" && command == landlordattack.TableSnapshotCommand
 	if service.barrier != nil && (service.scenario != "landlord-snapshot-order" && entry || snapshot) {
 		select {
@@ -127,7 +128,24 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 			case "login-game-unavailable":
 				return nil, runtime.NewStatusError(runtime.ErrorClassDomain, "online.game_claim_unavailable", "game claim storage is unavailable")
 			}
+			if service.claim != nil {
+				return service.claim, nil
+			}
 			return nil, nil
+		case onlinerpc.ClaimGameCommand:
+			if len(args) != 5 || args[0] != uint64(7) || service.current == nil || args[1] != service.current["login_id"] {
+				return nil, runtime.ErrInvalidCommandArguments
+			}
+			if service.claim == nil {
+				service.claim = map[string]any{"game": args[2], "game_node": args[3], "claim_id": args[4]}
+			}
+			return service.claim, nil
+		case onlinerpc.ReleaseGameCommand:
+			if service.claim != nil && service.claim["game"] == args[1] && service.claim["game_node"] == args[2] && service.claim["claim_id"] == args[3] {
+				service.claim = nil
+				return true, nil
+			}
+			return false, nil
 		case 98:
 			return nil, self.Cluster().Send(cluster.NodeID(service.current["access_node"].(string)), cluster.ServiceName(service.current["agent_name"].(string)), runtime.CommandID(args[0].(uint64)), args[1:]...)
 		case 97:
@@ -140,7 +158,14 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 			return service.current, nil
 		}
 	case moleentry.ServiceName:
-		if command != moleentry.MoleEnterCommand {
+		if command == moleentry.MoleLeaveGameCommand {
+			if service.current != nil && service.current["login_id"] != args[1] {
+				return nil, errFixtureStaleLogin
+			}
+			service.current = nil
+			return true, fixtureReleaseGame(self, args[0], "mole", args[2])
+		}
+		if command != moleentry.MoleEnterGameCommand || len(args) != 6 || args[4] == "" {
 			return nil, runtime.ErrUnknownCommand
 		}
 		if service.scenario == "enter-busy-domain" {
@@ -161,11 +186,13 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 		if service.scenario == "invalid-enter-balance" {
 			snapshot["silver"] = map[string]any{"balance": "invalid"}
 		}
+		service.current = map[string]any{"login_id": args[1]}
 		return snapshot, nil
 	case landlordrpc.ServiceName:
 		return map[string]any{"table_id": "room", "service_name": "room-service", "membership": "member"}, nil
 	case "room-service":
-		if command == landlordattack.TableJoinCommand {
+		if command == landlordattack.TableJoinGameCommand {
+			service.current = map[string]any{"login_id": args[1], "claim_id": args[5]}
 			service.hits <- []any{"join-landlord"}
 			if service.scenario == "enter-timeout-landlord" {
 				return nil, runtime.ErrCallTimeout
@@ -174,7 +201,7 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 		}
 		if command == landlordattack.TableLeaveCommand {
 			service.hits <- []any{"leave-landlord", args[0], args[1]}
-			return true, nil
+			return true, service.releaseCardGame(self, "landlord", args[0], args[1])
 		}
 		if command == landlordattack.TableSnapshotCommand && service.scenario == "landlord-snapshot-order" {
 			return map[string]any{
@@ -186,7 +213,7 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 			}, nil
 		}
 	case dhmjrpc.ServiceName:
-		if command == dhmjrpc.ResolveCommand && len(args) == 2 {
+		if command == dhmjrpc.ResolveCommand && len(args) == 2 || command == dhmjrpc.ResumeCommand && len(args) == 3 {
 			return map[string]any{"table_id": "dhmj-1", "service_name": "dhmj-table-dhmj-1", "membership": "seat-dhmj"}, nil
 		}
 	case "dhmj-table-dhmj-1":
@@ -196,14 +223,14 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 		if command == dhmjattack.TableLeaveCommand {
 			service.hits <- []any{"leave-dhmj", args[0], args[1]}
 		}
-		if command == dhmjattack.TableJoinCommand && len(args) == 5 && args[2] == "access-01" && args[3] != "" && args[4] == "seat-dhmj" {
-			service.current = map[string]any{"user_id": args[0], "login_id": args[1]}
+		if command == dhmjattack.TableJoinGameCommand && len(args) == 7 && args[2] == "access-01" && args[3] != "" && args[4] == "seat-dhmj" {
+			service.current = map[string]any{"user_id": args[0], "login_id": args[1], "claim_id": args[5]}
 		}
 		if service.current == nil || service.current["user_id"] != args[0] || service.current["login_id"] != args[1] {
 			return nil, runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.stale_login", "stale mahjong login")
 		}
 		switch command {
-		case dhmjattack.TableJoinCommand, dhmjattack.TableSnapshotCommand:
+		case dhmjattack.TableJoinGameCommand, dhmjattack.TableSnapshotCommand:
 			return map[string]any{
 				"table_id": "dhmj-1", "seat": int64(0), "phase": "playing",
 				"revision": uint64(8),
@@ -214,8 +241,7 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 		case dhmjattack.TableReadyCommand:
 			return true, nil
 		case dhmjattack.TableLeaveCommand:
-			service.current = nil
-			return true, nil
+			return true, service.releaseCardGame(self, "dhmj", args[0], args[1])
 		}
 		switch command {
 		case dhmjattack.TableDiscardCommand, dhmjattack.TableRespondCommand, dhmjattack.TableSelfWinCommand,
@@ -268,6 +294,35 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 		}
 	}
 	return nil, runtime.ErrUnknownCommand
+}
+
+var errFixtureStaleLogin = runtime.NewStatusError(runtime.ErrorClassDomain, "fixture.stale_login", "stale fixture login")
+
+func fixtureReleaseGame(self gsr.ServiceContext, uid any, game string, claimID any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := self.CallName(ctx, onlinerpc.ServiceName, onlinerpc.ReleaseGameCommand, uid, game, game, claimID)
+	return err
+}
+
+func (service *accessBackendFixture) releaseCardGame(self gsr.ServiceContext, game string, uid, login any) error {
+	if service.current == nil || service.current["login_id"] != login {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	value, err := self.CallName(ctx, onlinerpc.ServiceName, 99)
+	if err != nil {
+		return err
+	}
+	location, _ := value.(map[string]any)
+	if location["login_id"] != login {
+		// 模拟局中换连接：旧 Agent 离桌后原座仍保留。
+		return nil
+	}
+	claim := service.current["claim_id"]
+	service.current = nil
+	return fixtureReleaseGame(self, uid, game, claim)
 }
 
 func fixtureSnapshot() map[string]any {

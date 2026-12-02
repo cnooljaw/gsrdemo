@@ -15,7 +15,7 @@ type gameComponent interface {
 	ProtocolHandlers() map[uint32]any
 	CommandHandlers() map[runtime.CommandID]any
 	Entered() bool
-	EnterTable(gsr.CommandContext) (*demopb.TableSnapshot, error)
+	EnterTable(gsr.CommandContext, gameEntry) (*demopb.TableSnapshot, error)
 	TableSnapshot(gsr.CommandContext) (*demopb.TableSnapshot, error)
 	LeaveTable(gsr.CommandContext) error
 	Disconnect(gsr.ServiceContext) error
@@ -42,9 +42,11 @@ func (identity agentIdentity) RequireLogin() error {
 // Identity 每次读取当前快照。
 type componentDependencies struct {
 	Identity func() agentIdentity
-	Call     func(self gsr.ServiceContext, node cluster.NodeID, name cluster.ServiceName, command runtime.CommandID, args ...any) (any, error)
+	Call     backendCall
 	Push     func(uint32, proto.Message) error
 }
+
+type backendCall func(self gsr.ServiceContext, node cluster.NodeID, name cluster.ServiceName, command runtime.CommandID, args ...any) (any, error)
 
 var (
 	// errLoginRequired 表示当前连接尚未登录。

@@ -15,8 +15,8 @@
 | 请求与响应 | `KIND_REQUEST` 使用非零 `request_id`，`KIND_RESPONSE` 携带原 `request_id` |
 | 服务端推送 | `KIND_PUSH` 使用 `request_id=0`，按所属游戏的事件规则更新状态 |
 | 身份与路由 | 客户端不填写 UserID、LoginID、节点或 Service 地址，由 Agent 根据当前连接补齐 |
-| 进入准入 | 游戏请求要求已登录。每条连接同一时间只允许进入一款游戏。入桌核对 Online 绑定，之后的游戏请求核对服务端座位记录的 LoginID 和成员状态。Leave 生效后，需重新进入才能操作或请求快照 |
-| 切换游戏 | 收到当前游戏的 Leave 成功回执后可进入另一款游戏。超时后的处理见[公共桌协议](#13-公共桌协议) |
+| 进入准入 | 游戏请求要求已登录。同一账号同一时间只占用一款游戏。入桌核对 Online 绑定和占用，桌内请求核对座位上的 LoginID 和成员状态 |
+| 切换游戏 | 只有原游戏占用已释放才能进入另一款游戏。Leave 确认的是本连接离桌，牌局内离桌仍保留占用。见[公共桌协议](#13-公共桌协议) |
 | 64 位整数 | 银子、UserID、SpawnSeq、Turn、版本和修订号在 TS 中使用 bigint，不先转 Number 再计算 |
 | 消息交错 | 推送与其他请求响应可能交错；按当前路由、事件序号和余额修订号处理，不用到达顺序推断业务先后 |
 | 超时 | 超时不表示未执行；客户端不自动重发命中或出牌，不换操作 ID 掩盖未知结果 |
@@ -40,12 +40,14 @@
 
 | 操作 | 请求 ID → 响应 ID | 请求字段 | 成功响应 |
 | --- | --- | --- | --- |
-| `EnterTable` | 1301 → 1302 | `game string` | `EnterTableResponse.snapshot`，加入随机桌或恢复原座 |
+| `EnterTable` | 1301 → 1302 | `game string, resume_only bool` | `EnterTableResponse.snapshot`。正常选择游戏时允许新入桌；根据登录提示回原桌时传 `resume_only=true`，无原座返回错误 |
 | `ReadyTable` | 1311 → 1005 | 空 | `ActionAck`，斗地主或麻将确认准备，准备和开局状态由事件通知。地鼠入桌即玩 |
 | `GetTableSnapshot` | 1321 → 1322 | 空 | `GetTableSnapshotResponse.snapshot`，恢复当前可见场景 |
 | `LeaveTable` | 1331 → 1005 | 空 | `ActionAck`，清除本连接的当前桌路由 |
 
-每条连接同时只能进入一款游戏。地鼠、斗地主和麻将都在原服务确认离开，或明确返回 `runtime.service_not_found` 时清理路由并允许切换游戏。超时、通信失败和业务拒绝保留原路由，客户端可再次请求离桌。
+登录回包有 `resume_game` 时，客户端优先对该游戏发起 `resume_only=true` 的入桌请求。普通入桌如发现同一游戏仍有占用，也只走原桌恢复；其他游戏的请求被拒绝。确认原座消失也不自动新开桌，用户可另发普通入桌请求。超时、通信故障和未知结果不作为释放占用的依据。
+
+地鼠确认成员已移除且占用已释放后回应离桌成功。斗地主和麻将的局中离桌只撤销当前连接的操作权，牌局继续托管；原占用按游戏本身的回收规则释放。Leave 未确认时可按原路由重试。
 
 `TableSnapshot` 包含 `table_id`、本人 `seat`、`phase`、在座 `players` 和事件 `revision`。每个玩家包含 `user_id`、`seat` 和 `ready`。玩法场景通过 `oneof state` 返回。地鼠使用 `mole MoleSnapshot`，斗地主使用 `landlord LandlordSnapshot`，麻将使用 `dhmj DhmjSnapshot`。
 
@@ -218,8 +220,8 @@ Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice
 | `LookupCommand` | 2 | 游戏进入协调，Call | `U` | 当前位置 map，无记录时返回 nil |
 | `UnbindCommand` | 3 | Agent 通常用 Call，清理未确认登录时用 Send | `U, L` | 仅在 LoginID 匹配时删除当前位置并返回 true |
 | `GetGameCommand` | 4 | Agent 登录后 Call | `U, L` | 当前登录查询账号占用；无占用返回 nil。登录回包只带游戏名，查询出错时省略提示 |
-| `ClaimGameCommand` | 5 | Call，待业务接线 | `U, L, game string, gameNode string, claimID string` | 当前登录原子取得占用；已有占用时原样返回。调用方比较完整结果和本次候选，不能把已有的其他游戏占用当作准入 |
-| `ReleaseGameCommand` | 6 | Call，待业务接线 | `U, game string, gameNode string, claimID string` | 确认可切换后释放；完整身份匹配并删除返回 true，无记录或不匹配返回 false。无需连接仍在线 |
+| `ClaimGameCommand` | 5 | Agent 普通入桌时 Call | `U, L, game string, gameNode string, claimID string` | 当前登录原子取得占用；已有占用时原样返回。Agent 区分本次新占用和已有原游戏 |
+| `ReleaseGameCommand` | 6 | 游戏确认回收，或 Agent 确认首次进入被拒后 Call | `U, game string, gameNode string, claimID string` | 只删除完整匹配的占用并返回 true，无记录或不匹配返回 false。无需连接仍在线 |
 
 位置 map 含 `login_id/access_node/agent_name string`。不同 LoginID 按目录实际处理顺序替换；当前 LoginID 绑定不同地址报冲突，不修改状态。已被替换或解绑的旧 LoginID 不得再次 Bind；有限的当前重复提交规则不是永久幂等。
 
@@ -233,14 +235,12 @@ Node 为 `mole`。access Call 固定 [Entry](../nodes/mole/moleentryservice.go) 
 
 | Service | Command 常量 | CommandID | 顺序参数 | 成功结果 |
 | --- | --- | ---: | --- | --- |
-| `mole-entry` | `MoleEnterCommand` | 1 | `U, L, N, A` | 地鼠快照 map，附 `silver`。Entry 协调身份核对、缺失余额查询与完整入座 |
-| `mole-entry` | `MoleEnterGameCommand` | 2 | `U, L, N, A, claimID string, resumeOnly bool` | 核对并绑定账号占用，返回同一快照。`true` 只接管仍在桌的原成员，不选新桌；Access 尚未接线 |
-| `mole-entry` | `MoleLeaveGameCommand` | 3 | `U, L, claimID string` | 地鼠移除匹配成员后，确认原占用已释放或已不存在才返回 true。旧登录不能移除新成员；Access 尚未接线 |
+| `mole-entry` | `MoleEnterGameCommand` | 2 | `U, L, N, A, claimID string, resumeOnly bool` | 核对并绑定账号占用，返回地鼠快照和 `silver`。`true` 只接管仍在桌的原成员，不选新桌 |
+| `mole-entry` | `MoleLeaveGameCommand` | 3 | `U, L, claimID string` | 地鼠移除匹配成员后，确认原占用已释放或已不存在才返回 true。旧登录不能移除新成员 |
 | `mole` | `MoleHitCommand` | 2 | `U, L, tableID string, actionID string, spawnSeq uint64, hole int64` | Hit 字段 map。accepted 附 `balance/available int64, revision uint64`，已拒绝原记录可无余额 |
 | `mole` | `MoleSnapshotCommand` | 3 | `U, L, tableID string` | 快照 map，`players` 为桌成员。Access 转成公共快照和地鼠场景 |
-| `mole` | `MoleLeaveCommand` | 4 | `U, L` | 成员不存在也幂等返回 true，旧登录返回 stale_login。已接纳的账务继续处理 |
 
-access 核对 Snapshot 回包的 `table_id` 与当前桌 ID 一致，成功 Leave 后清理桌标识。断线时按当前 UserID、LoginID 尽力调用 `mole.MoleLeaveCommand`，桌 ID 可以缺失。非法回包处理见[失败与断线](DESIGN.md#33-失败替换与断线)。
+Access 核对 Snapshot 的 `table_id` 与当前桌一致，确认 Leave 后清理桌标识。断线时仍按 UserID、LoginID、占用 ID 尽力调用 `MoleLeaveGameCommand`，不要求已有桌 ID。非法回包处理见[失败与断线](DESIGN.md#33-失败替换与断线)。
 
 携账号占用的请求可能收到 `mole.game_claim_mismatch`。`mole.original_table_gone` 表示确认没有原成员、原占用已释放或已不存在，恢复请求没有选新桌。离桌后如果占用的释放结果未知，返回错误；可按同一占用 ID 重试离桌，或在下一次恢复中核对原成员。已接纳的命中继续入账。
 
@@ -257,10 +257,9 @@ Node 为 `landlord`，表中的跨节点请求由 access Agent 使用 Call 发�
 | Service | Command 常量 | CommandID | 顺序参数 | 成功结果 |
 | --- | --- | ---: | --- | --- |
 | `landlord` | `ResolveCommand` | 1 | `U, L` | map 含 `table_id`、`service_name`、`membership`（均为 string），预留有效 30 秒。重试生成新 Membership 并更新期限 |
-| `landlord` | `ResumeCommand` | 7 | `U, L, claimID string` | 仅为原桌刷新 Membership，返回同 Resolve 的路由 map；Access 尚未接线 |
-| `landlord` | `DiscardCommand` | 5 | `tableID string` | 确认桌已消失后清理路由，Agent 再重新 Resolve。无业务结果 |
-| `ServiceName` | `TableJoinCommand` | 1 | `U, L, N, A, M` | 本人桌快照 map。核对 Online、目录成员实例及预留期限，过期返回 stale_login。重登原座时解除托管 |
-| `ServiceName` | `TableJoinGameCommand` | 10 | `U, L, N, A, M, claimID string, resumeOnly bool` | 核对并绑定账号占用后返回本人快照。`true` 只可恢复实际座位；`false` 用于用新占用首次进桌。Access 尚未接线 |
+| `landlord` | `ResumeCommand` | 7 | `U, L, claimID string` | 仅为原桌刷新 Membership，返回同 Resolve 的路由 map |
+| `landlord` | `DiscardCommand` | 5 | `tableID string` | 确认桌已消失后清理路由。Agent 按原入桌模式再查目录。无业务结果 |
+| `ServiceName` | `TableJoinGameCommand` | 10 | `U, L, N, A, M, claimID string, resumeOnly bool` | 核对 Online、入座凭据和占用，返回本人快照。`true` 只恢复实际座位并交接操作权；`false` 用于以新占用首次入桌 |
 | `ServiceName` | `TableReadyCommand` | 2 | `U, L` | true。准入余额至少 20，无资金冻结。失败保持原桌状态，发牌后再 Ready 返回 busy |
 | `ServiceName` | `TableBidCommand` | 6 | `U, L, turn uint64, yes bool` | true，已接纳叫或不叫 |
 | `ServiceName` | `TableRobCommand` | 7 | `U, L, turn uint64, yes bool` | true，已接纳抢或不抢 |
@@ -269,7 +268,7 @@ Node 为 `landlord`，表中的跨节点请求由 access Agent 使用 Call 发�
 | `ServiceName` | `TableSnapshotCommand` | 4 | `U, L` | 本人桌快照 |
 | `ServiceName` | `TableLeaveCommand` | 5 | `U, L` | 本桌接纳离开或已无该用户时返回 true。局中离开会开启托管并保留座位。同一用户在桌但 LoginID 不匹配时返回 stale_login。客户端切换规则见[公共桌协议](#13-公共桌协议)，服务端回收边界见[设计](DESIGN.md#63-重试清理与恢复) |
 
-Access 核对 Join、Snapshot 回包的 `table_id`，将快照 map 转成公共 `TableSnapshot` 及对应的斗地主字段。Ready、Call、Rob、Play、Trustee、Leave 的 `true` 转为 `ActionAck`。异常回包走[非法回包流程](DESIGN.md#33-失败替换与断线)。Join 超时可能已加入，只有明确目标不存在、已关闭或已崩溃才走 Discard 并重新选桌。目录和牌桌之间的本地消息见[节点内协作](#29-节点内协作)。
+Access 核对 Join、Snapshot 回包的 `table_id`，将快照 map 转成公共 `TableSnapshot` 及对应的斗地主字段。Ready、Call、Rob、Play、Trustee、Leave 的 `true` 转为 `ActionAck`。异常回包走[非法回包流程](DESIGN.md#33-失败替换与断线)。Join 超时可能已加入；仅在明确目标已消失时走 Discard，随后首次入桌可重选，恢复请求仍只查原桌。目录和牌桌之间的本地消息见[节点内协作](#29-节点内协作)。
 
 Join 失败仍可能伴随旧成员回收的更新推送；该推送不代表本次进入成功，Call 继续返回原错误。成功 Join 广播入座事件，回收通知规则见[设计](DESIGN.md#63-重试清理与恢复)。
 
@@ -442,10 +441,9 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 | Service | Command 常量 | CommandID | 顺序参数 | 成功结果 |
 | --- | --- | ---: | --- | --- |
 | `dhmj` | `ResolveCommand` | 1 | `U, L` | `table_id, service_name, membership`，均为字符串。有原桌则保留原桌地址，否则预留等待桌空位 |
-| `dhmj` | `ResumeCommand` | 7 | `U, L, claimID string` | 只为原桌刷新 Membership，返回同 Resolve 的路由 map；Access 尚未接线 |
+| `dhmj` | `ResumeCommand` | 7 | `U, L, claimID string` | 只为原桌刷新 Membership，返回同 Resolve 的路由 map |
 | `dhmj` | `DiscardCommand` | 2 | `tableID string` | 确认目标牌桌已消失后清理目录记录 |
-| 本桌服务名 | `TableJoinCommand` | 8 | `U, L, N, A, membership string` | 校验 Online 与当前预留，分配座位或恢复原座，返回本人快照 |
-| 本桌服务名 | `TableJoinGameCommand` | 12 | `U, L, N, A, M, claimID string, resumeOnly bool` | 核对并绑定账号占用，返回本人快照。`true` 只恢复原座；`false` 用于以新占用首次进桌。Access 尚未接线 |
+| 本桌服务名 | `TableJoinGameCommand` | 12 | `U, L, N, A, M, claimID string, resumeOnly bool` | 核对 Online、入座凭据和占用，返回本人快照。`true` 只恢复原座；`false` 用于以新占用首次入桌 |
 | 本桌服务名 | `TableReadyCommand` | 9 | `U, L` | true。钱包至少 3000，四人准备后开局 |
 | 本桌服务名 | `TableSnapshotCommand` | 1 | `U, L` | 本人快照，字段见下方 |
 | 本桌服务名 | `TableLeaveCommand` | 10 | `U, L` | true。等待中或结算已确认时释放在线座位。局中离开立即取消本次登录的操作权，保留原座并托管 |
@@ -487,7 +485,8 @@ C2S_LOGIN（1001）
   → Agent Call token.VerifyCommand，取得 UserID 并生成本次 LoginID
   → Agent Call online.BindCommand，绑定当前连接地址
   → 若有旧位置，向旧 AccessNode / AgentName Send replacedCommand，参数为旧 LoginID
-  ← S2C_LOGIN（1002），返回已登录的 UserID
+  → Agent Call online.GetGameCommand 读取原游戏提示
+  ← S2C_LOGIN（1002），返回 UserID 和可选的 resume_game
 
 旧 Agent 收到 replacedCommand 且 LoginID 匹配
   → 尽力离开游戏 → Call online.UnbindCommand 条件解绑 → 退出
@@ -497,8 +496,8 @@ C2S_LOGIN（1001）
 
 ```text
 EnterTable(game="mole")
-  → Agent Call moleentry.MoleEnterCommand
-  → Entry Call online.LookupCommand 核对当前登录
+  → Agent 取得或核对 Online 占用，再 Call moleentry.MoleEnterGameCommand
+  → Entry 核对 Online 登录和占用
   → Entry 本地 Call moleJoinTableCommand
   → 缺余额时 Call settlementread.GetBalanceCommand，带确认余额重试 moleJoinTableCommand
   ← EnterTableResponse，返回完成选桌、入座和账户初始化后的快照，余额在 snapshot.mole.silver
@@ -525,8 +524,9 @@ MoleService 归批后，向 Submission 本地 Send submissionBatchCommand（原�
 ### 3.4 斗地主一局与三人结算
 
 ```text
-EnterTable(game="landlord") → Call landlord.ResolveCommand
-  → 用返回的 service_name Call landlordattack.TableJoinCommand
+EnterTable(game="landlord") → Agent 取得或核对 Online 占用
+  → 首次 Call landlord.ResolveCommand，恢复 Call landlord.ResumeCommand
+  → 用返回的 service_name Call landlordattack.TableJoinGameCommand
   → 牌桌核对 Online 和本地成员实例 → EnterTableResponse 返回本人快照
 ReadyTable → Call landlordattack.TableReadyCommand
   → 牌桌 Call settlementread.GetBalanceCommand 做准入，广播准备，全员就绪时发牌
@@ -550,8 +550,9 @@ C2S_LANDLORD_PLAY（1121）→ Call landlordattack.TablePlayCommand
 ### 3.5 定海麻将牌桌操作与终局
 
 ```text
-EnterTable(game="dhmj") → Call dhmj.ResolveCommand，取得桌号、服务名和入座凭据
-  → 按服务名 Call dhmjattack.TableJoinCommand，取得本人快照
+EnterTable(game="dhmj") → Agent 取得或核对 Online 占用
+  → 首次 Call dhmj.ResolveCommand，恢复 Call dhmj.ResumeCommand
+  → 按服务名 Call dhmjattack.TableJoinGameCommand，取得本人快照
 ReadyTable → Call dhmjattack.TableReadyCommand，四人准备后发牌
 出牌 → Call dhmjattack.TableDiscardCommand，校验登录和轮次，返回 ActionAck
 

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	commonv1 "github.com/cnooljaw/gsr/protocol/gen/go/gsr/common/v1"
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -30,7 +31,7 @@ func TestAccessDhmjSettlementOutageLiveMySQL(t *testing.T) {
 	})
 }
 
-func joinDhmjProcessTable(t *testing.T, gate string, player accessDemoPlayer) (*accessClient, *demopb.TableSnapshot) {
+func joinDhmjProcessTable(t *testing.T, gate string, player accessDemoPlayer, resume, checkSwitch bool) (*accessClient, *demopb.TableSnapshot) {
 	t.Helper()
 	client := dialAccess(t, gate)
 	var login demopb.LoginResponse
@@ -38,8 +39,17 @@ func joinDhmjProcessTable(t *testing.T, gate string, player accessDemoPlayer) (*
 	if login.GetUserId() != player.id {
 		t.Fatalf("登录身份错误：%d", login.GetUserId())
 	}
+	if resume && login.GetResumeGame() != "dhmj" {
+		t.Fatalf("原麻将局仍在，重登未提示恢复：%v", &login)
+	}
+	if checkSwitch {
+		rejected := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"})
+		if rejected.GetMsgId() != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
+			t.Fatalf("换连接后绕过麻将占用进入地鼠：%v", rejected)
+		}
+	}
 	var enter demopb.EnterTableResponse
-	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"}, &enter)
+	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj", ResumeOnly: resume}, &enter)
 	if enter.GetSnapshot().GetDhmj() == nil {
 		t.Fatal("进桌回执缺少快照")
 	}
@@ -126,7 +136,7 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 	var members [4]accessDemoPlayer
 	var table string
 	for i, player := range players {
-		client, view := joinDhmjProcessTable(t, gate, player)
+		client, view := joinDhmjProcessTable(t, gate, player, false, false)
 		if i == 0 {
 			table = view.GetTableId()
 		}
@@ -137,6 +147,17 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 		seats[seat] = client
 		members[seat] = player
 		dhmjProcessAction(t, client, demopb.MsgId_C2S_READY_TABLE, &demopb.ReadyTableRequest{})
+	}
+	if mode == dhmjOutageRejoin {
+		old := seats[0]
+		before := dhmjProcessSnapshot(t, old)
+		current, restored := joinDhmjProcessTable(t, gate, members[0], true, true)
+		if restored.GetTableId() != table || restored.GetPhase() != "playing" || restored.GetSeat() != 0 ||
+			!slices.Equal(restored.GetDhmj().GetHand(), before.GetDhmj().GetHand()) || restored.GetDhmj().GetTrustees()[0] {
+			t.Fatalf("换连接未恢复局中原座和本人手牌：%v", restored)
+		}
+		accessExpectClosed(t, old)
+		seats[0] = current
 	}
 	if err := settlement.process.Kill(); err != nil {
 		t.Fatal(err)
@@ -193,7 +214,7 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 		if err := seats[seat].Close(); err != nil {
 			t.Fatal(err)
 		}
-		rejoined, restored := joinDhmjProcessTable(t, gate, members[seat])
+		rejoined, restored := joinDhmjProcessTable(t, gate, members[seat], true, true)
 		seats[seat] = rejoined
 		if restored.GetTableId() != table || restored.GetSeat() != seat || !proto.Equal(finished.GetDhmj().GetRoundEnd(), restored.GetDhmj().GetRoundEnd()) ||
 			restored.GetDhmj().GetSettlement().GetStatus() != "pending" || restored.GetDhmj().GetSettlement().GetOperationId() != originalID {
@@ -216,7 +237,7 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 	receipts := make(map[uint64]*demopb.DhmjSettlement, len(players))
 	for seat, client := range seats {
 		if mode == dhmjOutageAllOffline {
-			rejoined, restored := joinDhmjProcessTable(t, gate, members[seat])
+			rejoined, restored := joinDhmjProcessTable(t, gate, members[seat], true, false)
 			seats[seat] = rejoined
 			item := restored.GetDhmj().GetSettlement()
 			if restored.GetTableId() != table || restored.GetSeat() != int64(seat) || restored.GetPhase() != "finished" ||
@@ -267,5 +288,13 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 	}
 	for _, client := range seats {
 		dhmjProcessAction(t, client, demopb.MsgId_C2S_LEAVE_TABLE, &demopb.LeaveTableRequest{})
+	}
+	if mode == dhmjOutageRejoin {
+		var enter demopb.EnterTableResponse
+		accessProcessResponse(t, seats[0], demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}, &enter)
+		if enter.GetSnapshot().GetMole() == nil {
+			t.Fatal("确认麻将已离桌后不能切到地鼠")
+		}
+		dhmjProcessAction(t, seats[0], demopb.MsgId_C2S_LEAVE_TABLE, &demopb.LeaveTableRequest{})
 	}
 }

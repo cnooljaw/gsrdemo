@@ -40,7 +40,7 @@ func (game *fixtureGame) Entered() bool {
 	return game.entered
 }
 
-func (game *fixtureGame) EnterTable(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
+func (game *fixtureGame) EnterTable(self gsr.CommandContext, _ gameEntry) (*demopb.TableSnapshot, error) {
 	game.entered = true
 	return game.TableSnapshot(self)
 }

@@ -74,15 +74,17 @@ async function run(): Promise<void> {
       toBinary(LoginRequestSchema, create(LoginRequestSchema, { accessToken: token })),
       MsgId.S2C_LOGIN, LoginResponseSchema);
     print("login", login);
-    if (config.game === "dhmj") {
-      await runDhmj(client, print);
+    const game = login.resumeGame || config.game;
+    const resumeOnly = Boolean(login.resumeGame);
+    if (game === "dhmj") {
+      await runDhmj(client, print, resumeOnly);
       return;
     }
-    if (config.game === "landlord") {
-      await runLandlord(client, print);
+    if (game === "landlord") {
+      await runLandlord(client, print, resumeOnly);
       return;
     }
-    const entry = await enterTable(client, "mole");
+    const entry = await enterTable(client, "mole", resumeOnly);
     if (entry?.state.case !== "mole" || !entry.state.value.silver) throw new Error("missing entry snapshot/balance");
     const snapshot = moleView(entry);
     const silver = entry.state.value.silver;

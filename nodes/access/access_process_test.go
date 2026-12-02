@@ -24,6 +24,7 @@ import (
 )
 
 const accessRedisKey = "gsrdemo:test:access"
+const accessGameClaimKey = "gsrdemo:test:online:game"
 
 // accessNodeProcess 仅保存本用例的进程及启动参数；回收仍由 startAccessProcess 统一负责。
 type accessNodeProcess struct {
@@ -267,6 +268,9 @@ func runAccessClientsLiveMySQL(t *testing.T, playerCount, accessCount int, game 
 	directory := t.TempDir()
 	routes := make(map[string]string)
 	nodeNames := []string{"login", "online", "settlement", game, "access-01"}
+	if outage == dhmjOutageRejoin {
+		nodeNames = append(nodeNames, "mole")
+	}
 	if accessCount == 2 {
 		nodeNames = append(nodeNames, "access-02")
 	}
@@ -305,13 +309,17 @@ func runAccessClientsLiveMySQL(t *testing.T, playerCount, accessCount int, game 
 			body += "mysql_dsn: " + strconv.Quote(loginDSN) + "\nredis_url: redis://" + redisAddress + "/0\nredis_key: gsrdemo:test:auth\n"
 		}
 		if node == "online" {
-			body += "redis_url: redis://" + redisAddress + "/0\nredis_key: gsrdemo:test:online:game\n"
+			body += "redis_url: redis://" + redisAddress + "/0\nredis_key: " + accessGameClaimKey + "\n"
 		}
 		if node == "settlement" {
 			body += "mysql_dsn: " + strconv.Quote(settlementDSN) + "\n"
 		}
 		if node == "mole" || node == "landlord" || node == "dhmj" {
-			body += "redis_url: redis://" + redisAddress + "/0\nredis_key: " + accessRedisKey + "\n"
+			key := accessRedisKey
+			if node != game {
+				key += ":" + node
+			}
+			body += "redis_url: redis://" + redisAddress + "/0\nredis_key: " + key + "\n"
 		}
 		if role == "access" {
 			body += fmt.Sprintf("gate:\n  address: %s\n  max_connections: 8\n  max_frame_bytes: 4096\n  max_outbound_queue_bytes: 65536\n", gate)

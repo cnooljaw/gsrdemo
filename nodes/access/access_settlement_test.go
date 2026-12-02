@@ -121,7 +121,7 @@ func verifyAccessSettlementRecovery(t *testing.T, ctx context.Context, gateAddre
 				t.Fatalf("Mole 恢复后统计重复或丢失: before=%+v after=%+v", prepared.Pool, confirmed.Pool)
 			}
 			// 房间不持久化；用同一账号重新登录/进入，原账由验收程序核对。
-			client, _ = accessLoginAndEnter(t, gateAddress, player)
+			client, _ = accessLoginMole(t, gateAddress, player, true)
 			var origin string
 			if err := db.QueryRowContext(ctx, "SELECT origin_batch FROM settlement_operations WHERE operation_id = ?", hit.HitId).Scan(&origin); err != nil || origin != prepared.Pending.ID {
 				t.Fatalf("恢复更换了源批次: origin=%s err=%v", origin, err)

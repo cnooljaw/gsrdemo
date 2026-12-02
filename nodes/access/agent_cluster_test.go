@@ -234,10 +234,15 @@ func TestAccessDhmjReconnectAndLeave(t *testing.T) {
 		t.Fatalf("麻将入桌后仍能进入地鼠：%v", got)
 	}
 	current := dialAccess(t, gateAddress)
-	if got := accessLogin(t, current, "alice", "password"); got.MsgId != uint32(demopb.MsgId_S2C_LOGIN) {
-		t.Fatal(got)
+	var login demopb.LoginResponse
+	accessLoginResponse(t, current, "alice", "password", &login)
+	if login.GetResumeGame() != "dhmj" {
+		t.Fatalf("换连接丢失原游戏：%v", &login)
 	}
-	response := accessRequest(t, current, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"})
+	if got := accessRequest(t, current, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}); got.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
+		t.Fatalf("新连接绕过账号占用进入其他游戏：%v", got)
+	}
+	response := accessRequest(t, current, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj", ResumeOnly: true})
 	var joined demopb.EnterTableResponse
 	if err := proto.Unmarshal(response.Payload, &joined); err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) ||
 		joined.GetSnapshot().GetTableId() != "dhmj-1" || len(joined.GetSnapshot().GetDhmj().GetHand()) != 2 {
@@ -260,6 +265,19 @@ func TestAccessDhmjReconnectAndLeave(t *testing.T) {
 	if got := accessRequest(t, current, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}); got.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) {
 		t.Fatalf("麻将离桌后互斥占位仍存在：%v", got)
 	}
+}
+
+// TestAccessResumeNeverCreatesNewGame 保护原占用已经释放时，迟到的恢复请求不会抢占账号或另选新桌。
+func TestAccessResumeNeverCreatesNewGame(t *testing.T) {
+	gateAddress, _, _ := startAccessBusiness(t)
+	client := dialAccess(t, gateAddress)
+	accessLoginResponse(t, client, "alice", "password", &demopb.LoginResponse{})
+	got := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "landlord", ResumeOnly: true})
+	if got.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
+		t.Fatalf("没有原游戏时恢复请求反而开了新桌：%v", got)
+	}
+	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE,
+		&demopb.EnterTableRequest{Game: "mole"}, &demopb.EnterTableResponse{})
 }
 
 // TestAccessDhmjActionRequests 保护六种客户端动作的 RPC 类型与参数顺序、通用成功回包和麻将规则错误。

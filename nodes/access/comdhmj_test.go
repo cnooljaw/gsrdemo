@@ -45,8 +45,11 @@ func TestDhmjComponentLifecycle(t *testing.T) {
 			destination := cluster.ServiceName("dhmj-table-dhmj-1")
 			if service == dhmjrpc.ServiceName && cmd == dhmjrpc.ResolveCommand {
 				destination = dhmjrpc.ServiceName
-			} else if cmd == dhmjattack.TableJoinCommand {
-				want = append(want, string(identity.AccessNode), string(identity.AgentName), "seat-dhmj")
+			} else if cmd == dhmjattack.TableJoinGameCommand {
+				if len(args) != 7 || args[5] == "" {
+					t.Fatalf("没有传游戏占用：%v", args)
+				}
+				want = append(want, string(identity.AccessNode), string(identity.AgentName), "seat-dhmj", args[5], false)
 			}
 			if node != "dhmj" || service != destination || !reflect.DeepEqual(args, want) {
 				t.Fatalf("错误麻将路由：%s/%s/%d %v", node, service, cmd, args)
@@ -56,7 +59,7 @@ func TestDhmjComponentLifecycle(t *testing.T) {
 				return map[string]any{"table_id": "dhmj-1", "service_name": "dhmj-table-dhmj-1", "membership": "seat-dhmj"}, nil
 			}
 			switch cmd {
-			case dhmjattack.TableJoinCommand, dhmjattack.TableSnapshotCommand:
+			case dhmjattack.TableJoinGameCommand, dhmjattack.TableSnapshotCommand:
 				return snapshot, nil
 			case dhmjattack.TableReadyCommand:
 				return true, nil
@@ -69,7 +72,7 @@ func TestDhmjComponentLifecycle(t *testing.T) {
 		},
 	})
 
-	agent := &agent{games: []gameComponent{game}}
+	agent := &agent{games: []gameComponent{game}, call: fixtureClaimCall}
 	handlers := agent.protocolHandlers()
 	enter := &demopb.EnterTableRequest{Game: "dhmj"}
 	if _, err := requestWithHandlers(t, handlers, demopb.MsgId_C2S_ENTER_TABLE, enter); !errors.Is(err, errLoginRequired) {
@@ -129,7 +132,7 @@ func TestDhmjComponentLifecycle(t *testing.T) {
 	if err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ACTION_ACK) || game.Entered() {
 		t.Fatalf("确认离开后没有清理路由：%v %v", response, err)
 	}
-	if want := []runtime.CommandID{dhmjrpc.ResolveCommand, dhmjattack.TableJoinCommand, dhmjattack.TableReadyCommand, dhmjattack.TableSnapshotCommand, dhmjattack.TableLeaveCommand, dhmjattack.TableLeaveCommand}; !reflect.DeepEqual(calls, want) {
+	if want := []runtime.CommandID{dhmjrpc.ResolveCommand, dhmjattack.TableJoinGameCommand, dhmjattack.TableReadyCommand, dhmjattack.TableSnapshotCommand, dhmjattack.TableLeaveCommand, dhmjattack.TableLeaveCommand}; !reflect.DeepEqual(calls, want) {
 		t.Fatalf("麻将调用链错误：%v", calls)
 	}
 }
@@ -144,7 +147,7 @@ func TestDhmjUnconfirmedEntryDisconnects(t *testing.T) {
 			if service == dhmjrpc.ServiceName && cmd == dhmjrpc.ResolveCommand {
 				return map[string]any{"table_id": "dhmj-1", "service_name": "dhmj-table-dhmj-1", "membership": "seat-dhmj"}, nil
 			}
-			if service == "dhmj-table-dhmj-1" && cmd == dhmjattack.TableJoinCommand {
+			if service == "dhmj-table-dhmj-1" && cmd == dhmjattack.TableJoinGameCommand {
 				return nil, runtime.ErrCallTimeout
 			}
 			if node != "dhmj" || service != "dhmj-table-dhmj-1" || cmd != dhmjattack.TableLeaveCommand ||
@@ -154,7 +157,7 @@ func TestDhmjUnconfirmedEntryDisconnects(t *testing.T) {
 			return true, nil
 		},
 	})
-	agent := &agent{games: []gameComponent{game}, session: agentSession{userID: 7}}
+	agent := &agent{games: []gameComponent{game}, session: agentSession{userID: 7}, call: fixtureClaimCall}
 	_, err := requestWithHandlers(t, agent.protocolHandlers(), demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "dhmj"})
 	var unknown *unknownEnterError
 	if !errors.As(err, &unknown) {
@@ -183,10 +186,10 @@ func TestDhmjReentersAfterSeatExpires(t *testing.T) {
 					return map[string]any{"table_id": "old", "service_name": "old-table", "membership": "old-seat"}, nil
 				}
 				return map[string]any{"table_id": "new", "service_name": "new-table", "membership": "new-seat"}, nil
-			case node == dhmjNode && service == "old-table" && cmd == dhmjattack.TableJoinCommand && len(args) == 5 && args[4] == "old-seat":
+			case node == dhmjNode && service == "old-table" && cmd == dhmjattack.TableJoinGameCommand && len(args) == 7 && args[4] == "old-seat":
 				joined++
 				return nil, runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.seat_expired", "原座已经回收")
-			case node == dhmjNode && service == "new-table" && cmd == dhmjattack.TableJoinCommand && len(args) == 5 && args[4] == "new-seat":
+			case node == dhmjNode && service == "new-table" && cmd == dhmjattack.TableJoinGameCommand && len(args) == 7 && args[4] == "new-seat":
 				joined++
 				return map[string]any{"table_id": "new", "phase": "waiting", "seat": int64(0), "players": []any{
 					map[string]any{"user_id": uint64(7), "seat": int64(0)},

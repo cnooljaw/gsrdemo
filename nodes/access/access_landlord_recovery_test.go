@@ -8,6 +8,7 @@ import (
 	"net"
 	"os/exec"
 	"sort"
+	"strconv"
 	"testing"
 	"time"
 
@@ -359,6 +360,31 @@ func verifyLandlordRecovery(t *testing.T, ctx context.Context, gates []string, p
 				accessProcessResponse(t, client, demopb.MsgId_C2S_LEAVE_TABLE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveTableRequest{}, &demopb.ActionAck{})
 			}
 			_ = client.Close()
+		}
+		for index, player := range players {
+			if scenario.restartLandlord {
+				// 重启只补交结算。账号占用仍在，严格恢复确认旧桌不存在后才能释放。
+				client := dialAccess(t, gates[index%len(gates)])
+				var login demopb.LoginResponse
+				accessLoginResponse(t, client, player.username, player.password, &login)
+				if login.GetResumeGame() != "landlord" {
+					t.Fatalf("重启前的占用丢失：%v", &login)
+				}
+				result := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "landlord", ResumeOnly: true})
+				if result.GetMsgId() != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
+					t.Fatalf("严格恢复不存在的原桌却开了新桌：%v", result)
+				}
+				_ = client.Close()
+			}
+			// 结算记录删除与离线座位回收虽在同一次 Pulse 中推进，外部可先看到结算已入账。
+			key := accessGameClaimKey + ":" + strconv.FormatUint(player.id, 10)
+			deadline := time.Now().Add(5 * time.Second)
+			for string(accessProcessRedis(t, ctx, redisAddress, "EXISTS", key)) != "0" {
+				if time.Now().After(deadline) {
+					t.Fatal("原斗地主占用未释放")
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
 		}
 		t.Logf("斗地主恢复：%s；原 ID 唯一入账，实际扣返、余额与版本正确，Redis pending 清除", scenario.name)
 	}

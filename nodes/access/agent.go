@@ -47,6 +47,7 @@ type agent struct {
 	commandDispatcher  *gsr.Dispatcher
 	session            agentSession
 	games              []gameComponent
+	call               backendCall
 	closing            bool
 }
 
@@ -56,7 +57,7 @@ var (
 )
 
 func newAgent(client gate.ClientSession, registry *protocol.Registry) *agent {
-	agent := &agent{client: client}
+	agent := &agent{client: client, call: callBackend}
 	deps := componentDependencies{
 		Identity: agent.session.snapshot,
 		Call:     callBackend,

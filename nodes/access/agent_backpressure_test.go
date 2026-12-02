@@ -120,12 +120,12 @@ func TestAgentPushFailureIsLocal(t *testing.T) {
 // enteredMoleAgent 仅替代进入时的业务响应，通过实际协议建立路由，不越过组件私有字段。
 func enteredMoleAgent(t *testing.T, client *accessPushClient, registry *protocol.Registry, userID uint64) *agent {
 	t.Helper()
-	agent := &agent{client: client, session: agentSession{userID: userID, loginID: "current-login"}}
+	agent := &agent{client: client, session: agentSession{userID: userID, loginID: "current-login"}, call: fixtureClaimCall}
 	mole := newComMole(componentDependencies{
 		Identity: agent.session.snapshot,
 		Push:     agent.push,
 		Call: func(_ gsr.ServiceContext, node cluster.NodeID, name cluster.ServiceName, command runtime.CommandID, _ ...any) (any, error) {
-			if node != "mole" || name != moleentry.ServiceName || command != moleentry.MoleEnterCommand {
+			if node != "mole" || name != moleentry.ServiceName || command != moleentry.MoleEnterGameCommand {
 				t.Fatalf("未直连地鼠进入服务: %s/%s/%d", node, name, command)
 			}
 			snapshot := fixtureSnapshot()

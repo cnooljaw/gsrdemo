@@ -35,16 +35,19 @@ func (landlord *comLandlord) Entered() bool {
 	return landlord.tableID != ""
 }
 
-func (landlord *comLandlord) EnterTable(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
+func (landlord *comLandlord) EnterTable(self gsr.CommandContext, entry gameEntry) (*demopb.TableSnapshot, error) {
 	identity := landlord.deps.Identity()
 	route, value, err := joinNamedTable(self, landlord.deps, identity, tableEntryRPC{
 		node: "landlord", directory: landlordrpc.ServiceName,
-		resolve: landlordrpc.ResolveCommand, discard: landlordrpc.DiscardCommand, join: landlordattack.TableJoinCommand,
-	})
+		resolve: landlordrpc.ResolveCommand, resume: landlordrpc.ResumeCommand, discard: landlordrpc.DiscardCommand, join: landlordattack.TableJoinGameCommand,
+	}, entry)
 	if route.id != "" {
 		landlord.tableID, landlord.tableService = route.id, route.service
 	}
 	if err != nil {
+		if originalTableGone(err, landlord.Name()) {
+			landlord.tableID, landlord.tableService = "", ""
+		}
 		return nil, err
 	}
 	snapshot, err := landlordSnapshot(value)

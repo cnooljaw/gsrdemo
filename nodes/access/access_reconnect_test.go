@@ -61,11 +61,25 @@ func accessOnlineRPC(t *testing.T, address string, command runtime.CommandID, ar
 
 func accessLoginAndEnter(t *testing.T, address string, player *accessDemoPlayer) (*accessClient, *demopb.TableSnapshot) {
 	t.Helper()
+	return accessLoginMole(t, address, player, false)
+}
+
+func accessLoginMole(t *testing.T, address string, player *accessDemoPlayer, originalGone bool) (*accessClient, *demopb.TableSnapshot) {
+	t.Helper()
 	client := dialAccess(t, address)
 	var login demopb.LoginResponse
 	accessLoginResponse(t, client, player.username, player.password, &login)
 	if login.UserId != player.id {
 		t.Fatalf("跨接入身份变化: got=%d want=%d", login.UserId, player.id)
+	}
+	if originalGone {
+		if game := login.GetResumeGame(); game != "" && game != "mole" {
+			t.Fatalf("返回了错误的恢复目标：%v", &login)
+		}
+		result := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole", ResumeOnly: true})
+		if result.GetMsgId() != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
+			t.Fatalf("没有原桌却返回恢复成功：%v", result)
+		}
 	}
 	var enter demopb.EnterTableResponse
 	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}, &enter)

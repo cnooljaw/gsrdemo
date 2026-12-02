@@ -471,6 +471,8 @@ message LandlordTurnPush {
 
 message EnterTableRequest {
   string game = 1;
+  // 根据登录提示恢复时设置。原占用不存在时不选新桌。
+  bool resume_only = 2;
 }
 
 message EnterTableResponse {

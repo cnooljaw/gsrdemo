@@ -5,9 +5,9 @@ import {
   GetTableSnapshotResponseSchema, LeaveTableRequestSchema, MsgId, ReadyTableRequestSchema,
 } from "./gen/demo/v1/game_pb.js";
 
-export async function enterTable(client: DemoClient, game: string) {
+export async function enterTable(client: DemoClient, game: string, resumeOnly = false) {
   const response = await client.request(MsgId.C2S_ENTER_TABLE,
-    toBinary(EnterTableRequestSchema, create(EnterTableRequestSchema, { game })), MsgId.S2C_ENTER_TABLE, EnterTableResponseSchema);
+    toBinary(EnterTableRequestSchema, create(EnterTableRequestSchema, { game, resumeOnly })), MsgId.S2C_ENTER_TABLE, EnterTableResponseSchema);
   return response.snapshot;
 }
 

@@ -15,7 +15,6 @@ import (
 	"github.com/cnooljaw/gsr/runtime"
 	landlordrpc "github.com/cnooljaw/gsrdemo/common/rpc/landlord"
 	"github.com/cnooljaw/gsrdemo/common/rpc/landlordattack"
-	molerpc "github.com/cnooljaw/gsrdemo/common/rpc/mole"
 	"github.com/cnooljaw/gsrdemo/common/rpc/moleentry"
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 	"github.com/gorilla/websocket"
@@ -128,7 +127,7 @@ func TestGameInvalidEnterReplyKeepsCleanupRoute(t *testing.T) {
 				Identity: func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} },
 				Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, command runtime.CommandID, args ...any) (any, error) {
 					switch {
-					case node == "mole" && service == moleentry.ServiceName && command == moleentry.MoleEnterCommand:
+					case node == "mole" && service == moleentry.ServiceName && command == moleentry.MoleEnterGameCommand:
 						snapshot := fixtureSnapshot()
 						snapshot["silver"] = map[string]any{"balance": int64(1000), "available": int64(1000), "revision": uint64(1)}
 						switch name {
@@ -148,15 +147,16 @@ func TestGameInvalidEnterReplyKeepsCleanupRoute(t *testing.T) {
 						return snapshot, nil
 					case node == "landlord" && service == landlordrpc.ServiceName && command == landlordrpc.ResolveCommand:
 						return map[string]any{"table_id": "original-room", "service_name": "original-service", "membership": "member"}, nil
-					case node == "landlord" && service == "original-service" && command == landlordattack.TableJoinCommand:
+					case node == "landlord" && service == "original-service" && command == landlordattack.TableJoinGameCommand:
 						if name == "landlord wrong room" {
 							return map[string]any{"table_id": "other-room"}, nil
 						}
 						return map[string]any{}, nil
-					case node == "mole" && service == molerpc.ServiceName && command == molerpc.MoleLeaveCommand,
+					case node == "mole" && service == moleentry.ServiceName && command == moleentry.MoleLeaveGameCommand,
 						node == "landlord" && service == "original-service" && command == landlordattack.TableLeaveCommand:
 						leaves++
-						if len(args) != 2 || args[0] != uint64(7) || args[1] != "current" {
+						if len(args) < 2 || args[0] != uint64(7) || args[1] != "current" ||
+							(node == "mole" && (len(args) != 3 || args[2] == "")) {
 							t.Fatalf("清理身份错误: %v", args)
 						}
 						return true, nil

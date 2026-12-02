@@ -87,19 +87,21 @@ GSR、nbgameserver、ServerLogic/hlddz 和 GoServerActorFsm 的相邻仓库只�
 
 - 一条连接只允许成功登录一次。客户端的 UserID、LoginID 和后端路由由服务端决定，游戏入口要求已经登录。
 - [clientErrorPolicy](../nodes/access/agent_failure.go) 通过 `protocol.WithErrorPolicy` 在 Agent 组装时注册。未响应的认证/登录失败、未知进入和非法后端回包先设置 `closing`，选择 `ReplyErrorAndClose`；Dispatcher 只编码一次安全 ErrorResponse，保留原 RequestID，交给 Gate `SendAndClose`。普通业务拒绝仍选择 `ReplyError`，业务 Handler 继续返回原错误。
-- 进入流程通过保留原错误的私有标记交给错误策略，不在 Agent 中硬编码各游戏的进入 MsgID。超时、取消、链路故障及未分类 Handler 失败不能证明未加入；业务明确拒绝、邮箱满和明确未接纳/目标消失仍返回原错误，不触发此关闭规则。斗地主和麻将的 Join 结果未知时保留本桌地址，断线按当前 UserID、LoginID 尽力 Leave。地鼠断线按相同身份向固定 MoleService 尽力 Leave。之后按 LoginID 条件 Unbind。在途入桌的结果仍可能未知，残留由后续显式登录或入桌处理。
+- 进入流程通过保留原错误的私有标记交给错误策略，不在 Agent 中硬编码各游戏的进入 MsgID。超时、取消、链路故障及未分类 Handler 失败不能证明未加入；业务明确拒绝、邮箱满和明确未接纳/目标消失仍返回原错误。斗地主和麻将的 Join 结果未知时保留桌地址，地鼠保留占用 ID，断线后尽力向对应入口 Leave，再按 LoginID 条件 Unbind。游戏仍可能有在途操作，未确认时留给后续原桌恢复来核对。
 - `HandleClientMessage` 在 closing 时丢弃已入邮箱的后续客户端请求，必要清理 Command 仍正常处理。选择关闭后不立即 Exit/Close，等待原 `ClientDisconnectedCommand`，尽力 Leave、条件 Unbind 后退出；OnStop 幂等 Close。清理失败不代表后端未加入。
 - Gate 沿用默认一秒总预算，覆盖当前写入、旧队列、末帧和关闭；写完立即关闭，接纳失败/写失败/超时仍有界关闭。SendAndClose 的 nil 只表示接纳，不保证客户端送达；无可靠 RequestID、已知 Notify 或错误编码失败只关闭，不伪造响应。请求已成功响应后的错误、Handler panic 不保证经过错误策略。正式边界见 GSR [发送后关闭指南](https://github.com/cnooljaw/gsr/blob/v1.0.4/docs/guides/SEND-AND-CLOSE.md)。
 - Bind 失败或超时不开放游戏，不自动重发 Bind；按候选 LoginID 尽力清理。Bind 可能已替换旧位置，清理不会恢复旧绑定，旧连接也可能尚未收到替换通知；需要后续显式登录重建位置，不能重放旧 Bind 覆盖较新登录。普通断线依次调用游戏组件 Disconnect，再条件 Unbind，清空身份；OnStop 关闭连接。
 - 进程骤停不能执行清理，Online 或游戏目录可能暂留旧位置，由后续显式登录/进入覆盖。旧 LoginID 的替换通知、操作和解绑不能作用于新登录。
-- 同账号换连接时，Online 先替换绑定，Access 随后尽力通知旧 Agent 离桌。新连接可以先开始入桌。旧连接已经在座的操作权随本桌更新登录或旧连接离桌而结束。入桌互斥检查以当前连接为单位。
+- 同账号换连接时，Online 先替换绑定，Access 再通知旧 Agent 离桌和关闭。新连接不等待旧连接关闭。旧连接已经在座的操作权随本桌更新 LoginID 或旧连接离桌而结束；迟到的旧 Leave 不能影响新座，旧 Unbind 也不会删除新绑定。
 - Access 绑定成功后，限时一秒读取账号游戏占用，用于登录回包提示；查询失败不撤销已成功的登录。提示不作为准入依据，也不在 Agent 中缓存占用。
 
 实现入口：[agent_login.go](../nodes/access/agent_login.go)、[agentSession](../nodes/access/agentsession.go)。
 
 ### 3.4 多游戏组合与客户端行为
 
-Agent 通过唯一 `games` 清单组装 [comMole](../nodes/access/commole.go)、[comLandlord](../nodes/access/comlandlord.go) 和 [comDhmj](../nodes/access/comdhmj.go)。组件与 Agent 同属 access 根目录的 `package main`，都实现 [gameComponent](../nodes/access/component.go)，其中入桌、快照和离桌是共同契约。需要准备阶段的组件另实现 `ReadyTable`。Agent 用同一清单完成注册、入桌互斥、公共请求分发和断线清理，消息定义见[公共桌协议](PROTOCOL.md#13-公共桌协议)。每条连接同一时间只进入一款游戏，`Entered` 由组件路由推导。已取得的路由会保留给断线清理，即使后续校验进入回包失败。斗地主和麻将通过 [joinNamedTable](../nodes/access/component_table.go) 共用目录解析、直呼牌桌和重选逻辑，各组件转换本游戏快照。切换游戏遵循[公共桌协议](PROTOCOL.md#13-公共桌协议)的离桌确认。
+Agent 通过唯一 `games` 清单组装 [comMole](../nodes/access/commole.go)、[comLandlord](../nodes/access/comlandlord.go) 和 [comDhmj](../nodes/access/comdhmj.go)。同包组件实现 [gameComponent](../nodes/access/component.go) 的入桌、快照和离桌；有准备阶段的组件另实现 `ReadyTable`。`Entered` 由当前连接的桌路由推导，用于分发和断线清理。已知路由在回包校验失败或结果未知时仍可用于清理。
+
+[账号准入](../nodes/access/agent_table.go)在入桌时原子取得 Online 占用；已有其他游戏则拒绝，已有目标游戏则只恢复原桌。通过登录提示发起的恢复请求只读占用，不能在旧局刚结束时新开一桌。只有本次新占用且进入已明确被拒时，Agent 才尝试条件释放它。斗地主和麻将共用 [joinNamedTable](../nodes/access/component_table.go) 查目录和直呼本桌；重选只适用于首次入桌。后续每个玩法动作仍由游戏核对桌上的 LoginID，不查询 Online 或 Redis。客户端流程见[公共桌协议](PROTOCOL.md#13-公共桌协议)。
 
 组件通过 [componentDependencies](../nodes/access/component.go) 读取当前身份快照、执行有界 Call 和向客户端 Push。入桌准入由 Agent 统一检查。[组装器](../nodes/access/agent_handlers.go) 集中注册 Agent 的认证、登录和桌请求，合并各游戏的注册表。组装时拒绝空白或重复的游戏名、重复编号及占用 Gate 断线命令。每条推送按命令编号直接绑定处理方法，完整列表见 [Access 回调协议](PROTOCOL.md#27-回调-access快照校正与旧登录替换)。
 
@@ -142,7 +144,7 @@ Enter 在同一回调内完成选桌、入座、缺失账户初始化和快照�
 
 Call 超时仍可能已经完整入座，不能宣称回滚；后续显式重进按用户索引回到原桌。access 命中与快照均 Call 固定 `mole`，携带桌 ID并核对登录身份。Leave 只需 UserID、LoginID：旧登录不能移除新成员，不存在的成员幂等返回成功；移除成员、回收空桌与判断账户释放在同一回调完成。断线清理不依赖已经收到桌 ID，但仍是尽力操作，不保证撤销尚在途的 Enter。
 
-地鼠已提供携占用 ID 的入桌与离桌命令。仍在桌的连接可由新登录接管；地鼠一旦移除成员就退出，没有回看窗口。Entry 在成员移除后条件释放账号占用；失败可按原占用重试，MoleService 不等待这次 Online 调用，已接纳的命中继续按原批次结算。Access 目前仍使用原入桌链路。
+地鼠仍在桌时可由新登录接管；成员一旦移除就退出，没有回看窗口。Entry 在成员移除后条件释放账号占用；失败可按原占用重试，MoleService 不等待这次 Online 调用，已接纳的命中继续按原批次结算。
 
 即时命中不等待 Redis、MySQL 或其他 Service：
 
@@ -203,7 +205,7 @@ MoleService 的 `handleSettlementReceipt → accounting.applyReceipt` 更新较�
 
 [LandlordService](../nodes/landlord/landlordservice.go) 只管理桌预留、人数和用户路由。目录与麻将共用 [common/table](../common/table/directory.go)，占位人数包含有效预留；优先补两人桌、再补一人桌，空闲桌最后选择，同占位数任选。封桌和满桌不参与补位。无人叫地主回到等待阶段后，释放座位会把本桌重新放进选桌索引。正常结算后的桌继续封闭，离席玩家的座位照常回收。目录在同一回调内更新占位与索引。客户端不指定桌号。每桌一个 [AttackService](../nodes/landlord/attackservice.go)，具名组合私有 `attackGame` 和 `roundSettlement`，由本桌串行修改，不增加规则 Service 或共享游戏基类。
 
-斗地主已提供独立的原桌恢复入口和携占用 ID 的 Join。目录只定位原桌，牌桌再核对真实座位和 Online 中的占用。占用 ID 随座保留，重登只替换登录和推送地址。Access 目前仍使用原入桌链路，尚未调用这些命令。
+斗地主恢复时目录只定位原桌，牌桌再核对真实座位和 Online 占用。占用 ID 随座保留，重登替换登录和推送地址。
 
 目录契约 `landlord` 导出 Access 调用的 Resolve 和 Discard，牌桌命令使用 `landlordattack` 契约。目录在 Handler 中核对本地桌服务的来源，节点内协作引用源常量。恢复实例复用牌桌实现，但不注册远程名称；私有 `landlordPulse` 的计时命令不生成共享契约。牌桌 Tick 即使有共享编号，也继续拒绝远程来源。
 
@@ -417,7 +419,7 @@ Redis 与 MySQL 之间没有跨库事务。恢复依赖 Redis 中已经保存的
 
 [comDhmj](../nodes/access/comdhmj.go)先向目录解析地址，再直呼本桌入座。准备、快照、离桌和玩法动作都使用该地址。Join 结果未知时，Agent 回错并关闭连接，再按已知牌桌地址和当前登录尽力离桌。请求和回包见[定海麻将协议](PROTOCOL.md#16-定海麻将协议)。
 
-麻将节点已提供与斗地主同样的原桌恢复入口和携占用 ID 的 Join。目录只定位原桌，牌桌再确认真实座位和 Online 占用。Access 目前仍使用原入桌链路，尚未调用新命令。
+麻将恢复采用与斗地主相同的目录和牌桌分工，继续按本游戏的结算回执窗口回收座位。
 
 等待区和牌局共用一个事件序号。进桌人用本人快照建立基线。牌桌向在线同桌玩家发送座位、准备、发牌与后续操作事件。起手牌、摸到的暗牌、补花替换牌和个人操作选项只发给本人。推送未接纳时记录错误，快照仍提供最新状态和序号。快照中的四个座位公开牌面在终局后仍可读取。
 
@@ -449,7 +451,6 @@ Call 超时、临时故障或回执不完整时，牌桌间隔至少 1 秒重提
 | --- | --- |
 | 牌局资金预留（草案，暂不实现） | 为牌局预留额度，附属小游戏实时使用剩余可用余额；不再按“游戏期间禁止整个钱包的其他扣款”推进。额度、封顶基准、并发与异常释放规则待确认，见下方草案。 |
 | 第三方认证 | 微信、苹果及渠道尚未接入；接入时再定义身份映射与认证校验，成功后复用平台 Token 登录。不预建空 Provider 或新节点。 |
-| 账号游戏互斥与重登 | Online、斗地主、麻将和地鼠已提供占用相关命令，Access 已读取登录提示。Access 还未接入账号占用的准入与恢复流程，实际入桌仍以连接为单位。 |
 | 历史存储 | 短 ID、按日表、冷热归档和清理策略尚未实施；不能在破坏原 ID 幂等约束的情况下直接删除去重记录。 |
 | 容量与部署 | 当前性能验证以 12,000 在线为边界，100,000 仅保留容量余量，不作为当前压测验收或增加设计复杂度的依据。持续负载、真实慢客户端积压、全量重连、热点钱包、认证峰值及生产 WSS 仍需专门验收；当前 Gate 模板上限不是这些容量承诺。 |
 | 客户端与自动恢复 | 当前是 CLI，没有图形 UI 或自动重连；自动故障切换、监督拉起、Online 自动重建和进行中牌局恢复均未实现，是否增加需另行确认。 |

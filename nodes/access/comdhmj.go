@@ -149,17 +149,20 @@ func (game *comDhmj) handleSettlementPush(_ gsr.CommandContext, login string, pa
 	return game.deps.Push(uint32(demopb.MsgId_S2C_DHMJ_SETTLEMENT_PUSH), message)
 }
 
-func (game *comDhmj) EnterTable(self gsr.CommandContext) (*demopb.TableSnapshot, error) {
+func (game *comDhmj) EnterTable(self gsr.CommandContext, entry gameEntry) (*demopb.TableSnapshot, error) {
 	identity := game.deps.Identity()
 	route, value, err := joinNamedTable(self, game.deps, identity, tableEntryRPC{
 		node: dhmjNode, directory: dhmjrpc.ServiceName,
-		resolve: dhmjrpc.ResolveCommand, discard: dhmjrpc.DiscardCommand, join: dhmjattack.TableJoinCommand,
+		resolve: dhmjrpc.ResolveCommand, resume: dhmjrpc.ResumeCommand, discard: dhmjrpc.DiscardCommand, join: dhmjattack.TableJoinGameCommand,
 		retryCode: "dhmj.seat_expired",
-	})
+	}, entry)
 	if route.id != "" {
 		game.tableID, game.tableService = route.id, route.service
 	}
 	if err != nil {
+		if originalTableGone(err, game.Name()) {
+			game.tableID, game.tableService = "", ""
+		}
 		return nil, err
 	}
 	snapshot, err := dhmjSnapshot(value, identity.UserID)
