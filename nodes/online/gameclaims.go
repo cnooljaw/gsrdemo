@@ -24,11 +24,13 @@ type gameClaim struct {
 	node     string
 	id       string
 	instance string
+	room     string
 }
 
 func (claim gameClaim) valid() bool {
 	return validOnlineIdentifier(claim.game) && validOnlineIdentifier(claim.node) && validOnlineIdentifier(claim.id) &&
-		(claim.instance == "" || validOnlineIdentifier(claim.instance))
+		(claim.instance == "" || validOnlineIdentifier(claim.instance)) &&
+		(claim.room == "" || (claim.instance != "" && validOnlineIdentifier(claim.room)))
 }
 
 func (claim gameClaim) snapshot() map[string]any {
@@ -36,22 +38,31 @@ func (claim gameClaim) snapshot() map[string]any {
 	if claim.instance != "" {
 		fields["instance_id"] = claim.instance
 	}
+	if claim.room != "" {
+		fields["room_id"] = claim.room
+	}
 	return fields
 }
 
-func (claim gameClaim) encode() string {
+func (claim gameClaim) releaseIdentity() string {
 	return claim.game + " " + claim.node + " " + claim.id
 }
 
 func decodeGameClaim(raw string) (gameClaim, error) {
 	parts := strings.Split(raw, " ")
-	if len(parts) == 3 || len(parts) == 4 {
+	if len(parts) >= 3 && len(parts) <= 5 {
 		claim := gameClaim{game: parts[0], node: parts[1], id: parts[2]}
-		if len(parts) == 4 {
+		if len(parts) >= 4 {
 			if parts[3] == "" {
 				return gameClaim{}, errGameClaimUnavailable
 			}
 			claim.instance = parts[3]
+		}
+		if len(parts) == 5 {
+			if parts[4] == "" {
+				return gameClaim{}, errGameClaimUnavailable
+			}
+			claim.room = parts[4]
 		}
 		if claim.valid() {
 			return claim, nil
@@ -72,6 +83,7 @@ local function activeClaim()
     local raw = redis.call('GET', KEYS[1])
     if not raw then return false end
     local node, instance = string.match(raw, '^%S+ (%S+) %S+ (%S+)$')
+    if not node then node, instance = string.match(raw, '^%S+ (%S+) %S+ (%S+) %S+$') end
     if node then
         if redis.call('GET', ARGV[1] .. ':lease:' .. node) == instance then return raw end
     else
@@ -88,11 +100,19 @@ var getGame = redis.NewScript(liveGameClaim + `return activeClaim()`)
 var claimGame = redis.NewScript(liveGameClaim + `
 local existing = activeClaim()
 if existing then return existing end
-local wanted = ARGV[2]
-local instance = redis.call('GET', ARGV[1] .. ':lease:' .. ARGV[3])
+local node = ARGV[4]
+local room = nil
+if KEYS[2] then
+    room = node
+    node = redis.call('HGET', KEYS[2], 'node')
+    if not node then return false end
+end
+local wanted = ARGV[2] .. ' ' .. node .. ' ' .. ARGV[3]
+local instance = redis.call('GET', ARGV[1] .. ':lease:' .. node)
 if instance then
     wanted = wanted .. ' ' .. instance
-elseif redis.call('EXISTS', ARGV[1] .. ':node:' .. ARGV[3]) ~= 0 then
+    if room then wanted = wanted .. ' ' .. room end
+elseif room or redis.call('EXISTS', ARGV[1] .. ':node:' .. node) ~= 0 then
     return false
 end
 redis.call('SET', KEYS[1], wanted)
@@ -102,7 +122,8 @@ return wanted
 var releaseGame = redis.NewScript(`
 local raw = redis.call('GET', KEYS[1])
 if not raw then return 0 end
-if raw ~= ARGV[1] and string.match(raw, '^(%S+ %S+ %S+) %S+$') ~= ARGV[1] then return 0 end
+if raw ~= ARGV[1] and string.match(raw, '^(%S+ %S+ %S+) %S+$') ~= ARGV[1]
+    and string.match(raw, '^(%S+ %S+ %S+) %S+ %S+$') ~= ARGV[1] then return 0 end
 return redis.call('DEL', KEYS[1])
 `)
 
@@ -125,12 +146,16 @@ func (store gameClaimStore) get(ctx context.Context, userID uint64) (gameClaim, 
 }
 
 func (store gameClaimStore) claim(ctx context.Context, userID uint64, want gameClaim) (gameClaim, error) {
+	return store.claimAt(ctx, []string{store.key(userID)}, want.game, want.id, want.node, errGameNodeUnavailable)
+}
+
+func (store gameClaimStore) claimAt(ctx context.Context, keys []string, game, id, target string, unavailable error) (gameClaim, error) {
 	if store.client == nil {
 		return gameClaim{}, errGameClaimUnavailable
 	}
-	raw, err := claimGame.Run(ctx, store.client, []string{store.key(userID)}, store.prefix, want.encode(), want.node).Text()
+	raw, err := claimGame.Run(ctx, store.client, keys, store.prefix, game, id, target).Text()
 	if errors.Is(err, redis.Nil) {
-		return gameClaim{}, errGameNodeUnavailable
+		return gameClaim{}, unavailable
 	}
 	if err != nil {
 		return gameClaim{}, errGameClaimUnavailable
@@ -142,7 +167,7 @@ func (store gameClaimStore) release(ctx context.Context, userID uint64, claim ga
 	if store.client == nil {
 		return false, errGameClaimUnavailable
 	}
-	removed, err := releaseGame.Run(ctx, store.client, []string{store.key(userID)}, claim.encode()).Int()
+	removed, err := releaseGame.Run(ctx, store.client, []string{store.key(userID)}, claim.releaseIdentity()).Int()
 	if err != nil {
 		return false, errGameClaimUnavailable
 	}
