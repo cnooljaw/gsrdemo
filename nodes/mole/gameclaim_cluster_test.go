@@ -4,57 +4,15 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/cnooljaw/gsr"
-	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
 	"github.com/cnooljaw/gsrdemo/common/rpc/moleentry"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 )
 
-type moleClaimOnline struct {
-	*onlineFixture
-	claims      map[uint64]string
-	failRelease bool
-}
-
-func (service *moleClaimOnline) Handle(self gsr.CommandContext, command runtime.CommandID, args ...any) (any, error) {
-	switch command {
-	case onlinerpc.GetGameCommand:
-		uid := args[0].(uint64)
-		if service.locations[uid]["login_id"] != args[1] {
-			return nil, errMoleStaleLogin
-		}
-		if id := service.claims[uid]; id != "" {
-			return map[string]any{"game": "mole", "game_node": "mole", "claim_id": id}, nil
-		}
-		return nil, nil
-	case onlinerpc.ReleaseGameCommand:
-		if service.failRelease {
-			return nil, runtime.ErrCallTimeout
-		}
-		uid := args[0].(uint64)
-		if args[1] != "mole" || args[2] != "mole" || args[3] != service.claims[uid] {
-			return false, nil
-		}
-		delete(service.claims, uid)
-		return true, nil
-	case 98:
-		service.failRelease = args[0].(bool)
-		return nil, nil
-	}
-	return service.onlineFixture.Handle(self, command, args...)
-}
-
-// TestMoleClaimedLeaveDoesNotHoldTableOrSettlement 保护地鼠离桌立即撤销操作权，释放失败也不影响已接纳的命中入账。
+// TestMoleClaimedLeaveDoesNotHoldTableOrSettlement 保护只有 Entry 的正式入口能管理成员，释放超时不影响已接纳的命中入账。
 func TestMoleClaimedLeaveDoesNotHoldTableOrSettlement(t *testing.T) {
 	const uid, claim = uint64(1), "claim-1"
-	fixture := newSettlementFixture()
-	settlement, _ := startMoleTestNode(t, "settlement", nil, &moleTestPeer{node: "settlement", name: "settlement", service: fixture})
-	online := &moleClaimOnline{onlineFixture: newOnlineFixture(), claims: map[uint64]string{uid: claim}}
-	address, _ := startMoleTestNode(t, "online", nil, &moleTestPeer{node: "online", name: onlinerpc.ServiceName, service: online})
-	routes := map[cluster.NodeID]string{"online": address, "settlement": settlement}
-	mole, _ := startMoleTestNode(t, "mole", routes, newMoleTestMain(t, fixture))
-	routes["mole"] = mole
+	routes, _ := prepareMoleCluster(t, newSettlementFixture())
 	waitMoleReady(t, routes)
 	call := func(node, name string, cmd runtime.CommandID, args ...any) any {
 		t.Helper()
@@ -65,12 +23,19 @@ func TestMoleClaimedLeaveDoesNotHoldTableOrSettlement(t *testing.T) {
 		return result
 	}
 	enter := func(login, id string, resume bool) (any, error) {
-		return moleRPC(t, routes, "mole", moleentry.ServiceName, moleentry.MoleEnterGameCommand, uid, login, "access-01", "agent", id, resume)
+		return callMoleEnter(t, routes, uid, login, "access-01", id, resume)
 	}
 	leave := func(login string) (any, error) {
 		return moleRPC(t, routes, "mole", moleentry.ServiceName, moleentry.MoleLeaveGameCommand, uid, login, claim)
 	}
 	call("online", onlinerpc.ServiceName, onlinerpc.BindCommand, uid, "old", "access-01", "agent")
+	call("online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, "old", "mole", "mole", claim)
+	// 两个下线编号分属 Entry 和桌内 Service。
+	const removedEnterCommand, removedLeaveCommand runtime.CommandID = 1, 4
+	call("online", onlinerpc.ServiceName, onlinerpc.BindCommand, uint64(2), "unclaimed", "access-01", "agent")
+	if _, err := moleRPC(t, routes, "mole", moleentry.ServiceName, removedEnterCommand, uint64(2), "unclaimed", "access-01", "agent"); !errors.Is(err, runtime.ErrUnknownCommand) {
+		t.Fatalf("旧入桌命令仍可绕过占用：%v", err)
+	}
 	if _, err := enter("old", "wrong-claim", false); !errors.Is(err, errMoleClaimMismatch) {
 		t.Fatalf("未拒绝错误占用：%v", err)
 	}
@@ -86,6 +51,9 @@ func TestMoleClaimedLeaveDoesNotHoldTableOrSettlement(t *testing.T) {
 	view := current.(map[string]any)
 	if view["table_id"] != original.(map[string]any)["table_id"] {
 		t.Fatal("仍有原座却换桌")
+	}
+	if _, err := moleRPC(t, routes, "mole", moleServiceName, removedLeaveCommand, uid, "current"); !errors.Is(err, runtime.ErrUnknownCommand) {
+		t.Fatalf("桌内 Service 仍接受旧离桌命令：%v", err)
 	}
 	if _, err := leave("old"); !errors.Is(err, errMoleStaleLogin) {
 		t.Fatalf("迟到的旧连接离开影响了新连接：%v", err)

@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/cnooljaw/gsr/cluster"
-	"github.com/cnooljaw/gsr/runtime"
+	"github.com/cnooljaw/gsrdemo/common/rpc/moleentry"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 )
 
@@ -24,21 +24,17 @@ func TestMoleSharedTablesAndReconnect(t *testing.T) {
 	if reconnected["table_id"] != name || reconnected["seat"] != first["seat"] {
 		t.Fatal("reconnect moved table or seat")
 	}
-	for _, command := range []runtime.CommandID{moleSnapshotCommand, moleLeaveCommand} {
-		args := []any{uint64(1), "old"}
-		if command == moleSnapshotCommand {
-			args = append(args, name)
-		}
-		if _, err := moleRPC(t, routes, "mole", moleServiceName, command, args...); !errors.Is(err, errMoleStaleLogin) {
-			t.Fatalf("old login command %d: %v", command, err)
-		}
+	if _, err := moleRPC(t, routes, "mole", moleServiceName, moleSnapshotCommand, uint64(1), "old", name); !errors.Is(err, errMoleStaleLogin) {
+		t.Fatalf("old login can still read the table: %v", err)
 	}
-	if _, err := callMoleEnter(t, routes, uint64(1), "old", "access-01", "agent"); !errors.Is(err, errMoleStaleLogin) {
+	claimID := moleTestClaimID(t, routes, 1, "new")
+	if _, err := moleRPC(t, routes, "mole", moleentry.ServiceName, moleentry.MoleLeaveGameCommand, uint64(1), "old", claimID); !errors.Is(err, errMoleStaleLogin) {
+		t.Fatalf("old login can still leave the table: %v", err)
+	}
+	if _, err := callMoleEnter(t, routes, 1, "old", "access-01", claimID, true); !errors.Is(err, errMoleStaleLogin) {
 		t.Fatalf("late Enter replaced new login: %v", err)
 	}
-	if _, err := moleRPC(t, routes, "mole", moleServiceName, moleLeaveCommand, uint64(2), "login-2"); err != nil {
-		t.Fatal(err)
-	}
+	leaveMoleTestUser(t, routes, 2, "login-2")
 	joined := enterMoleTestUser(t, routes, 5, "login-5", "access-02")
 	if joined["table_id"] != name || joined["seat"] != second["seat"] {
 		t.Fatal("vacant table or seat was not filled")
@@ -52,7 +48,7 @@ func TestMoleOnlineFailureOnlyBlocksEntry(t *testing.T) {
 	if _, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, 99); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := callMoleEnter(t, routes, uint64(2), "login-2", "access-02", "agent"); !errors.Is(err, errMoleOnlineUnavailable) {
+	if _, err := callMoleEnter(t, routes, 2, "login-2", "access-02", "claim", false); !errors.Is(err, errMoleOnlineUnavailable) {
 		t.Fatalf("entry ignored Online failure: %v", err)
 	}
 	hit := testHitTarget(t, routes, snapshot, 1, "login", "action")

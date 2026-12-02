@@ -15,7 +15,7 @@ func readyMole() *moleService {
 
 func enterMemory(t *testing.T, service *moleService, uid uint64, login string) map[string]any {
 	t.Helper()
-	view, err := service.enter(uid, login, "access-01", "agent", silverBalance{Amount: 10000, Version: 1}.snapshot(), "", false)
+	view, err := service.enter(uid, login, "access-01", "agent", silverBalance{Amount: 10000, Version: 1}.snapshot(), "claim", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func enterMemory(t *testing.T, service *moleService, uid uint64, login string) m
 func TestMoleEnterCommitsTogether(t *testing.T) {
 	service := readyMole()
 	for _, seed := range []map[string]any{nil, {"amount": int64(-1), "version": uint64(1)}} {
-		if _, err := service.enter(1, "login", "access-01", "agent", seed, "", false); err == nil {
+		if _, err := service.enter(1, "login", "access-01", "agent", seed, "claim", false); err == nil {
 			t.Fatal("无有效余额却入座")
 		}
 		if len(service.tables) != 0 || len(service.users) != 0 || len(service.accounting.accounts) != 0 {
@@ -52,7 +52,7 @@ func TestMoleTablesFillAndLeaveAtomically(t *testing.T) {
 	if fourth["table_id"] == first["table_id"] {
 		t.Fatal("超过三人")
 	}
-	if _, err := service.leave(1, "one", ""); err != nil {
+	if _, err := service.leave(1, "one", "claim"); err != nil {
 		t.Fatal(err)
 	}
 	if service.accounting.accounts[1] != nil || service.users[1] != "" {
@@ -61,7 +61,7 @@ func TestMoleTablesFillAndLeaveAtomically(t *testing.T) {
 	if enterMemory(t, service, 5, "five")["table_id"] != first["table_id"] {
 		t.Fatal("未补空位")
 	}
-	if _, err := service.leave(4, "four", ""); err != nil {
+	if _, err := service.leave(4, "four", "claim"); err != nil {
 		t.Fatal(err)
 	}
 	if service.tables[table.ID(fourth["table_id"].(string))] != nil {
@@ -76,17 +76,17 @@ func TestMoleReenterKeepsSeatAndCurrentLedger(t *testing.T) {
 	if _, err := service.accounting.accept(exampleHit("pending", 7), false); err != nil {
 		t.Fatal(err)
 	}
-	again, err := service.enter(7, "new", "access-02", "agent", silverBalance{Amount: 99999, Version: 9}.snapshot(), "", false)
+	again, err := service.enter(7, "new", "access-02", "agent", silverBalance{Amount: 99999, Version: 9}.snapshot(), "claim", false)
 	if err != nil || again["table_id"] != first["table_id"] || again["seat"] != first["seat"] {
 		t.Fatal("重进改变组或座位", err)
 	}
 	if again["silver"].(map[string]any)["available"] != int64(9900) {
 		t.Fatal("查询覆盖待扣")
 	}
-	if _, err := service.leave(7, "old", ""); !errors.Is(err, errMoleStaleLogin) {
+	if _, err := service.leave(7, "old", "claim"); !errors.Is(err, errMoleStaleLogin) {
 		t.Fatal("旧身份移除了新成员", err)
 	}
-	if _, err := service.leave(7, "new", ""); err != nil {
+	if _, err := service.leave(7, "new", "claim"); err != nil {
 		t.Fatal(err)
 	}
 	if service.accounting.accounts[7] == nil || !service.accounting.hasPending(7) {
@@ -102,12 +102,12 @@ func TestMoleReenterKeepsSeatAndCurrentLedger(t *testing.T) {
 // TestMoleLeaveWithoutTableIsIdempotent 保护固定入口按用户和登录身份离开，无需 access 已知桌 ID。
 func TestMoleLeaveWithoutTableIsIdempotent(t *testing.T) {
 	service := readyMole()
-	if _, err := service.leave(7, "login", ""); err != nil {
+	if _, err := service.leave(7, "login", "claim"); err != nil {
 		t.Fatal(err)
 	}
 	enterMemory(t, service, 7, "login")
 	for range 2 {
-		if _, err := service.leave(7, "login", ""); err != nil {
+		if _, err := service.leave(7, "login", "claim"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -126,15 +126,15 @@ func TestMoleFillsMostOccupiedTable(t *testing.T) {
 	enterMemory(t, service, 5, "login")
 	enterMemory(t, service, 6, "login")
 	for _, uid := range []uint64{1, 4, 5} {
-		if _, err := service.leave(uid, "login", ""); err != nil {
+		if _, err := service.leave(uid, "login", "claim"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// 同人数的重进不改变可补位状态，旧身份离开也不能影响它。
-	if _, err := service.enter(2, "new-login", "access-02", "agent", nil, "", false); err != nil {
+	if _, err := service.enter(2, "new-login", "access-02", "agent", nil, "claim", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.leave(2, "login", ""); !errors.Is(err, errMoleStaleLogin) {
+	if _, err := service.leave(2, "login", "claim"); !errors.Is(err, errMoleStaleLogin) {
 		t.Fatal("旧身份离开未拒绝", err)
 	}
 	if enterMemory(t, service, 7, "login")["table_id"] != first["table_id"] {
@@ -149,7 +149,7 @@ func TestMoleFillsMostOccupiedTable(t *testing.T) {
 	if third["table_id"] == first["table_id"] || third["table_id"] == second["table_id"] {
 		t.Fatal("满桌仍被选中")
 	}
-	if _, err := service.leave(10, "login", ""); err != nil {
+	if _, err := service.leave(10, "login", "claim"); err != nil {
 		t.Fatal(err)
 	}
 	fourth := enterMemory(t, service, 11, "login")

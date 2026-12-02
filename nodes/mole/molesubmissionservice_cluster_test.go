@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 	"github.com/cnooljaw/gsrdemo/common/rpc/settlementread"
@@ -82,7 +83,7 @@ func TestMolePoisonBatchPausesSubmission(t *testing.T) {
 				stop()
 				address, _ := startMoleTestNode(t, "mole", routes, newMoleTestMain(t, fixture))
 				routes["mole"] = address
-				reconnected := enterMoleTestUser(t, routes, 1, "recovered-login", "access-02")
+				reconnected := enterMoleAfterRestart(t, routes, 1, "recovered-login", "access-02")
 				want := int64(10000) - bad["debit"].(int64) + bad["credit"].(int64)
 				if reconnected["silver"].(map[string]any)["balance"] != want || fixture.submitCount.Load() != requests+1 {
 					t.Fatal("重启未按原批次恢复余额")
@@ -156,7 +157,8 @@ func TestMoleDamagedCheckpointBlocksAccounting(t *testing.T) {
 	if _, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, onlinerpc.BindCommand, uint64(4), "login-4", "access-02", "agent"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := callMoleEnter(t, routes, uint64(4), "login-4", "access-02", "agent"); !errors.Is(err, errAccountingUnavailable) {
+	claimID, _ := claimMoleTestGame(t, routes, 4, "login-4")
+	if _, err := callMoleEnter(t, routes, 4, "login-4", "access-02", claimID, false); !errors.Is(err, errAccountingUnavailable) {
 		t.Fatalf("损坏检查点未明确拒绝进入: %v", err)
 	}
 	if raw, err := broken.client.Get(context.Background(), broken.key).Result(); err != nil || raw != "broken" {
@@ -296,7 +298,7 @@ func TestMoleRestartReloadsSettlementState(t *testing.T) {
 	}
 	address, _ := startMoleTestNode(t, "mole", routes, newMoleTestMain(t, fixture))
 	routes["mole"] = address
-	reconnected := enterMoleTestUser(t, routes, 1, "new-login", "access-02")
+	reconnected := enterMoleAfterRestart(t, routes, 1, "new-login", "access-02")
 	want := int64(10000) - hit["debit"].(int64) + hit["credit"].(int64)
 	if reconnected["silver"].(map[string]any)["balance"] != want {
 		t.Fatal("restart did not reload settlement balance")
@@ -311,15 +313,25 @@ func TestMoleRestartReloadsSettlementState(t *testing.T) {
 	}
 }
 
+func enterMoleAfterRestart(t *testing.T, routes map[cluster.NodeID]string, userID uint64, login, access string) map[string]any {
+	t.Helper()
+	if _, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, onlinerpc.BindCommand, userID, login, access, "agent"); err != nil {
+		t.Fatal(err)
+	}
+	claimID := moleTestClaimID(t, routes, userID, login)
+	if _, err := callMoleEnter(t, routes, userID, login, access, claimID, true); !errors.Is(err, errMoleOriginalTableGone) {
+		t.Fatalf("地鼠重启后应确认原座不存在：%v", err)
+	}
+	return enterMoleTestUser(t, routes, userID, login, access)
+}
+
 // TestMoleExitDoesNotCancelHandedOffHit 保护退出回收空桌后记账继续完成，重进加载确认余额且不沿用已退出的桌实例。
 func TestMoleExitDoesNotCancelHandedOffHit(t *testing.T) {
 	routes, _ := prepareMoleCluster(t, newSettlementFixture())
 	snapshot := enterMoleTestUser(t, routes, 1, "login", "access-01")
 	hit := testHitTarget(t, routes, snapshot, 1, "login", "action")
 	name := snapshot["table_id"].(string)
-	if _, err := moleRPC(t, routes, "mole", moleServiceName, moleLeaveCommand, uint64(1), "login"); err != nil {
-		t.Fatal(err)
-	}
+	leaveMoleTestUser(t, routes, 1, "login")
 	waitMoleOperation(t, routes, 1, hit["hit_id"].(string), "committed")
 	reentered := enterMoleTestUser(t, routes, 1, "login", "access-01")
 	if reentered["table_id"] == name {

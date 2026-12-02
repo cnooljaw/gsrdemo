@@ -235,7 +235,7 @@ Node 为 `mole`。access Call 固定 [Entry](../nodes/mole/moleentryservice.go) 
 
 | Service | Command 常量 | CommandID | 顺序参数 | 成功结果 |
 | --- | --- | ---: | --- | --- |
-| `mole-entry` | `MoleEnterGameCommand` | 2 | `U, L, N, A, claimID string, resumeOnly bool` | 核对并绑定账号占用，返回地鼠快照和 `silver`。`true` 只接管仍在桌的原成员，不选新桌 |
+| `mole-entry` | `MoleEnterGameCommand` | 2 | `U, L, N, A, claimID string, resumeOnly bool` | 核对当前登录和 Access 已申请的账号占用，返回地鼠快照和 `silver`。`true` 只接管仍在桌的原成员，不选新桌 |
 | `mole-entry` | `MoleLeaveGameCommand` | 3 | `U, L, claimID string` | 地鼠移除匹配成员后，确认原占用已释放或已不存在才返回 true。旧登录不能移除新成员 |
 | `mole` | `MoleHitCommand` | 2 | `U, L, tableID string, actionID string, spawnSeq uint64, hole int64` | Hit 字段 map。accepted 附 `balance/available int64, revision uint64`，已拒绝原记录可无余额 |
 | `mole` | `MoleSnapshotCommand` | 3 | `U, L, tableID string` | 快照 map，`players` 为桌成员。Access 转成公共快照和地鼠场景 |
@@ -410,8 +410,8 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 | 调用方 → 目标 Service | 本地 Command 常量 | CommandID | 方式 | 顺序参数 | 结果与来源限制 |
 | --- | --- | ---: | --- | --- | --- |
-| Entry → `mole` | `moleJoinTableCommand` | 1 | Call | `U, L, N, A, seed map, claimID string, resumeOnly bool`。seed 可为 nil，否则含 `amount int64, version uint64` | 完整快照及 silver。缺账户且无 seed 返回 balance_required，无状态变更。仅非零本地来源 |
-| Entry → `mole` | `moleLeaveGameLocalCommand` | 13 | Call | `U, L, claimID string` | 移除匹配成员或确认没有成员后返回 true；仅非零本地来源。随后由 Entry 释放占用 |
+| Entry → `mole` | `moleJoinTableCommand` | 1 | Call | `U, L, N, A, seed map, claimID string, resumeOnly bool`。`claimID` 必填。`seed` 可为 nil，否则含 `amount int64, version uint64` | 完整快照及 silver。缺账户且无 `seed` 返回 `mole.balance_required`，不修改状态。仅非零本地来源 |
+| Entry → `mole` | `moleLeaveGameLocalCommand` | 13 | Call | `U, L, claimID string`。`claimID` 必填 | 移除匹配成员或确认没有成员后返回 true。仅非零本地来源。随后由 Entry 释放占用 |
 | Pulse → `mole` | `moleTickCommand` | 5 | Send | 无 | 先归批，再推进一批到期刷新。仅非零本地来源 |
 | MoleService → 自身 ServiceID | `moleRefreshCommand` | 12 | Send | 无 | 分批刷新剩余到期的桌，仅接受自身来源，最多一条续批在途。预算与失败边界见[刷新调度](DESIGN.md#54-检查点与故障边界) |
 | Submission → `mole` | `moleInitAccountingCommand` | 6 | Send | `pool molePool, sequence uint64` | 初始化恢复统计。仅非零本地来源 |

@@ -34,12 +34,14 @@ func TestMoleBalanceFailureDoesNotCreateAccount(t *testing.T) {
 	if _, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, onlinerpc.BindCommand, uint64(1), "login", "access-01", "agent"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := callMoleEnter(t, routes, uint64(1), "login", "access-01", "agent"); !errors.Is(err, errAccountingUnavailable) {
+	claimID, _ := claimMoleTestGame(t, routes, 1, "login")
+	if _, err := callMoleEnter(t, routes, 1, "login", "access-01", claimID, false); !errors.Is(err, errAccountingUnavailable) {
 		t.Fatal(err)
 	}
 	if _, err := moleRPC(t, routes, "mole", moleServiceName, moleBalanceCommand, uint64(1)); !errors.Is(err, errAccountingUnavailable) {
 		t.Fatal("失败留下账户", err)
 	}
+	leaveMoleTestUser(t, routes, 1, "login")
 	fixture.failBalance.Store(false)
 	snapshot := enterMoleTestUser(t, routes, 1, "login", "access-01")
 	hit := testHitTarget(t, routes, snapshot, 1, "login", "after-failure")
@@ -96,7 +98,8 @@ func TestMoleEnterTimeoutKeepsCompleteMembership(t *testing.T) {
 	if _, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, onlinerpc.BindCommand, uint64(1), "login", "access-01", "agent"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := callMoleEnter(t, routes, uint64(1), "login", "access-01", "agent"); !errors.Is(err, runtime.ErrCallTimeout) {
+	claimID, _ := claimMoleTestGame(t, routes, 1, "login")
+	if _, err := callMoleEnter(t, routes, 1, "login", "access-01", claimID, false); !errors.Is(err, runtime.ErrCallTimeout) {
 		t.Fatal("未触发真实入座回包超时", err)
 	}
 	snapshot := <-committed
@@ -104,9 +107,7 @@ func TestMoleEnterTimeoutKeepsCompleteMembership(t *testing.T) {
 	if again["table_id"] != snapshot["table_id"] || again["seat"] != snapshot["seat"] {
 		t.Fatal("未知结果重试换桌或换座")
 	}
-	if value, err := moleRPC(t, routes, "mole", moleServiceName, moleLeaveCommand, uint64(1), "login"); err != nil || value != true {
-		t.Fatal("固定入口离开失败", value, err)
-	}
+	leaveMoleTestUser(t, routes, 1, "login")
 	if _, err := moleRPC(t, routes, "mole", moleServiceName, moleBalanceCommand, uint64(1)); !errors.Is(err, errAccountingUnavailable) {
 		t.Fatal("完整离开后账户残留", err)
 	}

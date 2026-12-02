@@ -273,7 +273,7 @@ func TestMoleBalanceQueryCannotRebasePendingHits(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			snapshot, err := owner.enter(7, "login", "access-01", "agent", queried.snapshot(), "", false)
+			snapshot, err := owner.enter(7, "login", "access-01", "agent", queried.snapshot(), "claim", false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -290,7 +290,7 @@ func TestMoleBalanceQueryCannotRebasePendingHits(t *testing.T) {
 				t.Fatalf("receipt lost later hit: %v %v", view, err)
 			}
 			// 其他用户有待确认操作不应妨碍本用户初始化。
-			snapshot, err = owner.enter(8, "other", "access-01", "agent", silverBalance{Amount: 500, Version: 1}.snapshot(), "", false)
+			snapshot, err = owner.enter(8, "other", "access-01", "agent", silverBalance{Amount: 500, Version: 1}.snapshot(), "claim", false)
 			if err != nil {
 				t.Fatal(err)
 			}

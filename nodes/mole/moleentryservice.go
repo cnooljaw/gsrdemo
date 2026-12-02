@@ -16,7 +16,6 @@ import (
 //rpc:service moleentry public name=moleEntryName
 const (
 	moleEntryName                          = "mole-entry"
-	moleEnterCommand     runtime.CommandID = 1
 	moleEnterGameCommand runtime.CommandID = 2
 	moleLeaveGameCommand runtime.CommandID = 3
 )
@@ -31,7 +30,6 @@ var _ gsr.Service = (*moleEntryService)(nil)
 func newMoleEntryService(settlementNode cluster.NodeID) *moleEntryService {
 	service := &moleEntryService{settlementNode: settlementNode}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
-		moleEnterCommand:     service.handleEnter,
 		moleEnterGameCommand: service.handleEnterGame,
 		moleLeaveGameCommand: service.handleLeaveGame,
 	})
@@ -42,25 +40,8 @@ func (*moleEntryService) OnStop(context.Context) error                      { re
 func (service *moleEntryService) Handle(self gsr.CommandContext, command runtime.CommandID, args ...any) (any, error) {
 	return service.dispatcher.Handle(self, command, args...)
 }
-func (service *moleEntryService) handleEnter(self gsr.CommandContext, userID uint64, loginID, accessNode, agentName string) (map[string]any, error) {
-	return service.enter(self, userID, loginID, accessNode, agentName, "", false)
-}
-
 func (service *moleEntryService) handleEnterGame(self gsr.CommandContext, userID uint64, loginID, accessNode, agentName, claimID string, resumeOnly bool) (map[string]any, error) {
-	if !validMoleIdentifier(claimID) {
-		return nil, errInvalidMoleInput
-	}
-	value, err := service.enter(self, userID, loginID, accessNode, agentName, claimID, resumeOnly)
-	if errors.Is(err, errMoleOriginalTableGone) {
-		if releaseErr := releaseGameClaim(self, userID, claimID); releaseErr != nil {
-			return nil, releaseErr
-		}
-	}
-	return value, err
-}
-
-func (service *moleEntryService) enter(self gsr.CommandContext, userID uint64, loginID, accessNode, agentName, claimID string, resumeOnly bool) (map[string]any, error) {
-	if !validMember(userID, loginID, accessNode, agentName) {
+	if !validMember(userID, loginID, accessNode, agentName) || !validMoleIdentifier(claimID) {
 		return nil, errInvalidMoleInput
 	}
 	location, err := callOnline(self, onlinerpc.LookupCommand, userID)
@@ -71,15 +52,13 @@ func (service *moleEntryService) enter(self gsr.CommandContext, userID uint64, l
 	if !ok || current["login_id"] != loginID || current["access_node"] != accessNode || current["agent_name"] != agentName {
 		return nil, errMoleStaleLogin
 	}
-	if claimID != "" {
-		value, err := callOnline(self, onlinerpc.GetGameCommand, userID, loginID)
-		if err != nil {
-			return nil, err
-		}
-		claim, _ := value.(map[string]any)
-		if claim["game"] != moleServiceName || claim["game_node"] != moleServiceName || claim["claim_id"] != claimID {
-			return nil, errMoleClaimMismatch
-		}
+	value, err := callOnline(self, onlinerpc.GetGameCommand, userID, loginID)
+	if err != nil {
+		return nil, err
+	}
+	claim, _ := value.(map[string]any)
+	if claim["game"] != moleServiceName || claim["game_node"] != moleServiceName || claim["claim_id"] != claimID {
+		return nil, errMoleClaimMismatch
 	}
 	var seed map[string]any
 	for attempt := 0; attempt < 2; attempt++ {
@@ -92,6 +71,12 @@ func (service *moleEntryService) enter(self gsr.CommandContext, userID uint64, l
 				return nil, errAccountingUnavailable
 			}
 			return snapshot, nil
+		}
+		if errors.Is(callErr, errMoleOriginalTableGone) {
+			if err := releaseGameClaim(self, userID, claimID); err != nil {
+				return nil, err
+			}
+			return nil, callErr
 		}
 		if !errors.Is(callErr, errMoleBalanceRequired) || attempt != 0 {
 			if errors.Is(callErr, context.DeadlineExceeded) {

@@ -138,13 +138,13 @@ Entry 和 MoleService 为公开固定入口，契约分别生成到 `moleentry`�
 
 ### 5.2 进入与即时命中
 
-Agent Call 固定 `mole-entry`。Entry 核对 Online 当前绑定，再本地 Call `moleJoinTableCommand`。MoleService 先检查所有可拒绝条件，已有账户直接使用当前内存账；缺账户且无余额种子时返回 `mole.balance_required`，不建立桌、成员或账户。Entry 仅对此错误调用 `settlementread.GetBalanceCommand`，再携确认余额重试一次 Enter；查询失败无需清理中间状态。
+Agent 调用 `moleentry.MoleEnterGameCommand`。Entry 核对 Online 的当前登录和 `ClaimID`，再本地 Call `moleJoinTableCommand`。已有账户直接使用当前内存账。缺账户和余额种子时，MoleService 返回 `mole.balance_required`，此时还未创建桌、成员或账户。Entry 仅对此错误调用 `settlementread.GetBalanceCommand`，再携确认余额重试一次。
 
 Enter 在同一回调内完成选桌、入座、缺失账户初始化和快照生成，中途不等待消息、Redis 或 SQL。已有账户始终忽略外部余额种子，不能覆盖待确认扣返。MoleService 按实际人数维护一人桌、两人桌两个可补位集合，入场先补两人桌、再补一人桌，同人数任选；满桌不参与选桌。入座、离开时在同一回调更新这些派生索引，空桌直接回收。每桌最多三人；相同用户重进保留原桌和座位，更新登录与接入位置。用户到桌的索引与桌内成员一起更新，只有实际成员占座。
 
-Call 超时仍可能已经完整入座，不能宣称回滚；后续显式重进按用户索引回到原桌。access 命中与快照均 Call 固定 `mole`，携带桌 ID并核对登录身份。Leave 只需 UserID、LoginID：旧登录不能移除新成员，不存在的成员幂等返回成功；移除成员、回收空桌与判断账户释放在同一回调完成。断线清理不依赖已经收到桌 ID，但仍是尽力操作，不保证撤销尚在途的 Enter。
+入桌 Call 超时，结果可能已经生效。重登时，地鼠按原 `ClaimID` 恢复仍在的座位。若确认原座位已经移除，Entry 释放原占用并返回 `mole.original_table_gone`。Access 的命中与快照直接调用固定 `mole`，携带桌 ID，MoleService 核对登录身份。
 
-地鼠仍在桌时可由新登录接管；成员一旦移除就退出，没有回看窗口。Entry 在成员移除后条件释放账号占用；失败可按原占用重试，MoleService 不等待这次 Online 调用，已接纳的命中继续按原批次结算。
+主动离桌和断线清理均通过 `moleentry.MoleLeaveGameCommand`，传入 `UserID`、`LoginID`、`ClaimID`。MoleService 只移除身份匹配的成员，在同一回调内回收空桌、判断是否可释放内存账户。Entry 随后按原 `ClaimID` 条件释放 Online 占用，失败可用原 `ClaimID` 重试。成员移除即退出游戏，已接纳的命中继续按原批次结算。
 
 即时命中不等待 Redis、MySQL 或其他 Service：
 

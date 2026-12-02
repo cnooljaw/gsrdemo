@@ -201,18 +201,24 @@ func (service *settlementFixture) handleChangeBalance(_ gsr.CommandContext, user
 }
 
 type onlineFixture struct {
-	locations  map[uint64]map[string]any
-	dispatcher *gsr.Dispatcher
+	locations   map[uint64]map[string]any
+	claims      map[uint64]map[string]any
+	failRelease bool
+	dispatcher  *gsr.Dispatcher
 }
 
 var _ gsr.Service = (*onlineFixture)(nil)
 
 func newOnlineFixture() *onlineFixture {
-	service := &onlineFixture{locations: make(map[uint64]map[string]any)}
+	service := &onlineFixture{locations: make(map[uint64]map[string]any), claims: make(map[uint64]map[string]any)}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
-		onlinerpc.BindCommand:   service.handleBind,
-		onlinerpc.LookupCommand: service.handleLookup,
-		99:                      service.handleHalt,
+		onlinerpc.BindCommand:        service.handleBind,
+		onlinerpc.LookupCommand:      service.handleLookup,
+		onlinerpc.ClaimGameCommand:   service.handleClaimGame,
+		onlinerpc.GetGameCommand:     service.handleGetGame,
+		onlinerpc.ReleaseGameCommand: service.handleReleaseGame,
+		98:                           service.handleFailRelease,
+		99:                           service.handleHalt,
 	})
 	return service
 }
@@ -239,6 +245,42 @@ func (service *onlineFixture) handleLookup(_ gsr.CommandContext, userID uint64) 
 		return location, nil
 	}
 	return nil, nil
+}
+
+func (service *onlineFixture) handleClaimGame(self gsr.CommandContext, userID uint64, loginID, game, node, claimID string) (any, error) {
+	if current, err := service.handleGetGame(self, userID, loginID); err != nil || current != nil {
+		return current, err
+	}
+	claim := map[string]any{"game": game, "game_node": node, "claim_id": claimID}
+	service.claims[userID] = claim
+	return claim, nil
+}
+
+func (service *onlineFixture) handleGetGame(_ gsr.CommandContext, userID uint64, loginID string) (any, error) {
+	if service.locations[userID]["login_id"] != loginID {
+		return nil, errMoleStaleLogin
+	}
+	if claim := service.claims[userID]; claim != nil {
+		return claim, nil
+	}
+	return nil, nil
+}
+
+func (service *onlineFixture) handleReleaseGame(_ gsr.CommandContext, userID uint64, game, node, claimID string) (bool, error) {
+	if service.failRelease {
+		return false, runtime.ErrCallTimeout
+	}
+	claim := service.claims[userID]
+	if claim["game"] != game || claim["game_node"] != node || claim["claim_id"] != claimID {
+		return false, nil
+	}
+	delete(service.claims, userID)
+	return true, nil
+}
+
+func (service *onlineFixture) handleFailRelease(_ gsr.CommandContext, fail bool) error {
+	service.failRelease = fail
+	return nil
 }
 
 func (service *onlineFixture) handleHalt(self gsr.CommandContext) error {
@@ -410,9 +452,40 @@ func prepareMoleCluster(t *testing.T, fixture *settlementFixture) (map[cluster.N
 	return routes, stop
 }
 
-func callMoleEnter(t *testing.T, routes map[cluster.NodeID]string, args ...any) (any, error) {
+func callMoleEnter(t *testing.T, routes map[cluster.NodeID]string, uid uint64, login, access, claimID string, resume bool) (any, error) {
 	t.Helper()
-	return moleRPC(t, routes, "mole", moleentry.ServiceName, moleentry.MoleEnterCommand, args...)
+	return moleRPC(t, routes, "mole", moleentry.ServiceName, moleentry.MoleEnterGameCommand, uid, login, access, "agent", claimID, resume)
+}
+
+func claimMoleTestGame(t *testing.T, routes map[cluster.NodeID]string, uid uint64, login string) (id string, resume bool) {
+	t.Helper()
+	candidate, err := randomInstance("claim-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, login, "mole", "mole", candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id = value.(map[string]any)["claim_id"].(string)
+	return id, id != candidate
+}
+
+func moleTestClaimID(t *testing.T, routes map[cluster.NodeID]string, uid uint64, login string) string {
+	t.Helper()
+	value, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, uid, login)
+	if err != nil || value == nil {
+		t.Fatalf("测试占用不存在: %v %v", value, err)
+	}
+	return value.(map[string]any)["claim_id"].(string)
+}
+
+func leaveMoleTestUser(t *testing.T, routes map[cluster.NodeID]string, uid uint64, login string) {
+	t.Helper()
+	claimID := moleTestClaimID(t, routes, uid, login)
+	if value, err := moleRPC(t, routes, "mole", moleentry.ServiceName, moleentry.MoleLeaveGameCommand, uid, login, claimID); err != nil || value != true {
+		t.Fatalf("未确认地鼠离桌: %v %v", value, err)
+	}
 }
 
 func enterMoleTestUser(t *testing.T, routes map[cluster.NodeID]string, userID uint64, login, access string) map[string]any {
@@ -420,9 +493,10 @@ func enterMoleTestUser(t *testing.T, routes map[cluster.NodeID]string, userID ui
 	if _, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, onlinerpc.BindCommand, userID, login, access, "agent"); err != nil {
 		t.Fatal(err)
 	}
+	claimID, resume := claimMoleTestGame(t, routes, userID, login)
 	deadline := time.Now().Add(moleTestWait)
 	for time.Now().Before(deadline) {
-		value, err := callMoleEnter(t, routes, userID, login, access, "agent")
+		value, err := callMoleEnter(t, routes, userID, login, access, claimID, resume)
 		if err == nil {
 			return value.(map[string]any)
 		}

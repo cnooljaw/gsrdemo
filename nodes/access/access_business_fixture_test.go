@@ -289,8 +289,6 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 			snapshot["players"] = []any{map[string]any{"user_id": args[0], "seat": int64(0)}}
 			snapshot["targets"].([]any)[0].(map[string]any)["spawn_seq"] = uint64(10)
 			return snapshot, nil
-		case molerpc.MoleLeaveCommand:
-			return true, nil
 		}
 	}
 	return nil, runtime.ErrUnknownCommand

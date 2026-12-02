@@ -17,10 +17,8 @@ import (
 //rpc:service mole public name=moleServiceName
 const (
 	moleServiceName                                = "mole"
-	moleJoinTableCommand         runtime.CommandID = 1
 	moleHitCommand               runtime.CommandID = 2
 	moleSnapshotCommand          runtime.CommandID = 3
-	moleLeaveCommand             runtime.CommandID = 4
 	moleTickCommand              runtime.CommandID = 5
 	moleInitAccountingCommand    runtime.CommandID = 6
 	moleSettlementReceiptCommand runtime.CommandID = 7
@@ -30,7 +28,11 @@ const (
 	moleOperationStatusCommand   runtime.CommandID = 11
 	moleRefreshCommand           runtime.CommandID = 12
 )
-const moleLeaveGameLocalCommand runtime.CommandID = 13
+
+const (
+	moleJoinTableCommand      runtime.CommandID = 1
+	moleLeaveGameLocalCommand runtime.CommandID = 13
+)
 
 const (
 	maxMoleUsers    = 100000
@@ -74,7 +76,6 @@ func newMoleService() *moleService {
 		moleJoinTableCommand:         service.handleEnter,
 		moleHitCommand:               service.handleHit,
 		moleSnapshotCommand:          service.handleSnapshot,
-		moleLeaveCommand:             service.handleLeave,
 		moleLeaveGameLocalCommand:    service.handleLeaveGame,
 		moleTickCommand:              service.handleTick,
 		moleInitAccountingCommand:    service.handleInitAccounting,
@@ -108,18 +109,15 @@ func (service *moleService) handleEnter(self gsr.CommandContext, userID uint64, 
 
 // enter 先检查所有可拒绝条件，再一次更新桌、成员和账户；整个过程没有消息等待或外部 I/O。
 func (service *moleService) enter(userID uint64, loginID, accessNode, agentName string, seed map[string]any, claimID string, resumeOnly bool) (map[string]any, error) {
-	if !validMember(userID, loginID, accessNode, agentName) {
+	if !validMember(userID, loginID, accessNode, agentName) || !validMoleIdentifier(claimID) {
 		return nil, errInvalidMoleInput
 	}
 	currentTable := service.tables[service.users[userID]]
 	if currentTable == nil && resumeOnly {
 		return nil, errMoleOriginalTableGone
 	}
-	if currentTable != nil {
-		current := currentTable.members[userID]
-		if current.ClaimID != "" && current.ClaimID != claimID {
-			return nil, errMoleClaimMismatch
-		}
+	if currentTable != nil && currentTable.members[userID].ClaimID != claimID {
+		return nil, errMoleClaimMismatch
 	}
 	if !service.accounting.ready {
 		return nil, errAccountingUnavailable
@@ -248,18 +246,10 @@ func (service *moleService) handleSnapshot(_ gsr.CommandContext, userID uint64, 
 	}
 	return currentTable.view(userID), nil
 }
-func (service *moleService) handleLeave(self gsr.CommandContext, userID uint64, loginID string) (bool, error) {
-	return service.leaveTable(self, userID, loginID, "")
-}
-
 func (service *moleService) handleLeaveGame(self gsr.CommandContext, userID uint64, loginID, claimID string) (bool, error) {
-	if self.Source() == 0 || !validMoleIdentifier(claimID) {
+	if self.Source() == 0 {
 		return false, errInvalidMoleInput
 	}
-	return service.leaveTable(self, userID, loginID, claimID)
-}
-
-func (service *moleService) leaveTable(self gsr.ServiceContext, userID uint64, loginID, claimID string) (bool, error) {
 	currentTable, err := service.leave(userID, loginID, claimID)
 	if err != nil {
 		return false, err
@@ -270,7 +260,7 @@ func (service *moleService) leaveTable(self gsr.ServiceContext, userID uint64, l
 	return true, nil
 }
 func (service *moleService) leave(userID uint64, loginID, claimID string) (*moleTable, error) {
-	if userID == 0 || !validMoleIdentifier(loginID) {
+	if userID == 0 || !validMoleIdentifier(loginID) || !validMoleIdentifier(claimID) {
 		return nil, errInvalidMoleInput
 	}
 	currentTable := service.tables[service.users[userID]]
