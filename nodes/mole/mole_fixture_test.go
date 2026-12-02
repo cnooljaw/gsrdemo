@@ -439,7 +439,7 @@ func newMoleTestMain(t *testing.T, fixture *settlementFixture) gsr.Service {
 	if fixture.checkpoint.client == nil {
 		fixture.checkpoint = testMoleCheckpoint(t)
 	}
-	return NewMain("mole", "settlement", fixture.checkpoint, nil)
+	return NewMain("mole", "settlement", fixture.checkpoint, nil, nil)
 }
 
 func prepareMoleCluster(t *testing.T, fixture *settlementFixture) (map[cluster.NodeID]string, func()) {

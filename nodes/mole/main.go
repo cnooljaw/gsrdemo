@@ -95,6 +95,10 @@ func run() (result error) {
 		defer stop()
 		return checkpoint.initialize(wait, molePool{})
 	}
+	process, err := openMoleProcess(config.Node.LogDirectory)
+	if err != nil {
+		return err
+	}
 
 	nodes := make(map[cluster.NodeID]string, len(config.Node.Nodes))
 	for name, address := range config.Node.Nodes {
@@ -105,7 +109,7 @@ func run() (result error) {
 	err = gsr.Run(runContext, gsr.Config{
 		Logging: logging.Config{Directory: config.Node.LogDirectory},
 		Cluster: gsr.ClusterConfig{Nodes: nodes},
-	}, NewMain(cluster.NodeID(config.Node.Listen), cluster.NodeID(config.SettlementNode), checkpoint, fail))
+	}, NewMain(cluster.NodeID(config.Node.Listen), cluster.NodeID(config.SettlementNode), checkpoint, fail, process))
 	if cause := context.Cause(runContext); cause != nil && !errors.Is(cause, context.Canceled) {
 		return errors.Join(err, cause)
 	}

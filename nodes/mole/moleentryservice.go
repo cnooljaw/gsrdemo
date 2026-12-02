@@ -21,6 +21,7 @@ const (
 )
 
 type moleEntryService struct {
+	instance       string
 	settlementNode cluster.NodeID
 	dispatcher     *gsr.Dispatcher
 }
@@ -57,7 +58,8 @@ func (service *moleEntryService) handleEnterGame(self gsr.CommandContext, userID
 		return nil, err
 	}
 	claim, _ := value.(map[string]any)
-	if claim["game"] != moleServiceName || claim["game_node"] != moleServiceName || claim["claim_id"] != claimID {
+	if claim["game"] != moleServiceName || claim["game_node"] != moleServiceName || claim["claim_id"] != claimID ||
+		(service.instance != "" && claim["instance_id"] != service.instance) {
 		return nil, errMoleClaimMismatch
 	}
 	var seed map[string]any

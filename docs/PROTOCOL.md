@@ -252,7 +252,7 @@ Node 为 `mole`。access Call 固定 [Entry](../nodes/mole/moleentryservice.go) 
 
 Access 核对 Snapshot 的 `table_id` 与当前桌一致，确认 Leave 后清理桌标识。断线时仍按 UserID、LoginID、占用 ID 尽力调用 `MoleLeaveGameCommand`，不要求已有桌 ID。非法回包处理见[失败与断线](DESIGN.md#33-失败替换与断线)。
 
-携账号占用的请求可能收到 `mole.game_claim_mismatch`。`mole.original_table_gone` 表示确认没有原成员、原占用已释放或已不存在，恢复请求没有选新桌。离桌后如果占用的释放结果未知，返回错误；可按同一占用 ID 重试离桌，或在下一次恢复中核对原成员。已接纳的命中继续入账。
+Entry 核对占用中的当前进程 `instance_id`。占用不匹配时返回 `mole.game_claim_mismatch`，当地鼠本地租约失效时返回 `mole.lease_expired`。`mole.original_table_gone` 表示确认没有原成员、原占用已释放或已不存在，恢复请求没有选新桌。离桌后如果占用的释放结果未知，返回错误；可按同一占用 ID 重试离桌，或在下一次恢复中核对原成员。已接纳的命中继续入账。
 
 内部余额视图字段为 `balance/confirmed_balance/available int64`、`version/revision uint64`；access 在 C/S 边界把 confirmed_balance/version 转成 ConfirmedSilver。只有 MoleService 明确返回 `mole.balance_required`，Entry 才调用 `settlementread.GetBalanceCommand`；已有内存账不接受查询结果覆盖。
 

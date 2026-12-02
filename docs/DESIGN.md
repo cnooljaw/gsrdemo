@@ -23,7 +23,7 @@ Demo 包含多人打地鼠、三人随机房斗地主和定海麻将，使用示
 ### 2.1 GSR 与参考边界
 
 - 各节点使用独立 Go module，固定 `github.com/cnooljaw/gsr v1.0.4`；源码位于节点根目录。`common` 提供共享配置、生成的 RPC 契约及对应生成工具，`typeclient` 是独立 TypeScript 项目；本地 replace 仅指向本仓库 common。
-- 节点由 `gsr.Run + MainService` 启动。MainService 创建、命名 Service 并打开 Cluster，组装完成后退出；已创建的 Service 和监听继续运行。外部 MySQL/Redis 客户端由宿主创建，Run 返回后关闭。
+- 节点由 `gsr.Run + MainService` 启动。MainService 创建、命名 Service 并打开 Cluster，组装完成后可以退出，已创建的 Service 和监听继续运行。地鼠的 MainService 保留用于续约。外部 MySQL/Redis 客户端由宿主创建，Run 返回后关闭。
 - 每份可变状态归一个 Service，普通组件由其 owner 串行调用。独立 Service 提供独立 Mailbox 和等待边界；组件拆分不提供并行能力。业务使用 GSR `Call/Send/After`，不保存回调上下文或启动业务 goroutine。
 - 客户端使用 Protobuf Registry/Envelope，Cluster 使用 GSR 的规范 Go 参数。节点地址集中在 [nodes.yaml](../configs/nodes.yaml)，实例 YAML 通过 `nodes_file` 引用；相对路径基于配置文件目录。
 - GSR 接入依据为 v1.0.4 的[开发指南](https://github.com/cnooljaw/gsr/blob/v1.0.4/docs/guides/APPLICATION.md)、[Cluster 教程](https://github.com/cnooljaw/gsr/blob/v1.0.4/docs/guides/CLUSTER.md)及 ADR [0012](https://github.com/cnooljaw/gsr/blob/v1.0.4/docs/adr/0012-node-capabilities-and-service-logging.md)、[0013](https://github.com/cnooljaw/gsr/blob/v1.0.4/docs/adr/0013-client-protocol-boundaries.md)。
@@ -115,7 +115,7 @@ TypeScript CLI 完成密码认证再 Token 登录，也可显式保存 0600 Toke
 
 - **登录位置**在内存。Bind 替换位置，Lookup 读取位置，Unbind 只清除匹配的 LoginID。Online 重启后靠显式登录重建，桌内动作校验桌上的登录身份，不持续查 Online。
 - **游戏占用**在 Redis。每个 UserID 最多一条，换连接或解绑不删除。已登记租约的节点，其占用绑定当前进程实例。Online 在读取或申请时用一次 Redis 原子操作核对租约并清除过期实例的记录。账号记录随访问回收。未登记租约的节点继续由游戏确认回收。
-- **游戏节点租约**在 Redis。Online 按节点名保存当前实例 ID 及 30 秒租约，仅当前有效实例可以续约。可信启动方确认旧进程退出后，可带旧实例 ID 原子换代，旧占用随即失效。旧实例退出未确认时，新实例在租约期满后取得租约。三个游戏的启动、续约与本地停服边界见[后续工作](#11-后续工作)。
+- **游戏节点租约**在 Redis。Online 按节点名保存当前实例 ID 及 30 秒租约，仅当前有效实例可以续约。可信启动方确认旧进程退出后，可带旧实例 ID 原子换代，旧占用随即失效。旧实例退出未确认时，新实例在租约期满后可取得租约。地鼠已经接入[启动与停服流程](#51-规则与状态归属)。
 
 Online 重启沿用 Redis 中的占用和租约。Redis 访问有 500 毫秒预算，存储失败时返回错误，内存位置命令继续独立处理。
 
@@ -138,6 +138,10 @@ Online 不保存座位、牌局状态或占用历史。命令的参数和返回�
 Entry 和 MoleService 为公开固定入口，契约分别生成到 `moleentry`、`mole`；Submission、Pulse 为私有 Service。地鼠桌使用 [table.ID](../common/table/id.go)，Hit 和 Snapshot 将 `table_id` 随参数传给固定的 MoleService。桌、成员和账户都在同一 owner 内修改，不存在预留座位、缓存归属 Membership 或入场补偿队列。
 
 组装见 [MainService](../nodes/mole/main_service.go)，桌对象见 [moleTable](../nodes/mole/moletable.go)，规则见 [attackGame](../nodes/mole/attackgame.go)，内存账见 [moleAccounting](../nodes/mole/moleaccounting.go)。统计池累计唯一已入账的锤数、扣除、返还与净留存，不计等待或拒绝操作，不影响概率，也不是可支出钱包。
+
+地鼠在同一主机上以固定的 `log_directory` 持有进程锁，实例记录与锁文件随目录保留至下次启动。旧进程退出后，新进程凭该锁和旧实例 ID 向 Online 立即接管同一 `mole` 节点。取得租约后从空桌启动，Submission 先恢复已保存的待批次和确认统计，再开放入桌。
+
+MainService 用 GSR After 每 10 秒续约。玩法和 Submission 各自检查本地截止时间，按发起续约时刻和回包租期计算，提前 5 秒停止接纳消息。续约出错沿用原截止时间，Online 明确拒绝续约或本地截止时发起停服。新进程没有旧实例退出依据时，旧租约有效期间启动会失败，可在租约到期后重启。
 
 ### 5.2 进入与即时命中
 
@@ -452,7 +456,7 @@ Call 超时、临时故障或回执不完整时，牌桌间隔至少 1 秒重提
 
 | 方向 | 待完成内容与边界 |
 | --- | --- |
-| 游戏节点接管 | 游戏启动方接入确认旧进程退出后立即登记和换代。游戏进程持有租约后才开放操作，失联时须在 Online 侧租约到期前停止接纳玩家和定时操作。重启只补交各游戏已持久化的待结算请求。先接地鼠并验证正常重启无需等待租约、失联旧进程停止处理，再接牌类。 |
+| 游戏节点接管 | 斗地主与定海麻将接入节点换代和租约，取代节点崩溃后仅靠原桌恢复清理占用的路径。 |
 | 牌局资金预留（草案，暂不实现） | 为牌局预留额度，附属小游戏实时使用剩余可用余额；不再按“游戏期间禁止整个钱包的其他扣款”推进。额度、封顶基准、并发与异常释放规则待确认，见下方草案。 |
 | 第三方认证 | 微信、苹果及渠道尚未接入；接入时再定义身份映射与认证校验，成功后复用平台 Token 登录。不预建空 Provider 或新节点。 |
 | 历史存储 | 短 ID、按日表、冷热归档和清理策略尚未实施；不能在破坏原 ID 幂等约束的情况下直接删除去重记录。 |

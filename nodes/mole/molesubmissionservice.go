@@ -26,6 +26,7 @@ const moleSettlementTimeout = 3 * time.Second
 
 // moleSubmissionService 独占 Redis 检查点和结算调用；只推进一个在途批次，不持有钱包。
 type moleSubmissionService struct {
+	lease          moleLease
 	store          moleCheckpoint
 	settlementNode cluster.NodeID
 	batch          *moleBatch
@@ -55,6 +56,12 @@ func (service *moleSubmissionService) OnStart(ctx context.Context, self gsr.Serv
 }
 
 func (service *moleSubmissionService) Handle(self gsr.CommandContext, command runtime.CommandID, args ...any) (any, error) {
+	if command == moleLeaseUpdateCommand {
+		return nil, service.lease.handleUpdate(self, args)
+	}
+	if !service.lease.valid(time.Now()) {
+		return nil, errMoleLeaseExpired
+	}
 	return service.dispatcher.Handle(self, command, args...)
 }
 

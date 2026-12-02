@@ -62,7 +62,7 @@ func TestMoleUsesConfiguredSettlementNode(t *testing.T) {
 	address, _ := startMoleTestNode(t, "settlement-02", nil, &moleTestPeer{node: "settlement-02", name: "settlement", service: fixture})
 	online, _ := startMoleTestNode(t, "online", nil, &moleTestPeer{node: "online", name: onlinerpc.ServiceName, service: newOnlineFixture()})
 	routes := map[cluster.NodeID]string{"settlement-02": address, "online": online}
-	mole, _ := startMoleTestNode(t, "mole", routes, NewMain("mole", "settlement-02", fixture.checkpoint, nil))
+	mole, _ := startMoleTestNode(t, "mole", routes, NewMain("mole", "settlement-02", fixture.checkpoint, nil, nil))
 	routes["mole"] = mole
 	snapshot := enterMoleTestUser(t, routes, 1, "login", "access-01")
 	hit := testHitTarget(t, routes, snapshot, 1, "login", "configured-node")

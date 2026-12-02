@@ -63,6 +63,7 @@ type moleService struct {
 	refreshQueued   bool      // 同一时刻最多一条自身续批消息。
 	dispatcher      *gsr.Dispatcher
 	onStopped       func(error)
+	lease           moleLease
 }
 
 var _ gsr.Service = (*moleService)(nil)
@@ -93,6 +94,12 @@ func (service *moleService) OnStart(ctx context.Context, self gsr.ServiceContext
 }
 func (*moleService) OnStop(context.Context) error { return nil }
 func (service *moleService) Handle(self gsr.CommandContext, command runtime.CommandID, args ...any) (any, error) {
+	if command == moleLeaseUpdateCommand {
+		return nil, service.lease.handleUpdate(self, args)
+	}
+	if !service.lease.valid(time.Now()) {
+		return nil, errMoleLeaseExpired
+	}
 	return service.dispatcher.Handle(self, command, args...)
 }
 
