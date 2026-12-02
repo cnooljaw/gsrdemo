@@ -348,6 +348,25 @@ func TestAccessUnconfirmedGameClaim(t *testing.T) {
 	}
 }
 
+// TestAccessResumeAfterClaimCleanupTimeout 保护候选占用清理失败时，仍由原游戏确认无座并释放占用。
+func TestAccessResumeAfterClaimCleanupTimeout(t *testing.T) {
+	address, _, _ := startAccessBusinessFixture(t, "claim-and-release-timeout", nil)
+	client := dialAccess(t, address)
+	accessLoginResponse(t, client, "alice", "password", &demopb.LoginResponse{})
+	failed := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"})
+	if failed.GetMsgId() != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
+		t.Fatalf("占用申请超时应返回通用错误：%v", failed)
+	}
+	request := &demopb.EnterTableRequest{Game: "dhmj"}
+	accessExpectResumeGame(t, client, request, "mole")
+	accessExpectOriginalTableGone(t, client, "mole")
+	var entered demopb.EnterTableResponse
+	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, request, &entered)
+	if entered.GetSnapshot().GetDhmj() == nil {
+		t.Fatalf("地鼠确认无原座后应可改选麻将：%v", &entered)
+	}
+}
+
 func accessExpectResumeGame(t *testing.T, client *accessClient, request *demopb.EnterTableRequest, game string) {
 	t.Helper()
 	var response demopb.EnterTableResponse

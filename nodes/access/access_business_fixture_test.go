@@ -141,7 +141,7 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 			}
 			if args[2] == "mole" && args[4] != "original-claim" {
 				switch service.scenario {
-				case "claim-reply-lost":
+				case "claim-reply-lost", "claim-and-release-timeout":
 					return nil, runtime.ErrCallTimeout
 				case "claim-store-reply-lost":
 					return nil, runtime.NewStatusError(runtime.ErrorClassDomain, "online.game_claim_unavailable", "game claim storage is unavailable")
@@ -150,6 +150,10 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 			return service.claim, nil
 		case onlinerpc.ReleaseGameCommand:
 			if service.claim != nil && service.claim["game"] == args[1] && service.claim["game_node"] == args[2] && service.claim["claim_id"] == args[3] {
+				if service.scenario == "claim-and-release-timeout" && service.attempts == 0 {
+					service.attempts++
+					return false, runtime.ErrCallTimeout
+				}
 				service.claim = nil
 				return true, nil
 			}
@@ -187,6 +191,12 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 				return nil, err
 			}
 			return nil, runtime.NewStatusError(runtime.ErrorClassDomain, "mole.game_claim_mismatch", "game claim has changed")
+		}
+		if args[5] == true && service.scenario == "claim-and-release-timeout" && service.current == nil {
+			if err := fixtureReleaseGame(self, args[0], "mole", args[4]); err != nil {
+				return nil, err
+			}
+			return nil, runtime.NewStatusError(runtime.ErrorClassDomain, "mole.original_table_gone", "original table is unavailable")
 		}
 		if service.scenario == "enter-busy-domain" {
 			return nil, runtime.NewStatusError(runtime.ErrorClassDomain, "mole.busy", "busy")
