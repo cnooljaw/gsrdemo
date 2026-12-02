@@ -163,7 +163,13 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 				return nil, errFixtureStaleLogin
 			}
 			service.current = nil
-			return true, fixtureReleaseGame(self, args[0], "mole", args[2])
+			if err := fixtureReleaseGame(self, args[0], "mole", args[2]); err != nil {
+				return false, err
+			}
+			if service.scenario == "leave-reply-lost" {
+				return false, runtime.ErrCallTimeout
+			}
+			return true, nil
 		}
 		if command != moleentry.MoleEnterGameCommand || len(args) != 6 || args[4] == "" {
 			return nil, runtime.ErrUnknownCommand

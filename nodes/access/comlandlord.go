@@ -35,6 +35,10 @@ func (landlord *comLandlord) Entered() bool {
 	return landlord.tableID != ""
 }
 
+func (landlord *comLandlord) ClearTableRoute() {
+	landlord.tableID, landlord.tableService = "", ""
+}
+
 func (landlord *comLandlord) EnterTable(self gsr.CommandContext, entry gameEntry) (*demopb.TableSnapshot, error) {
 	identity := landlord.deps.Identity()
 	route, value, err := joinNamedTable(self, landlord.deps, identity, tableEntryRPC{
@@ -45,9 +49,6 @@ func (landlord *comLandlord) EnterTable(self gsr.CommandContext, entry gameEntry
 		landlord.tableID, landlord.tableService = route.id, route.service
 	}
 	if err != nil {
-		if originalTableGone(err, landlord.Name()) {
-			landlord.tableID, landlord.tableService = "", ""
-		}
 		return nil, err
 	}
 	snapshot, err := landlordSnapshot(value)
@@ -107,7 +108,7 @@ func (landlord *comLandlord) LeaveTable(self gsr.CommandContext) error {
 	if err := leaveTableResult(value, err); err != nil {
 		return err
 	}
-	landlord.tableID, landlord.tableService = "", ""
+	landlord.ClearTableRoute()
 	return nil
 }
 
@@ -184,7 +185,7 @@ func (landlord *comLandlord) CommandHandlers() map[runtime.CommandID]any {
 
 // Disconnect 尽力离开并清空路由；失败由所属 Agent 记录，组件不关闭连接。
 func (landlord *comLandlord) Disconnect(self gsr.ServiceContext) error {
-	defer func() { landlord.tableID, landlord.tableService = "", "" }()
+	defer landlord.ClearTableRoute()
 	if !landlord.Entered() {
 		return nil
 	}

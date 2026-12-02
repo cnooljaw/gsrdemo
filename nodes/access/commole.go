@@ -38,9 +38,7 @@ func (mole *comMole) EnterTable(self gsr.CommandContext, entry gameEntry) (*demo
 	value, err := mole.deps.Call(self, "mole", moleentry.ServiceName, moleentry.MoleEnterGameCommand,
 		identity.UserID, identity.LoginID, string(identity.AccessNode), string(identity.AgentName), entry.claimID, entry.resumeOnly)
 	if err != nil {
-		if originalTableGone(err, mole.Name()) {
-			mole.tableID, mole.claimID = "", ""
-		} else if enterOutcomeUnknown(err) {
+		if enterOutcomeUnknown(err) {
 			mole.claimID = entry.claimID
 		}
 		return nil, enterFailure(err)
@@ -81,6 +79,10 @@ func (mole *comMole) requireGame(identity agentIdentity) error {
 // Entered 从本游戏路由判断是否已进入，不另存状态。
 func (mole *comMole) Entered() bool {
 	return mole.tableID != ""
+}
+
+func (mole *comMole) ClearTableRoute() {
+	mole.tableID, mole.claimID = "", ""
 }
 
 func (mole *comMole) onHit(self gsr.CommandContext, reply protocol.Context, request *demopb.HitRequest) error {
@@ -140,7 +142,7 @@ func (mole *comMole) LeaveTable(self gsr.CommandContext) error {
 	if err := actionResult(value, err); err != nil {
 		return err
 	}
-	mole.tableID, mole.claimID = "", ""
+	mole.ClearTableRoute()
 	return nil
 }
 
@@ -189,7 +191,7 @@ func (mole *comMole) CommandHandlers() map[runtime.CommandID]any {
 
 // Disconnect 尽力离开并清空路由；失败由所属 Agent 记录，组件不关闭连接。
 func (mole *comMole) Disconnect(self gsr.ServiceContext) error {
-	defer func() { mole.tableID, mole.claimID = "", "" }()
+	defer mole.ClearTableRoute()
 	identity := mole.deps.Identity()
 	if identity.UserID == 0 || identity.LoginID == "" || mole.claimID == "" {
 		return nil

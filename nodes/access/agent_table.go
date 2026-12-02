@@ -27,21 +27,21 @@ type gameEntry struct {
 func (agent *agent) onEnterTable(self gsr.CommandContext, reply protocol.Context, request *demopb.EnterTableRequest) error {
 	game, err := agent.gameForEntry(request.Game)
 	if err != nil {
-		return replyEnterFailure(reply, err)
+		return replyEnterFailure(reply, nil, err)
 	}
 	entry, err := agent.claimEntry(self, game.Name(), request.GetResumeOnly())
 	if err != nil {
-		return replyEnterFailure(reply, err)
+		return replyEnterFailure(reply, game, err)
 	}
 	snapshot, err := game.EnterTable(self, entry)
 	if err != nil {
-		if originalTableGone(err, game.Name()) {
-			return replyEnterFailure(reply, errOriginalGameGone)
+		if gameEntryError(err, game.Name(), "original_table_gone") {
+			return replyEnterFailure(reply, game, errOriginalGameGone)
 		}
 		// 原连接可能在读取占用之后完成离桌。只在 Online 确认后给客户端明确结果。
 		if entry.resumeOnly && gameEntryError(err, game.Name(), "game_claim_mismatch") {
 			if _, claimErr := agent.claimEntry(self, game.Name(), true); claimErr != nil {
-				return replyEnterFailure(reply, claimErr)
+				return replyEnterFailure(reply, game, claimErr)
 			}
 		}
 		// 只有本次新占用且游戏已明确拒绝进入时才释放。未知结果交给原游戏核对。
@@ -59,13 +59,16 @@ func (agent *agent) onEnterTable(self gsr.CommandContext, reply protocol.Context
 	})
 }
 
-func replyEnterFailure(reply protocol.Context, err error) error {
+func replyEnterFailure(reply protocol.Context, game gameComponent, err error) error {
 	var resume resumeGameRequired
 	response := &demopb.EnterTableResponse{}
 	switch {
 	case errors.As(err, &resume):
 		response.Result = &demopb.EnterTableResponse_ResumeGame{ResumeGame: string(resume)}
 	case errors.Is(err, errOriginalGameGone):
+		if game != nil {
+			game.ClearTableRoute()
+		}
 		response.Result = &demopb.EnterTableResponse_OriginalTableGone{OriginalTableGone: &demopb.EnterTableResponse_OriginalSeatMissing{}}
 	default:
 		return err
@@ -105,10 +108,6 @@ func (agent *agent) claimEntry(self gsr.ServiceContext, game string, resumeOnly 
 		return gameEntry{}, resumeGameRequired(name)
 	}
 	return gameEntry{claimID: id, resumeOnly: id != candidate}, nil
-}
-
-func originalTableGone(err error, game string) bool {
-	return gameEntryError(err, game, "original_table_gone")
 }
 
 func gameEntryError(err error, game, code string) bool {

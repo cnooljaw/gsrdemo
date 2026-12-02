@@ -15,6 +15,7 @@ type gameComponent interface {
 	ProtocolHandlers() map[uint32]any
 	CommandHandlers() map[runtime.CommandID]any
 	Entered() bool
+	ClearTableRoute() // 只清理本连接的路由，不调用游戏节点或 Online。
 	EnterTable(gsr.CommandContext, gameEntry) (*demopb.TableSnapshot, error)
 	TableSnapshot(gsr.CommandContext) (*demopb.TableSnapshot, error)
 	LeaveTable(gsr.CommandContext) error

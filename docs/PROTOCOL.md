@@ -49,7 +49,7 @@
 | --- | --- |
 | `snapshot TableSnapshot` | 已入桌，应用快照 |
 | `resume_game string` | 账号仍占用该游戏，对该游戏发起 `resume_only=true` 的请求 |
-| `original_table_gone` | 原座已消失，或已无原占用。让玩家重新选择，再发普通入桌请求 |
+| `original_table_gone` | 原座已消失，或已无原占用。Access 已清除本连接的旧桌路由，玩家可以在当前连接重新选择游戏 |
 
 登录回包有 `resume_game` 时，客户端优先恢复该游戏。普通入桌发现同一游戏仍有占用时，也只恢复原桌。若恢复时游戏节点报告占用已变更，Access 向 Online 核对当前占用后再返回业务结果。超时和通信故障仍走通用错误处理，已有占用留待后续核对。
 

@@ -40,6 +40,10 @@ func (game *fixtureGame) Entered() bool {
 	return game.entered
 }
 
+func (game *fixtureGame) ClearTableRoute() {
+	game.entered = false
+}
+
 func (game *fixtureGame) EnterTable(self gsr.CommandContext, _ gameEntry) (*demopb.TableSnapshot, error) {
 	game.entered = true
 	return game.TableSnapshot(self)

@@ -31,6 +31,10 @@ func (*comDhmj) Name() string { return dhmjNode }
 
 func (game *comDhmj) Entered() bool { return game.tableID != "" }
 
+func (game *comDhmj) ClearTableRoute() {
+	game.tableID, game.tableService, game.seat = "", "", 0
+}
+
 func (game *comDhmj) ProtocolHandlers() map[uint32]any {
 	return map[uint32]any{
 		uint32(demopb.MsgId_C2S_DHMJ_DISCARD):   game.onDiscard,
@@ -160,9 +164,6 @@ func (game *comDhmj) EnterTable(self gsr.CommandContext, entry gameEntry) (*demo
 		game.tableID, game.tableService = route.id, route.service
 	}
 	if err != nil {
-		if originalTableGone(err, game.Name()) {
-			game.tableID, game.tableService = "", ""
-		}
 		return nil, err
 	}
 	snapshot, err := dhmjSnapshot(value, identity.UserID)
@@ -229,7 +230,7 @@ func (game *comDhmj) LeaveTable(self gsr.CommandContext) error {
 	if err := leaveTableResult(value, err); err != nil {
 		return err
 	}
-	game.tableID, game.tableService = "", ""
+	game.ClearTableRoute()
 	return nil
 }
 
@@ -249,7 +250,7 @@ func (game *comDhmj) Disconnect(self gsr.ServiceContext) error {
 		return nil
 	}
 	service := game.tableService
-	game.tableID, game.tableService = "", ""
+	game.ClearTableRoute()
 	identity := game.deps.Identity()
 	_, err := game.deps.Call(self, dhmjNode, service, dhmjattack.TableLeaveCommand, identity.UserID, identity.LoginID)
 	return err

@@ -287,6 +287,31 @@ func TestAccessResumeAfterConcurrentRelease(t *testing.T) {
 	}
 }
 
+// TestAccessCanSwitchAfterOriginalTableGone 保护离桌回执丢失后，同一连接确认原座消失即可选择另一款游戏。
+func TestAccessCanSwitchAfterOriginalTableGone(t *testing.T) {
+	gateAddress, _, _ := startAccessBusinessFixture(t, "leave-reply-lost", nil)
+	client := dialAccess(t, gateAddress)
+	accessLoginResponse(t, client, "alice", "password", &demopb.LoginResponse{})
+	var enter demopb.EnterTableResponse
+	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE,
+		&demopb.EnterTableRequest{Game: "mole"}, &enter)
+	if enter.GetSnapshot().GetMole() == nil {
+		t.Fatalf("地鼠入桌缺少快照：%v", &enter)
+	}
+	leave := accessRequest(t, client, demopb.MsgId_C2S_LEAVE_TABLE, &demopb.LeaveTableRequest{})
+	if leave.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
+		t.Fatalf("离桌回执丢失应走通用错误：%v", leave)
+	}
+	request := &demopb.EnterTableRequest{Game: "dhmj"}
+	accessExpectResumeGame(t, client, request, "mole")
+	accessExpectOriginalTableGone(t, client, "mole")
+	var switched demopb.EnterTableResponse
+	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, request, &switched)
+	if switched.GetSnapshot().GetDhmj() == nil {
+		t.Fatalf("确认旧座消失后无法切换到麻将：%v", &switched)
+	}
+}
+
 func accessExpectResumeGame(t *testing.T, client *accessClient, request *demopb.EnterTableRequest, game string) {
 	t.Helper()
 	var response demopb.EnterTableResponse
