@@ -5,19 +5,19 @@ import {
 
 type LandlordPlayer = Pick<TablePlayer, "userId" | "seat" | "ready"> & Omit<LandlordPlayerState, "$typeName">;
 
-export type LandlordView = LandlordSnapshot & Pick<TableSnapshot, "tableId" | "seat" | "phase" | "revision"> & {
+export type LandlordView = LandlordSnapshot & Pick<TableSnapshot, "tableId" | "roomId" | "seat" | "phase" | "revision"> & {
   players: LandlordPlayer[];
 };
 
 export function landlordView(snapshot: TableSnapshot | undefined): LandlordView {
   if (snapshot?.state.case !== "landlord") throw new Error("缺少斗地主桌快照");
-  const { tableId, seat, phase, revision } = snapshot;
+  const { tableId, roomId, seat, phase, revision } = snapshot;
   const players = snapshot.players.map(({ userId, seat, ready, landlord }) => {
     if (!landlord) throw new Error("缺少斗地主座位状态");
     const { remaining, callChoice, robChoice, trustee } = landlord;
     return { userId, seat, ready, remaining, callChoice, robChoice, trustee };
   });
-  return { ...snapshot.state.value, tableId, seat, phase, revision, players };
+  return { ...snapshot.state.value, tableId, roomId, seat, phase, revision, players };
 }
 
 export type LandlordEvent =

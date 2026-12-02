@@ -16,6 +16,8 @@ type comLandlord struct {
 	deps         componentDependencies
 	tableID      table.ID
 	tableService cluster.ServiceName
+	tableNode    cluster.NodeID
+	roomID       string
 }
 
 var _ gameComponent = (*comLandlord)(nil)
@@ -36,17 +38,17 @@ func (landlord *comLandlord) Entered() bool {
 }
 
 func (landlord *comLandlord) ClearTableRoute() {
-	landlord.tableID, landlord.tableService = "", ""
+	landlord.tableID, landlord.tableService, landlord.tableNode, landlord.roomID = "", "", "", ""
 }
 
 func (landlord *comLandlord) EnterTable(self gsr.CommandContext, entry gameEntry) (*demopb.TableSnapshot, error) {
 	identity := landlord.deps.Identity()
 	route, value, err := joinNamedTable(self, landlord.deps, identity, tableEntryRPC{
-		node: "landlord", directory: landlordrpc.ServiceName,
+		node: entry.node, directory: landlordrpc.ServiceName,
 		resolve: landlordrpc.ResolveCommand, resume: landlordrpc.ResumeCommand, discard: landlordrpc.DiscardCommand, join: landlordattack.TableJoinGameCommand,
 	}, entry)
 	if route.id != "" {
-		landlord.tableID, landlord.tableService = route.id, route.service
+		landlord.tableID, landlord.tableService, landlord.tableNode, landlord.roomID = route.id, route.service, entry.node, entry.roomID
 	}
 	if err != nil {
 		return nil, err
@@ -58,6 +60,7 @@ func (landlord *comLandlord) EnterTable(self gsr.CommandContext, entry gameEntry
 	if table.ID(snapshot.TableId) != route.id {
 		return nil, errInvalidBackendReply
 	}
+	snapshot.RoomId = landlord.roomID
 	return snapshot, nil
 }
 
@@ -69,7 +72,7 @@ func (landlord *comLandlord) callTable(self gsr.CommandContext, command runtime.
 	if !landlord.Entered() {
 		return nil, errEnterRequired
 	}
-	return landlord.deps.Call(self, "landlord", landlord.tableService, command, append([]any{identity.UserID, identity.LoginID}, args...)...)
+	return landlord.deps.Call(self, landlord.tableNode, landlord.tableService, command, append([]any{identity.UserID, identity.LoginID}, args...)...)
 }
 
 func (landlord *comLandlord) ReadyTable(self gsr.CommandContext) error {
@@ -100,6 +103,7 @@ func (landlord *comLandlord) TableSnapshot(self gsr.CommandContext) (*demopb.Tab
 	if err != nil || table.ID(snapshot.TableId) != landlord.tableID {
 		return nil, errInvalidBackendReply
 	}
+	snapshot.RoomId = landlord.roomID
 	return snapshot, nil
 }
 
@@ -190,6 +194,6 @@ func (landlord *comLandlord) Disconnect(self gsr.ServiceContext) error {
 		return nil
 	}
 	identity := landlord.deps.Identity()
-	_, err := landlord.deps.Call(self, "landlord", landlord.tableService, landlordattack.TableLeaveCommand, identity.UserID, identity.LoginID)
+	_, err := landlord.deps.Call(self, landlord.tableNode, landlord.tableService, landlordattack.TableLeaveCommand, identity.UserID, identity.LoginID)
 	return err
 }

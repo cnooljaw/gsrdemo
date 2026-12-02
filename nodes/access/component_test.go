@@ -158,7 +158,7 @@ func TestLeaveAllowsGameSwitchOnlyAfterConfirmation(t *testing.T) {
 			mole := newComMole(deps)
 			mole.tableID, mole.claimID = "old-table", "claim"
 			landlord := newComLandlord(deps)
-			landlord.tableID, landlord.tableService = "old-table", "old-table-service"
+			landlord.tableID, landlord.tableService, landlord.tableNode = "old-table", "old-table-service", "landlord"
 			dhmj := newComDhmj(deps)
 			dhmj.tableID, dhmj.tableService = "old-table", "old-table-service"
 			game := map[string]gameComponent{"mole": mole, "landlord": landlord, "dhmj": dhmj}[test.game]
@@ -224,6 +224,7 @@ func TestGameSnapshotRepliesMatchCurrentRoute(t *testing.T) {
 					}
 					mole, landlord := newComMole(deps), newComLandlord(deps)
 					mole.tableID, landlord.tableID, landlord.tableService = "current-room", "current-room", "current-service"
+					landlord.tableNode = "landlord"
 					var game gameComponent = landlord
 					if gameName == "mole" {
 						game = mole
@@ -258,7 +259,7 @@ func TestLandlordActionsRequireConfirmation(t *testing.T) {
 					return value, nil
 				},
 			})
-			landlord.tableID, landlord.tableService = "current-room", "current-service"
+			landlord.tableID, landlord.tableService, landlord.tableNode = "current-room", "current-service", "landlord"
 			response, err := componentRequest(t, landlord, id)
 			if value == true {
 				if err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ACTION_ACK) || response.RequestId != 1 || len(response.Payload) != 0 {
@@ -378,6 +379,7 @@ func TestGameReadsCurrentIdentity(t *testing.T) {
 			}}
 			mole, landlord := newComMole(deps), newComLandlord(deps)
 			mole.tableID, landlord.tableID, landlord.tableService = "mole-room", "landlord-room", "landlord-service"
+			landlord.tableNode = "landlord"
 			snapshot := func() error { _, err := mole.TableSnapshot(nil); return err }
 			if name == "landlord" {
 				snapshot = func() error { _, err := landlord.TableSnapshot(nil); return err }
@@ -411,6 +413,7 @@ func TestGameDisconnectClearsRouteOnFailure(t *testing.T) {
 	}}
 	mole, landlord := newComMole(deps), newComLandlord(deps)
 	mole.tableID, landlord.tableID, landlord.tableService = "attack", "room", "room-service"
+	landlord.tableNode = "landlord"
 	mole.claimID = "claim"
 	for _, game := range []gameComponent{mole, landlord} {
 		if !game.Entered() {

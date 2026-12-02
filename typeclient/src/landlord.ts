@@ -13,8 +13,8 @@ function rank(card: bigint): number {
 }
 
 // 演示机器人由牌桌事件驱动；只在事件缺口或等待超时时恢复场景。
-export async function runLandlord(client: DemoClient, print: Printer, resumeOnly = false): Promise<void> {
-  const entry = landlordView(await enterTable(client, "landlord", resumeOnly));
+export async function runLandlord(client: DemoClient, print: Printer, resumeOnly = false, roomId = ""): Promise<void> {
+  const entry = landlordView(await enterTable(client, "landlord", resumeOnly, roomId));
   client.setLandlord(entry);
   print("landlord_enter", entry);
   let lastAction = "";

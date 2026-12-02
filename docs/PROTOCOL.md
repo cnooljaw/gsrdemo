@@ -40,7 +40,7 @@
 
 | 操作 | 请求 ID → 响应 ID | 请求字段 | 成功响应 |
 | --- | --- | --- | --- |
-| `EnterTable` | 1301 → 1302 | `game string, resume_only bool` | `EnterTableResponse.result`，三种结果见下表 |
+| `EnterTable` | 1301 → 1302 | `game string, resume_only bool, room_id string` | `EnterTableResponse.result`，三种结果见下表 |
 | `ReadyTable` | 1311 → 1005 | 空 | `ActionAck`，斗地主或麻将确认准备，准备和开局状态由事件通知。地鼠入桌即玩 |
 | `GetTableSnapshot` | 1321 → 1322 | 空 | `GetTableSnapshotResponse.snapshot`，恢复当前可见场景 |
 | `LeaveTable` | 1331 → 1005 | 空 | `ActionAck`，清除本连接的当前桌路由 |
@@ -52,6 +52,8 @@
 | `original_table_gone` | 原座已消失，或已无原占用。Access 已清除本连接的旧桌路由，玩家可以在当前连接重新选择游戏 |
 
 登录回包有 `resume_game` 时，客户端优先恢复该游戏。普通入桌发现同一游戏仍有占用时，也只恢复原桌。若恢复时游戏节点报告占用已变更，Access 向 Online 核对当前占用后再返回业务结果。超时和通信故障仍走通用错误处理，已有占用留待后续核对。
+
+`room_id` 用于斗地主新入桌选房。现有固定节点演示可省略。恢复时沿用原占用的房间与节点，传入另一个房间号也先恢复原桌。入桌和快照回包中的 `TableSnapshot.room_id` 是实际所在房间，固定节点演示未选房时为空。
 
 地鼠确认成员已移除且占用已释放后回应离桌成功。斗地主和麻将的局中离桌只撤销当前连接的操作权，牌局继续托管；原占用按游戏本身的回收规则释放。Leave 未确认时可按原路由重试。
 
@@ -238,9 +240,9 @@ Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice
 
 Bind 超时可能已经生效，access 不自动重发，只尝试清理候选 LoginID 并关闭连接；Lookup 只给当时快照，不证明远端从未执行。位置命中不保证连接仍然存活；旧连接清理不会删除新绑定，Online 重启后需要显式登录重建。
 
-占用 map 含 `game/game_node/claim_id string`。绑定进程实例时另有 `instance_id string`，按房间申请时还有 `room_id string`。滚服只改变后续房间分配，现有占用保留申请时的实际 `game_node` 和 `instance_id`。切换回包未知时，运维先读取房间的节点和修订号。当前 Access 仍使用 `ClaimGameCommand`，房间入口待接入。
+占用 map 含 `game/game_node/claim_id string`。绑定进程实例时另有 `instance_id string`，按房间申请时还有 `room_id string`。滚服只改变后续房间分配，现有占用保留申请时的实际 `game_node` 和 `instance_id`。切换回包未知时，运维先读取房间的节点和修订号。Access 收到斗地主选房请求时使用 `ClaimRoomGameCommand`。其他固定节点演示入口使用 `ClaimGameCommand`。
 
-读取或申请时会回收已失效实例的旧占用。普通申请目标已登记但暂无有效租约时，返回 `online.game_node_unavailable`。Access 为每次新占用生成新的 ID。`online.stale_login` 表示登录已失效。占用申请超时或回包异常时，Access 尚未转发入桌，只用本次生成的 ID 尝试一次条件释放，再返回原错误。
+读取或申请时会回收已失效实例的旧占用。普通申请目标已登记但暂无有效租约时，返回 `online.game_node_unavailable`。Access 为每次新占用生成新的 ID。`online.stale_login` 表示登录已失效。占用申请超时或回包异常时，Access 尚未转发入桌，只用本次生成的 ID 尝试一次条件释放，再返回原错误。按房间申请时，Access 先确认候选占用及其实际节点，再释放。
 
 若清理未确认且占用仍在，改选游戏会收到 `resume_game`。客户端对原游戏发起恢复请求，游戏节点确认无原座并释放占用后，Access 返回 `original_table_gone`，玩家可以重新选择。游戏节点须先停止接纳原占用 ID 的入桌与恢复，再释放记录。Redis 与生命周期边界见 [Online 设计](DESIGN.md#4-online-位置目录)。
 
@@ -265,7 +267,7 @@ Entry 核对占用中的当前进程 `instance_id`。占用不匹配时返回 `m
 
 ### 2.5 landlord：凑桌与牌桌操作
 
-Node 为 `landlord`，表中的跨节点请求由 access Agent 使用 Call 发起。入口见[目录](../nodes/landlord/landlordservice.go)与[牌桌](../nodes/landlord/attackservice.go)。
+表中的跨节点请求由 Access Agent 使用 Call 发起。固定节点演示使用 `landlord`，按房间申请和恢复则使用 Online 占用返回的 `game_node`。入口见[目录](../nodes/landlord/landlordservice.go)与[牌桌](../nodes/landlord/attackservice.go)。
 
 共享命令分别见[目录契约](../common/rpc/landlord/commands.gen.go)和[AttackService 契约](../common/rpc/landlordattack/commands.gen.go)。目录使用固定 ServiceName `landlord`。Resolve 返回业务 `table_id` 及本桌的 `service_name`，Access 用前者校验快照和推送，用后者直接调用牌桌。各 Handler 的来源限制仍按实际接线执行。
 

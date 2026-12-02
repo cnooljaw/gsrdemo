@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/cnooljaw/gsr"
+	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/protocol"
 	"github.com/cnooljaw/gsr/runtime"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
@@ -21,6 +22,8 @@ func (resumeGameRequired) Error() string { return "return to the original game b
 
 type gameEntry struct {
 	claimID    string
+	node       cluster.NodeID
+	roomID     string
 	resumeOnly bool
 }
 
@@ -29,7 +32,11 @@ func (agent *agent) onEnterTable(self gsr.CommandContext, reply protocol.Context
 	if err != nil {
 		return replyEnterFailure(reply, nil, err)
 	}
-	entry, err := agent.claimEntry(self, game.Name(), request.GetResumeOnly())
+	roomID := request.GetRoomId()
+	if roomID != "" && game.Name() != "landlord" {
+		return errTableGameUnavailable
+	}
+	entry, err := agent.claimEntry(self, game.Name(), roomID, request.GetResumeOnly())
 	if err != nil {
 		return replyEnterFailure(reply, game, err)
 	}
@@ -40,14 +47,14 @@ func (agent *agent) onEnterTable(self gsr.CommandContext, reply protocol.Context
 		}
 		// 原连接可能在读取占用之后完成离桌。只在 Online 确认后给客户端明确结果。
 		if entry.resumeOnly && entryStatusIs(err, runtime.ErrorCode(game.Name()+".game_claim_mismatch")) {
-			if _, claimErr := agent.claimEntry(self, game.Name(), true); claimErr != nil {
+			if _, claimErr := agent.claimEntry(self, game.Name(), "", true); claimErr != nil {
 				return replyEnterFailure(reply, game, claimErr)
 			}
 		}
 		// 只有本次新占用且游戏已明确拒绝进入时才释放。未知结果交给原游戏核对。
 		var unknown *unknownEnterError
 		if !entry.resumeOnly && !errors.As(err, &unknown) && !errors.Is(err, errInvalidBackendReply) && !enterOutcomeUnknown(err) {
-			agent.releaseEntryClaim(self, game.Name(), entry.claimID)
+			agent.releaseEntryClaim(self, game.Name(), string(entry.node), entry.claimID)
 		}
 		return err
 	}
@@ -74,7 +81,7 @@ func replyEnterFailure(reply protocol.Context, game gameComponent, err error) er
 }
 
 // claimEntry 只在进入时访问 Online；恢复请求绝不创建新的占用。
-func (agent *agent) claimEntry(self gsr.ServiceContext, game string, resumeOnly bool) (gameEntry, error) {
+func (agent *agent) claimEntry(self gsr.ServiceContext, game, roomID string, resumeOnly bool) (gameEntry, error) {
 	uid, login := agent.session.userID, agent.session.loginID
 	var candidate string
 	var value any
@@ -89,10 +96,14 @@ func (agent *agent) claimEntry(self gsr.ServiceContext, game string, resumeOnly 
 		if err != nil {
 			return gameEntry{}, err
 		}
-		value, err = agent.call(self, "online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, login, game, game, candidate)
+		command, target := runtime.CommandID(onlinerpc.ClaimGameCommand), game
+		if roomID != "" {
+			command, target = onlinerpc.ClaimRoomGameCommand, roomID
+		}
+		value, err = agent.call(self, "online", onlinerpc.ServiceName, command, uid, login, game, target, candidate)
 		// 请求还未发给游戏，候选占用可能已写入。按候选 ID 尝试释放一次。
 		if enterOutcomeUnknown(err) || errors.Is(err, runtime.ErrServicePanicked) || entryStatusIs(err, "online.game_claim_unavailable") {
-			agent.releaseEntryClaim(self, game, candidate)
+			agent.releaseEntryCandidate(self, game, roomID, candidate)
 		}
 	}
 	if err != nil {
@@ -102,20 +113,41 @@ func (agent *agent) claimEntry(self gsr.ServiceContext, game string, resumeOnly 
 	name, _ := claim["game"].(string)
 	node, _ := claim["game_node"].(string)
 	id, _ := claim["claim_id"].(string)
-	if name == "" || node != name || id == "" {
+	room, _ := claim["room_id"].(string)
+	roomRouted := name == "landlord" && room != ""
+	if name == "" || node == "" || id == "" || (!roomRouted && node != name) ||
+		(id == candidate && (name != game || room != roomID)) {
 		if candidate != "" {
-			agent.releaseEntryClaim(self, game, candidate)
+			agent.releaseEntryCandidate(self, game, roomID, candidate)
 		}
 		return gameEntry{}, errInvalidBackendReply
 	}
 	if name != game {
 		return gameEntry{}, resumeGameRequired(name)
 	}
-	return gameEntry{claimID: id, resumeOnly: id != candidate}, nil
+	return gameEntry{claimID: id, node: cluster.NodeID(node), roomID: room, resumeOnly: id != candidate}, nil
 }
 
-func (agent *agent) releaseEntryClaim(self gsr.ServiceContext, game, claimID string) {
-	value, err := agent.call(self, "online", onlinerpc.ServiceName, onlinerpc.ReleaseGameCommand, agent.session.userID, game, game, claimID)
+func (agent *agent) releaseEntryCandidate(self gsr.ServiceContext, game, roomID, candidate string) {
+	if roomID == "" {
+		agent.releaseEntryClaim(self, game, game, candidate)
+		return
+	}
+	// 房间由 Online 选择节点。申请回执丢失时，先确认实际节点和原候选身份。
+	value, err := agent.call(self, "online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, agent.session.userID, agent.session.loginID)
+	if err != nil {
+		_ = self.Logger().Error("入桌候选占用未确认", "game", game, "error", err.Error())
+		return
+	}
+	claim, _ := value.(map[string]any)
+	node, _ := claim["game_node"].(string)
+	if claim["game"] == game && claim["room_id"] == roomID && claim["claim_id"] == candidate && node != "" {
+		agent.releaseEntryClaim(self, game, node, candidate)
+	}
+}
+
+func (agent *agent) releaseEntryClaim(self gsr.ServiceContext, game, node, claimID string) {
+	value, err := agent.call(self, "online", onlinerpc.ServiceName, onlinerpc.ReleaseGameCommand, agent.session.userID, game, node, claimID)
 	if _, ok := value.(bool); err == nil && !ok {
 		err = errInvalidBackendReply
 	}

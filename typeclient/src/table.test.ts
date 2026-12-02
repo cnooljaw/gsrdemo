@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { create } from "@bufbuild/protobuf";
+import { create, fromBinary } from "@bufbuild/protobuf";
 import type { DemoClient } from "./client.js";
-import { EnterTableResponseSchema, MsgId } from "./gen/demo/v1/game_pb.js";
+import { EnterTableRequestSchema, EnterTableResponseSchema, MsgId } from "./gen/demo/v1/game_pb.js";
 import { enterTable } from "./table.js";
 
 // 两种确定的业务结果提示不同操作，且一次入桌请求只发送一次。
@@ -21,5 +21,21 @@ test("入桌提示区分原座消失和恢复原游戏", async () => {
 
     await assert.rejects(enterTable(client, "mole", true), message);
     assert.deepEqual(requests, [MsgId.C2S_ENTER_TABLE]);
+  }
+});
+
+// 恢复从原占用取房间，普通入桌发送用户选择的房间。
+test("斗地主选房和恢复使用各自的入桌参数", async () => {
+  const client = {
+    async request(id: MsgId, payload: Uint8Array) {
+      assert.equal(id, MsgId.C2S_ENTER_TABLE);
+      const request = fromBinary(EnterTableRequestSchema, payload);
+      assert.equal(request.roomId, request.resumeOnly ? "" : "1001");
+      return create(EnterTableResponseSchema, { result: { case: "snapshot", value: { roomId: "1001" } } });
+    },
+  } as unknown as DemoClient;
+  for (const resumeOnly of [false, true]) {
+    const snapshot = await enterTable(client, "landlord", resumeOnly, "1001");
+    assert.equal(snapshot.roomId, "1001");
   }
 });
