@@ -8,12 +8,12 @@ import {
   type DhmjRoundEndPush, type DhmjSeatPush, type DhmjSettlementPush, type DhmjSnapshot, type DhmjTrusteePush, type DhmjTurnPush, type TableSnapshot,
 } from "./gen/demo/v1/game_pb.js";
 
-export type DhmjView = DhmjSnapshot & Pick<TableSnapshot, "tableId" | "seat" | "phase" | "players" | "revision">;
+export type DhmjView = DhmjSnapshot & Pick<TableSnapshot, "tableId" | "roomId" | "seat" | "phase" | "players" | "revision">;
 
 export function dhmjView(snapshot: TableSnapshot | undefined): DhmjView {
   if (snapshot?.state.case !== "dhmj") throw new Error("缺少麻将桌快照");
-  const { tableId, seat, phase, players, revision } = snapshot;
-  return { ...snapshot.state.value, tableId, seat, phase, players, revision };
+  const { tableId, roomId, seat, phase, players, revision } = snapshot;
+  return { ...snapshot.state.value, tableId, roomId, seat, phase, players, revision };
 }
 
 

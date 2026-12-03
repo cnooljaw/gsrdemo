@@ -15,11 +15,42 @@ type ViewInit = MessageInitShape<typeof DhmjSnapshotSchema>
   & Omit<MessageInitShape<typeof TableSnapshotSchema>, "$typeName" | "state">;
 
 function tableSnapshot(view: ViewInit) {
-  const { tableId, seat, phase, players, revision, ...detail } = view;
+  const { tableId, roomId, seat, phase, players, revision, ...detail } = view;
   return create(TableSnapshotSchema, {
-    tableId, seat, phase, players, revision, state: { case: "dhmj", value: detail },
+    tableId, roomId, seat, phase, players, revision, state: { case: "dhmj", value: detail },
   });
 }
+
+test("麻将新入桌发送选房参数，重登显示服务器返回的原房间", async () => {
+  for (const resumeOnly of [false, true]) {
+    const calls: MsgId[] = [];
+    const actualRoom = resumeOnly ? "2002" : "1001";
+    const client = {
+      closed: new AbortController().signal,
+      async request(id: MsgId, payload: Uint8Array) {
+        calls.push(id);
+        if (id === MsgId.C2S_ENTER_TABLE) {
+          const request = fromBinary(EnterTableRequestSchema, payload);
+          assert.equal(request.game, "dhmj");
+          assert.equal(request.resumeOnly, resumeOnly);
+          assert.equal(request.roomId, resumeOnly ? "" : "1001");
+          const value = tableSnapshot({
+            tableId: "table", roomId: actualRoom, phase: "finished", settlement: { status: "committed" },
+          });
+          return create(EnterTableResponseSchema, { result: { case: "snapshot", value } });
+        }
+        assert.equal(id, MsgId.C2S_LEAVE_TABLE);
+        return {};
+      },
+    } as unknown as DemoClient;
+    const printedRooms: unknown[] = [];
+    await runDhmj(client, (event, value) => {
+      if (event === "dhmj_enter") printedRooms.push((value as { roomId: string }).roomId);
+    }, resumeOnly, "1001");
+    assert.deepEqual(printedRooms, [actualRoom]);
+    assert.deepEqual(calls, [MsgId.C2S_ENTER_TABLE, MsgId.C2S_LEAVE_TABLE]);
+  }
+});
 
 function createView(view: ViewInit) {
   return dhmjView(tableSnapshot(view));

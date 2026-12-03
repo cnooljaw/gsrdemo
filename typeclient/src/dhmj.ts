@@ -32,11 +32,13 @@ function chooseAction(view: DhmjView): { key: string; id: MsgId; payload: Uint8A
   }
 }
 
-export async function runDhmj(client: DemoClient, print: (event: string, value: unknown) => void, resumeOnly = false): Promise<void> {
+export async function runDhmj(
+  client: DemoClient, print: (event: string, value: unknown) => void, resumeOnly = false, roomId = "",
+): Promise<void> {
   const scene = new DhmjScene(print);
   client.onDhmjPush = event => scene.accept(event);
   try {
-    const entered = dhmjView(await enterTable(client, "dhmj", resumeOnly));
+    const entered = dhmjView(await enterTable(client, "dhmj", resumeOnly, roomId));
     print("dhmj_enter", entered);
     scene.restore(entered);
 

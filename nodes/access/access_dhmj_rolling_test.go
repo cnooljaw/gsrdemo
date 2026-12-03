@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"os/exec"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,13 +126,7 @@ func verifyDhmjRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	review, view := enter(0, 0, true)
-	receipt := view.GetDhmj().GetSettlement()
-	if view.GetTableId() != tableID || receipt.GetStatus() != "committed" || receipt.GetOperationId() != operation ||
-		receipt.GetUserId() != players[0].id {
-		t.Fatalf("原局回看未返回本人结算：%v", view)
-	}
-	dhmjProcessAction(t, review, demopb.MsgId_C2S_LEAVE_TABLE, &demopb.LeaveTableRequest{})
+	verifyDhmjCLIResume(t, ctx, gates[0], players[0], tableID, room, operation)
 	waitAccessProcessListenerClosed(t, old.address)
 	report := readStatus()
 	if report.Rollout["revision"] != float64(2) || report.Rollout["drained_at_ms"] == nil || report.Nodes[0].Status != nil ||
@@ -141,5 +137,42 @@ func verifyDhmjRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 		if claim := accessProcessRedis(t, ctx, redisAddress, "GET", accessGameClaimKey+":"+strconv.FormatUint(player.id, 10)); len(claim) != 0 {
 			t.Fatalf("原桌账号占用未释放：%d", player.id)
 		}
+	}
+}
+
+func verifyDhmjCLIResume(t *testing.T, ctx context.Context, gate string, player accessDemoPlayer, tableID, room, operation string) {
+	t.Helper()
+	// CLI 传入另一个房间号，仍须按登录提示恢复旧桌。
+	client := exec.CommandContext(ctx, "node", "../../typeclient/dist/index.js", "--url", "ws://"+gate+"/ws",
+		"--username", player.username, "--game", "dhmj", "--room", "2002")
+	client.Stdin = strings.NewReader(player.password + "\n")
+	output, err := client.CombinedOutput()
+	if err != nil {
+		t.Fatalf("CLI 恢复麻将原桌失败：%v %s", err, output)
+	}
+	var entered, settled bool
+	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
+		var event struct {
+			Name  string `json:"event"`
+			Value struct {
+				TableID     string `json:"tableId"`
+				RoomID      string `json:"roomId"`
+				UserID      uint64 `json:"userId,string"`
+				OperationID string `json:"operationId"`
+				Status      string `json:"status"`
+			} `json:"value"`
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatalf("CLI 输出不是有效的事件：%v %s", err, line)
+		}
+		switch event.Name {
+		case "dhmj_enter":
+			entered = event.Value.TableID == tableID && event.Value.RoomID == room
+		case "dhmj_settlement":
+			settled = event.Value.Status == "committed" && event.Value.UserID == player.id && event.Value.OperationID == operation
+		}
+	}
+	if !entered || !settled {
+		t.Fatalf("CLI 未输出原房间、原桌和本人结算：%s", output)
 	}
 }
