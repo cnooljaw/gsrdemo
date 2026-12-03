@@ -39,6 +39,8 @@ const (
 	switchReadyRoomNodeCommand runtime.CommandID = 12
 	// getRoomRolloutCommand 读取房间最近一次切换记录。
 	getRoomRolloutCommand runtime.CommandID = 13
+	// confirmRoomDrainCommand 记录本次切换的原实例已排空。
+	confirmRoomDrainCommand runtime.CommandID = 14
 )
 
 var (
@@ -87,6 +89,7 @@ func newOnlineService(claims gameClaimStore) *onlineService {
 		claimRoomGameCommand:       service.handleClaimRoomGame,
 		switchReadyRoomNodeCommand: service.handleSwitchReadyRoomNode,
 		getRoomRolloutCommand:      service.handleGetRoomRollout,
+		confirmRoomDrainCommand:    service.handleConfirmRoomDrain,
 	})
 	return service
 }

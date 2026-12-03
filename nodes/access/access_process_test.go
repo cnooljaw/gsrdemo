@@ -290,6 +290,10 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 		gateAddresses = append(gateAddresses, freeAccessAddress(t))
 	}
 	gateAddress, redisAddress := gateAddresses[0], freeAccessAddress(t)
+	var roomAdminAddress string
+	if rollingLandlord {
+		roomAdminAddress = freeAccessAddress(t)
+	}
 	nodes := "nodes:\n"
 	for _, node := range nodeNames {
 		nodes += "  " + node + ": " + routes[node] + "\n"
@@ -321,6 +325,9 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 		}
 		if node == "online" {
 			body += "redis_url: redis://" + redisAddress + "/0\nredis_key: " + accessGameClaimKey + "\n"
+			if rollingLandlord {
+				body += "room_admin:\n  address: " + roomAdminAddress + "\n  rooms:\n    - game: landlord\n      room_id: '1001'\n      nodes: [landlord-old, landlord-new]\n"
+			}
 		}
 		if node == "settlement" {
 			body += "mysql_dsn: " + strconv.Quote(settlementDSN) + "\n"
@@ -368,7 +375,7 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 		processes[node] = accessNodeProcess{process: process, binary: binary, config: path, address: address}
 	}
 	if rollingLandlord {
-		verifyLandlordRollingRoom(t, ctx, gateAddresses, players, settlementDB, &operationIDs, processes, redisAddress)
+		verifyLandlordRollingRoom(t, ctx, gateAddresses, players, settlementDB, &operationIDs, processes, redisAddress, roomAdminAddress)
 		return
 	}
 	if outage != dhmjOutageNone {

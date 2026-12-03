@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"net"
+	"net/http"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -21,7 +23,7 @@ func TestAccessLandlordRollingRoomLiveMySQL(t *testing.T) {
 }
 
 func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string, players []accessDemoPlayer, db *sql.DB,
-	operationIDs *[]string, processes map[string]accessNodeProcess, redisAddress string) {
+	operationIDs *[]string, processes map[string]accessNodeProcess, redisAddress, roomAdminAddress string) {
 	t.Helper()
 	const room = "1001"
 	old, next, settlement := processes["landlord-old"], processes["landlord-new"], processes["settlement"]
@@ -96,7 +98,47 @@ func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string
 		t.Fatal("未建成独立等待桌")
 	}
 
-	switchRoom(next, "1", "game_node=landlord-new revision=2")
+	adminURL := "http://" + roomAdminAddress
+	request := func(path, body string) []byte {
+		t.Helper()
+		method := http.MethodGet
+		if body != "" {
+			method = http.MethodPost
+		}
+		req, err := http.NewRequestWithContext(ctx, method, adminURL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		response, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		data, err := io.ReadAll(response.Body)
+		if err != nil || response.StatusCode != http.StatusOK {
+			t.Fatalf("控制台请求 %s 失败: %s %v %s", path, response.Status, err, data)
+		}
+		return data
+	}
+	if page := request("/", ""); !strings.Contains(string(page), "节点进度") || !strings.Contains(string(page), "确认切换") {
+		t.Fatal("控制台页面缺少切换和进度入口")
+	}
+	const roomPath = "/api/rooms/landlord/1001"
+	preflight := make(map[string]string)
+	if err := json.Unmarshal(request(roomPath+"/precheck", `{"target":"landlord-new"}`), &preflight); err != nil || preflight["revision"] != "1" {
+		t.Fatalf("控制台预检预期看到修订号 1: %v %v", preflight, err)
+	}
+	preflight["operator"] = "rolling-test"
+	data, err := json.Marshal(preflight)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := request(roomPath+"/switch", string(data)); strings.TrimSpace(string(result)) != "2" {
+		t.Fatalf("切换后未返回对应修订号: %s", result)
+	}
 	oldInstance, newInstance := readStatus(old).Instance, readStatus(next).Instance
 	record, _ := accessOnlineRPC(t, processes["online"].address, onlinerpc.GetRoomRolloutCommand, "landlord", room).(map[string]any)
 	if record["operator"] != "rolling-test" || record["previous_instance_id"] != oldInstance || record["instance_id"] != newInstance {
@@ -154,6 +196,17 @@ func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string
 	startAccessProcess(t, settlement.binary, []string{"-config", settlement.config}, settlement.address)
 	accessWaitCommitted(t, ctx, db, operation)
 	waitAccessProcessListenerClosed(t, old.address)
+	var report struct {
+		Rollout map[string]any `json:"rollout"`
+		Nodes   []struct {
+			Node   string         `json:"node"`
+			Status map[string]any `json:"status"`
+		} `json:"nodes"`
+	}
+	if err := json.Unmarshal(request(roomPath, ""), &report); err != nil || len(report.Nodes) != 2 ||
+		report.Nodes[0].Node != "landlord-old" || report.Nodes[0].Status != nil || report.Rollout["drained_at_ms"] != nil {
+		t.Fatalf("控制台应将未上报完成的旧节点显示为状态未确认: %v %v", report, err)
+	}
 	if string(accessProcessRedis(t, ctx, redisAddress, "HLEN", key)) != "0" {
 		t.Fatal("旧节点退出时仍有待结算记录")
 	}

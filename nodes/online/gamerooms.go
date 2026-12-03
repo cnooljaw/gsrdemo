@@ -11,9 +11,10 @@ import (
 )
 
 var (
-	errRoomUnavailable   = runtime.NewStatusError(runtime.ErrorClassDomain, "online.room_unavailable", "room has no active game node")
-	errRoomRouteChanged  = runtime.NewStatusError(runtime.ErrorClassDomain, "online.room_route_changed", "room route revision has changed")
-	errRoomTargetChanged = runtime.NewStatusError(runtime.ErrorClassDomain, "online.room_target_changed", "target game node instance has changed")
+	errRoomUnavailable        = runtime.NewStatusError(runtime.ErrorClassDomain, "online.room_unavailable", "room has no active game node")
+	errRoomRouteChanged       = runtime.NewStatusError(runtime.ErrorClassDomain, "online.room_route_changed", "room route revision has changed")
+	errRoomTargetChanged      = runtime.NewStatusError(runtime.ErrorClassDomain, "online.room_target_changed", "target game node instance has changed")
+	errRoomDrainSourceChanged = runtime.NewStatusError(runtime.ErrorClassDomain, "online.room_drain_source_changed", "drain confirmation does not match the previous instance")
 )
 
 // 同时切换接客节点并记录本次操作。预检实例与切换时的租约必须相符。
@@ -32,8 +33,19 @@ end
 redis.call('HINCRBY', KEYS[1], 'revision', 1)
 redis.call('HSET', KEYS[1], 'node', ARGV[2], 'instance', instance,
     'previous_node', previousNode, 'previous_instance', previousInstance,
-    'operator', ARGV[4], 'switched_at_ms', ARGV[5])
+    'operator', ARGV[4], 'switched_at_ms', ARGV[5], 'drained_at_ms', '0')
 return redis.call('HGET', KEYS[1], 'revision')
+`)
+
+var confirmRoomDrain = redis.NewScript(`
+if redis.call('HGET', KEYS[1], 'revision') ~= ARGV[1] then return 0 end
+if redis.call('HGET', KEYS[1], 'previous_node') ~= ARGV[2] or
+    redis.call('HGET', KEYS[1], 'previous_instance') ~= ARGV[3] then return -1 end
+local confirmed = redis.call('HGET', KEYS[1], 'drained_at_ms')
+if confirmed and confirmed ~= '0' then return confirmed end
+if redis.call('GET', KEYS[2]) ~= ARGV[3] then return -2 end
+redis.call('HSET', KEYS[1], 'drained_at_ms', ARGV[4])
+return ARGV[4]
 `)
 
 func (store gameClaimStore) roomKey(game, room string) string {
@@ -60,11 +72,46 @@ func (service *onlineService) handleGetRoomRollout(_ gsr.CommandContext, game, r
 	if err != nil || switchedAt <= 0 || !validOnlineIdentifier(fields["instance"]) || !validOnlineIdentifier(fields["operator"]) {
 		return nil, errGameClaimUnavailable
 	}
-	return map[string]any{
+	record := map[string]any{
 		"game_node": fields["node"], "instance_id": fields["instance"], "revision": revision,
 		"previous_node": fields["previous_node"], "previous_instance_id": fields["previous_instance"],
 		"operator": fields["operator"], "switched_at_ms": switchedAt,
-	}, nil
+	}
+	if raw := fields["drained_at_ms"]; raw != "" && raw != "0" {
+		drainedAt, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || drainedAt <= 0 {
+			return nil, errGameClaimUnavailable
+		}
+		record["drained_at_ms"] = drainedAt
+	}
+	return record, nil
+}
+
+func (service *onlineService) handleConfirmRoomDrain(_ gsr.CommandContext, game, room, node, instance string, revision uint64) (int64, error) {
+	if !validOnlineIdentifier(game) || !validOnlineIdentifier(room) || !validOnlineIdentifier(node) || !validOnlineIdentifier(instance) || revision == 0 {
+		return 0, errInvalidOnlineInput
+	}
+	store := service.claims
+	if store.client == nil {
+		return 0, errGameClaimUnavailable
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), gameStoreTimeout)
+	defer cancel()
+	keys := []string{store.roomKey(game, room), store.prefix + ":lease:" + node}
+	confirmed, err := confirmRoomDrain.Run(ctx, store.client, keys, strconv.FormatUint(revision, 10), node, instance, time.Now().UnixMilli()).Int64()
+	if err != nil {
+		return 0, errGameClaimUnavailable
+	}
+	switch confirmed {
+	case 0:
+		return 0, errRoomRouteChanged
+	case -1:
+		return 0, errRoomDrainSourceChanged
+	case -2:
+		return 0, errGameNodeUnavailable
+	default:
+		return confirmed, nil
+	}
 }
 
 func (store gameClaimStore) loadRoom(game, room string) (map[string]string, uint64, error) {
@@ -91,7 +138,7 @@ func (store gameClaimStore) loadRoom(game, room string) (map[string]string, uint
 	return fields, revision, nil
 }
 
-// 现有斗地主命令行仍使用此入口。新运维入口携带预检取得的 InstanceID。
+// 旧入口仅检查目标租约。运维切换携带预检取得的 InstanceID。
 func (service *onlineService) handleSwitchRoomNode(_ gsr.CommandContext, game, room, node string, expectedRevision uint64) (uint64, error) {
 	return service.claims.switchRoom(game, room, node, "", expectedRevision, "legacy-switch")
 }

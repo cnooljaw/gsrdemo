@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
@@ -10,15 +11,16 @@ import (
 )
 
 type mainService struct {
-	node   cluster.NodeID
-	claims gameClaimStore
+	node      cluster.NodeID
+	claims    gameClaimStore
+	roomAdmin roomAdminConfig
 }
 
 var _ gsr.Service = (*mainService)(nil)
 
 // NewMain 创建只负责节点启动的 MainService。
-func NewMain(node cluster.NodeID, claims gameClaimStore) gsr.Service {
-	return &mainService{node: node, claims: claims}
+func NewMain(node cluster.NodeID, claims gameClaimStore, roomAdmin roomAdminConfig) gsr.Service {
+	return &mainService{node: node, claims: claims, roomAdmin: roomAdmin}
 }
 
 func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext) error {
@@ -31,6 +33,21 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 	}
 	if err := self.Node().OpenCluster(service.node); err != nil {
 		return err
+	}
+	if service.roomAdmin.Address != "" {
+		rooms := service.roomAdmin.Rooms
+		id, err := self.CreateService(ctx, newRoomAdminService(rooms))
+		if err != nil {
+			return err
+		}
+		if err := self.Node().RegisterService(roomAdminName, id); err != nil {
+			return err
+		}
+		if err := self.Node().OpenHTTP(service.roomAdmin.Address, func(in *gsr.HTTPIngress) http.Handler {
+			return roomAdminHTTP(in, rooms)
+		}); err != nil {
+			return err
+		}
 	}
 	if _, err := fmt.Printf("%s 就绪：%s\n", service.node, self.Node().ClusterListenAddress()); err != nil {
 		return err

@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>房间滚服 · 游戏运维</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #16253a;
+  --muted: #52647b;
+  --line: #dbe3ec;
+  --bg: #f1f5fa;
+  --white: #fff;
+  --blue: #1958c6;
+  --dark: #122740;
+  font-family: -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+button,select,input {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: .5;
+}
+
+header {
+  height: 66px;
+  padding: 0 clamp(20px,4vw,52px);
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  background: var(--dark);
+  color: white;
+  font-size: 17px;
+  font-weight: 680;
+}
+
+header span {
+  color: #acbfd5;
+  font-weight: 450;
+  font-size: 14px;
+  border-left: 1px solid #52647b;
+  padding-left: 13px;
+}
+
+.shell {
+  display: grid;
+  grid-template-columns: 200px minmax(0,1fr);
+  max-width: 1440px;
+  margin: auto;
+  min-height: calc(100vh - 66px);
+}
+
+aside {
+  padding: 33px 16px;
+  border-right: 1px solid var(--line);
+}
+
+aside h2 {
+  font-size: 14px;
+  margin: 0 12px 13px;
+  color: var(--muted);
+}
+
+#rooms {
+  display: grid;
+  gap: 6px;
+}
+
+#rooms button {
+  border: 0;
+  border-radius: 8px;
+  padding: 11px 12px;
+  background: transparent;
+  color: var(--muted);
+  text-align: left;
+}
+
+#rooms button[aria-current] {
+  background: #dce9fe;
+  color: #153c72;
+  font-weight: 650;
+}
+
+main {
+  padding: 32px clamp(16px,4vw,48px) 55px;
+}
+
+main[hidden] {
+  display: none;
+}
+
+.heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.heading p {
+  margin: 0 0 4px;
+  color: var(--muted);
+}
+
+h1 {
+  font-size: clamp(28px,5vw,42px);
+  line-height: 1.15;
+  margin: 0;
+  letter-spacing: -.03em;
+}
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 12px;
+  margin: 0 0 18px;
+}
+
+.metrics div,.panel {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.metrics div {
+  padding: 15px 18px;
+  min-width: 0;
+}
+
+.metrics dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.metrics dd {
+  margin: 4px 0 0;
+  font-size: 20px;
+  font-weight: 675;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel {
+  margin: 0 0 16px;
+  padding: 20px 22px;
+}
+
+.panel h2 {
+  font-size: 17px;
+  margin: 0 0 14px;
+}
+
+.table-wrap {
+  overflow: auto;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+}
+
+th,td {
+  border-bottom: 1px solid var(--line);
+  padding: 11px 10px 11px 0;
+}
+
+th {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 550;
+}
+
+td {
+  font-variant-numeric: tabular-nums;
+}
+
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.badge {
+  display: inline-block;
+  background: #e7edf4;
+  color: #405570;
+  border-radius: 5px;
+  padding: 3px 7px;
+  font-size: 13px;
+}
+
+.serving,.completed {
+  background: #dff2e8;
+  color: #176442;
+}
+
+.draining {
+  background: #fff0d8;
+  color: #80470a;
+}
+
+.unavailable {
+  background: #efe6e5;
+  color: #7c3530;
+}
+
+form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+
+label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+select,input,button {
+  min-height: 38px;
+  border: 1px solid #b8c9dc;
+  border-radius: 7px;
+  padding: 7px 11px;
+  background: var(--white);
+  color: var(--ink);
+}
+
+select {
+  min-width: 174px;
+}
+
+input {
+  max-width: 185px;
+}
+
+.primary {
+  background: var(--blue);
+  color: white;
+  border-color: var(--blue);
+  font-weight: 650;
+}
+
+#confirmation {
+  border: 1px solid #b8ccee;
+  background: #eef5ff;
+  border-radius: 8px;
+  padding: 12px;
+  margin-top: 12px;
+}
+
+#confirmation p {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+
+#feedback {
+  min-height: 1.5em;
+  margin: 0 0 10px;
+  color: #244f84;
+}
+
+#feedback.error {
+  color: #8d2720;
+}
+
+#rollout {
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+@media(max-width:740px) {
+  .shell {
+    display: block;
+  }
+  aside {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line);
+    border-right: 0;
+  }
+  aside h2 {
+    margin: 0 0 4px;
+  }
+  #rooms {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  #rooms button {
+    padding: 7px 9px;
+  }
+  main {
+    padding-top: 21px;
+  }
+  .panel {
+    padding: 15px;
+  }
+  .metrics div {
+    padding: 10px;
+  }
+  .metrics dd {
+    font-size: 15px;
+  }
+}
+</style>
+</head>
+<body>
+<header>游戏运维<span>房间滚服</span></header>
+<div class="shell">
+  <aside><h2>房间</h2><nav id="rooms" aria-label="房间"></nav></aside>
+  <main>
+    <div class="heading"><div><p id="game"></p><h1 id="heading">房间滚服</h1></div><button id="refresh" type="button">刷新状态</button></div>
+    <p id="feedback" role="status" aria-live="polite"></p>
+    <div id="room-view" hidden>
+      <dl class="metrics"><div><dt>当前接客节点</dt><dd id="current-node">—</dd></div><div><dt>房间修订号</dt><dd id="revision">—</dd></div><div><dt>上次切换</dt><dd id="switch-time">—</dd></div></dl>
+      <section class="panel"><h2>节点进度</h2><div class="table-wrap"><table>
+        <thead><tr><th scope="col">节点</th><th scope="col">状态</th><th scope="col">等待桌</th><th scope="col">进行中</th><th scope="col">待结算</th><th scope="col">清理中</th></tr></thead>
+        <tbody id="node-rows"></tbody>
+      </table></div></section>
+      <section class="panel"><h2>切换接客节点</h2>
+        <form id="switch-form"><label>目标节点<select id="target" required></select></label><label>操作者<input id="operator" required maxlength="128" autocomplete="username"></label><button class="primary" id="precheck">预检目标</button></form>
+        <div id="confirmation" hidden><p id="preview"></p><button class="primary" id="confirm" type="button">确认切换</button> <button id="cancel" type="button">取消</button></div>
+      </section>
+      <section class="panel"><h2>最近一次切换</h2><p id="rollout">暂无记录</p></section>
+    </div>
+  </main>
+</div>
+<script>
+const byID = id => document.getElementById(id);
+const gameNames = {landlord:"斗地主", dhmj:"定海麻将", mole:"打地鼠"};
+const modes = {standby:"待命", serving:"接客中", draining:"排空中", unavailable:"状态未确认", completed:"排空完成"};
+let selected, checked, snapshot, loading = false;
+const path = room => "/api/rooms/" + encodeURIComponent(room.game) + "/" + encodeURIComponent(room.room_id);
+const formatTime = ms => ms ? new Intl.DateTimeFormat("zh-CN", {dateStyle:"short",timeStyle:"medium"}).format(ms) : "—";
+
+function feedback(message, isError = false) {
+  byID("feedback").textContent = message;
+  byID("feedback").classList.toggle("error", isError);
+}
+
+async function request(url, body) {
+  const options = body === undefined ? {} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)};
+  const response = await fetch(url, options);
+  const value = await response.json();
+  if (!response.ok) throw new Error(value.error || "请求失败");
+  return value;
+}
+
+function render(view) {
+  const route = view.route || {};
+  const rollout = view.rollout;
+  byID("current-node").textContent = route.game_node || "尚未指定";
+  byID("revision").textContent = route.revision ?? 0;
+  byID("switch-time").textContent = formatTime(rollout?.switched_at_ms);
+  const targets = byID("target");
+  for (const option of targets.options) option.disabled = option.value === route.game_node;
+  if (targets.selectedOptions[0]?.disabled) {
+    targets.value = Array.from(targets.options).find(option => !option.disabled)?.value || "";
+    clearCheck();
+  }
+  byID("node-rows").replaceChildren(...view.nodes.map(({node,status}) => {
+    const row = document.createElement("tr");
+    row.insertCell().textContent = node;
+    const mode = rollout?.drained_at_ms && rollout.previous_node === node &&
+      (!status || rollout.previous_instance_id === status.instance_id) ? "completed" : status?.mode || "unavailable";
+    const badge = document.createElement("span");
+    badge.className = "badge " + mode;
+    badge.textContent = modes[mode] || modes.unavailable;
+    row.insertCell().append(badge);
+    for (const key of ["waiting_tables","playing_tables","settling_tables","cleaning_tables"]) {
+      row.insertCell().textContent = mode === "completed" ? "0" : status?.[key] ?? "—";
+    }
+    return row;
+  }));
+  const source = rollout?.previous_node || "首次开房";
+  byID("rollout").textContent = rollout ?
+    source + " → " + rollout.game_node + " · " + rollout.operator + " · " +
+    (rollout.drained_at_ms ? "排空完成 " + formatTime(rollout.drained_at_ms) : formatTime(rollout.switched_at_ms)) : "暂无记录";
+}
+
+async function refresh() {
+  const room = selected;
+  if (!room || loading) return;
+  loading = true;
+  try {
+    const view = await request(path(room));
+    if (room === selected) {
+      snapshot = view;
+      render(view);
+    }
+  } catch (error) {
+    if (room === selected) feedback("无法刷新状态：" + error.message, true);
+  } finally {
+    loading = false;
+    if (room !== selected) refresh();
+  }
+}
+
+function clearCheck() {
+  checked = undefined;
+  byID("confirmation").hidden = true;
+}
+
+function openRoom(room, button) {
+  selected = room;
+  snapshot = undefined;
+  clearCheck();
+  feedback("");
+  for (const other of byID("rooms").children) other.removeAttribute("aria-current");
+  button.setAttribute("aria-current", "true");
+  byID("game").textContent = gameNames[room.game] || room.game;
+  byID("heading").textContent = "房间 " + room.room_id;
+  byID("target").replaceChildren(...room.nodes.map(node => new Option(node,node)));
+  render({nodes:room.nodes.map(node => ({node}))});
+  byID("room-view").hidden = false;
+  refresh();
+}
+
+byID("switch-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const room = selected, target = byID("target").value;
+  clearCheck();
+  byID("precheck").disabled = true;
+  try {
+    const result = await request(path(room)+"/precheck", {target});
+    if (room !== selected || target !== byID("target").value) return;
+    checked = result;
+    byID("preview").textContent = (snapshot?.route?.game_node || "尚未指定") + " → " + target +
+      " · 修订号 " + result.revision + " · 实例 " + result.instance_id;
+    byID("confirmation").hidden = false;
+    feedback("目标已就绪。请确认房间和节点。");
+  } catch (error) {
+    if (room === selected) feedback("预检失败：" + error.message, true);
+  } finally {
+    byID("precheck").disabled = false;
+  }
+});
+
+byID("confirm").addEventListener("click", async () => {
+  if (!checked || !byID("switch-form").reportValidity()) return;
+  const room = selected, operation = {...checked,operator:byID("operator").value};
+  clearCheck();
+  byID("precheck").disabled = true;
+  try {
+    await request(path(room)+"/switch", operation);
+    if (room === selected) feedback("切换已确认。可在上方查看旧节点的排空进度。");
+  } catch (error) {
+    if (room === selected) feedback("切换未获确认：" + error.message + "。请先核对当前分配。", true);
+  } finally {
+    byID("precheck").disabled = false;
+    refresh();
+  }
+});
+
+byID("target").addEventListener("change", clearCheck);
+byID("cancel").addEventListener("click", clearCheck);
+byID("refresh").addEventListener("click", refresh);
+request("/api/rooms").then(rooms => {
+  const list = byID("rooms");
+  for (const room of rooms) {
+    const button = document.createElement("button");
+    button.textContent = (gameNames[room.game] || room.game) + " " + room.room_id;
+    button.addEventListener("click", () => openRoom(room, button));
+    list.append(button);
+  }
+  list.firstElementChild?.click();
+  setInterval(refresh, 4000);
+}).catch(error => feedback("无法读取房间：" + error.message, true));
+</script>
+</body>
+</html>

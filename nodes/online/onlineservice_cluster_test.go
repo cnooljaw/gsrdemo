@@ -50,7 +50,7 @@ func startOnline(t *testing.T, claims gameClaimStore) (string, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan string, 1)
 	done := make(chan error, 1)
-	main := &onlineObservedMain{service: NewMain("online", claims), ready: ready}
+	main := &onlineObservedMain{service: NewMain("online", claims, roomAdminConfig{}), ready: ready}
 	directory := t.TempDir()
 	go func() {
 		done <- gsr.Run(ctx, gsr.Config{

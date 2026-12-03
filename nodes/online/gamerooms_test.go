@@ -176,3 +176,55 @@ func TestRoomRolloutRequiresPrecheckedInstance(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestRoomDrainConfirmationSurvivesRestart 保护排空完成只由本次切换的原进程确认，确认回执丢失后可以安全重试。
+func TestRoomDrainConfirmationSurvivesRestart(t *testing.T) {
+	store := gameClaimStore{client: startClaimRedis(t), prefix: "test:drain"}
+	service := newOnlineService(store)
+	const game, room = "landlord", "1001"
+	for _, node := range []string{"old", "new"} {
+		if _, err := service.handleStartGameNode(nil, node, node+"-1", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := service.handleSwitchReadyRoomNode(nil, game, room, "old", "old-1", 0, "test"); err != nil {
+		t.Fatal(err)
+	}
+	revision, err := service.handleSwitchReadyRoomNode(nil, game, room, "new", "new-1", 1, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.handleConfirmRoomDrain(nil, game, room, "old", "old-1", 1); !errors.Is(err, errRoomRouteChanged) {
+		t.Fatalf("旧修订号确认了排空: %v", err)
+	}
+	if _, err := service.handleConfirmRoomDrain(nil, game, room, "new", "new-1", revision); !errors.Is(err, errRoomDrainSourceChanged) {
+		t.Fatalf("新节点代替旧节点确认了排空: %v", err)
+	}
+	confirmed, err := service.handleConfirmRoomDrain(nil, game, room, "old", "old-1", revision)
+	if err != nil || confirmed <= 0 {
+		t.Fatalf("原节点无法确认排空: %d %v", confirmed, err)
+	}
+	const unconfirmedRoom = "1002"
+	if _, err := service.handleSwitchReadyRoomNode(nil, game, unconfirmedRoom, "old", "old-1", 0, "test"); err != nil {
+		t.Fatal(err)
+	}
+	unconfirmedRevision, err := service.handleSwitchReadyRoomNode(nil, game, unconfirmedRoom, "new", "new-1", 1, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := store.client.Del(ctx, store.prefix+":lease:old").Err(); err != nil {
+		t.Fatal(err)
+	}
+	service = newOnlineService(store)
+	if _, err := service.handleConfirmRoomDrain(nil, game, unconfirmedRoom, "old", "old-1", unconfirmedRevision); !errors.Is(err, errGameNodeUnavailable) {
+		t.Fatalf("已失效的旧实例首次标记了排空完成: %v", err)
+	}
+	if got, err := service.handleConfirmRoomDrain(nil, game, room, "old", "old-1", revision); err != nil || got != confirmed {
+		t.Fatalf("退出后重复确认应返回原时间: %d %v", got, err)
+	}
+	if value, err := service.handleGetRoomRollout(nil, game, room); err != nil || value.(map[string]any)["drained_at_ms"] != confirmed {
+		t.Fatalf("重启后未读到排空完成时间: %v %v", value, err)
+	}
+}

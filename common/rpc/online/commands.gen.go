@@ -19,4 +19,5 @@ const (
 	ClaimRoomGameCommand       = 11
 	SwitchReadyRoomNodeCommand = 12
 	GetRoomRolloutCommand      = 13
+	ConfirmRoomDrainCommand    = 14
 )

@@ -17,9 +17,10 @@ import (
 )
 
 type onlineConfig struct {
-	Node     model.NodeConfig `yaml:",inline"`
-	RedisURL string           `yaml:"redis_url"`
-	RedisKey string           `yaml:"redis_key"`
+	Node      model.NodeConfig `yaml:",inline"`
+	RedisURL  string           `yaml:"redis_url"`
+	RedisKey  string           `yaml:"redis_key"`
+	RoomAdmin roomAdminConfig  `yaml:"room_admin"`
 }
 
 func main() {
@@ -41,6 +42,9 @@ func run() (result error) {
 	}
 	node, err := model.ResolveNodeConfig(config.Node, *path, "online")
 	if err != nil {
+		return err
+	}
+	if err := config.RoomAdmin.validate(node.Nodes); err != nil {
 		return err
 	}
 	if config.RedisURL == "" {
@@ -73,5 +77,5 @@ func run() (result error) {
 	return gsr.Run(ctx, gsr.Config{
 		Logging: logging.Config{Directory: node.LogDirectory},
 		Cluster: gsr.ClusterConfig{Nodes: nodes},
-	}, NewMain(cluster.NodeID(node.Listen), claims))
+	}, NewMain(cluster.NodeID(node.Listen), claims, config.RoomAdmin))
 }
