@@ -10,4 +10,5 @@ const (
 	DiscardCommand         = 5
 	ResumeCommand          = 7
 	CheckRoomTargetCommand = 12
+	GetRoomStatusCommand   = 13
 )

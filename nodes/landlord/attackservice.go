@@ -176,7 +176,7 @@ func (service *attackService) reconcileReservations(self gsr.ServiceContext) (bo
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
-	value, err := self.CallName(ctx, landlordName, reconcileReservationsCommand, string(service.game.tableID), members)
+	value, err := self.CallName(ctx, landlordName, reconcileReservationsCommand, string(service.game.tableID), members, service.drainStage())
 	if err != nil {
 		return false, err
 	}
@@ -192,6 +192,20 @@ func (service *attackService) reconcileReservations(self gsr.ServiceContext) (bo
 	}
 	service.draining = result.draining
 	return result.occupied, nil
+}
+
+func (service *attackService) drainStage() tableDrainStage {
+	switch service.game.Phase {
+	case "waiting":
+		return tableWaiting
+	case "finished":
+		if service.settlement.pending() {
+			return tableSettling
+		}
+		return tableCleaning
+	default:
+		return tablePlaying
+	}
 }
 
 // releaseDetachedPlayers 在牌局不再需要手牌后回收已离开成员；尚未完成的结算仍保留全部参与者。

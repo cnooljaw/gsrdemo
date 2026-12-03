@@ -22,15 +22,44 @@ func TestReservationReconcileRejectsInvalidSourceOrRoster(t *testing.T) {
 	service := newLandlordService(landlordJournal{}, "settlement")
 	service.tables.Add("table", 1)
 	service.tables.Reserve("table", table.Member{UserID: 1, LoginID: "login", Membership: "member"}, time.Now().Add(-time.Second))
-	if _, err := service.handleReconcileReservations(&remoteReservationContext{}, "table", [3]table.Member{}); err != runtime.ErrUnknownCommand {
+	if _, err := service.handleReconcileReservations(&remoteReservationContext{}, "table", [3]table.Member{}, tableWaiting); err != runtime.ErrUnknownCommand {
 		t.Fatalf("零来源未被拒绝: %v", err)
 	}
 	duplicate := table.Member{UserID: 1, LoginID: "login", Membership: "member"}
-	if _, err := service.handleReconcileReservations(&tableCleanupContext{}, "table", [3]table.Member{duplicate, duplicate}); err != errLandlordInput {
+	if _, err := service.handleReconcileReservations(&tableCleanupContext{}, "table", [3]table.Member{duplicate, duplicate}, tableWaiting); err != errLandlordInput {
 		t.Fatalf("重复成员未被拒绝: %v", err)
 	}
 	if service.tables.TableFor(1) != "table" {
 		t.Fatal("拒绝的核对仍然改变目录")
+	}
+}
+
+// TestRoomStatusCountsTableAfterRouteRemoval 保护已移除目录路由的存活桌仍显示待结算或清理中。
+func TestRoomStatusCountsTableAfterRouteRemoval(t *testing.T) {
+	attack := newAttackService("draining-table", landlordJournal{}, nil, "settlement")
+	directory := newLandlordService(landlordJournal{}, "settlement")
+	directory.roomID, directory.roomMode = "1001", roomDraining
+	directory.liveTables = map[table.ID]liveLandlordTable{attack.game.tableID: {address: 1}}
+	self := &tableCleanupContext{directory: directory}
+
+	attack.game.Phase = "finished"
+	attack.settlement.operation = &landlordOperation{Status: "pending"}
+	if occupied, err := attack.reconcileReservations(self); err != nil || occupied {
+		t.Fatalf("空目录应继续接收存活牌桌的核对: %v %v", occupied, err)
+	}
+	pending, err := directory.handleGetRoomStatus(nil, "1001")
+	if err != nil || pending["settling_tables"] != uint64(1) || pending["cleaning_tables"] != uint64(0) {
+		t.Fatalf("待结算桌统计不符: %v %v", pending, err)
+	}
+
+	attack.settlement.operation.Status = "committed"
+	attack.settlement.cleanupPending = true
+	if _, err := attack.reconcileReservations(self); err != nil {
+		t.Fatal(err)
+	}
+	cleaning, err := directory.handleGetRoomStatus(nil, "1001")
+	if err != nil || cleaning["settling_tables"] != uint64(0) || cleaning["cleaning_tables"] != uint64(1) {
+		t.Fatalf("待清理桌被提前移出统计: %v %v", cleaning, err)
 	}
 }
 

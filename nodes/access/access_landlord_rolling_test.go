@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net"
 	"os/exec"
 	"strconv"
@@ -10,10 +11,11 @@ import (
 	"testing"
 	"time"
 
+	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 )
 
-// TestAccessLandlordRollingRoomLiveMySQL 保护同房换节点时，新玩家去新桌，原桌重登并打完，旧节点确认结算后退出。
+// TestAccessLandlordRollingRoomLiveMySQL 保护同房切换、旧桌重登、运行状态及待结算排空。
 func TestAccessLandlordRollingRoomLiveMySQL(t *testing.T) {
 	runAccessProcessFixture(t, 5, 2, "landlord", dhmjOutageNone, true)
 }
@@ -25,9 +27,41 @@ func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string
 	old, next, settlement := processes["landlord-old"], processes["landlord-new"], processes["settlement"]
 	switchRoom := func(node accessNodeProcess, revision, want string) {
 		t.Helper()
-		out, err := exec.CommandContext(ctx, node.binary, "-config", node.config, "-switch-room", revision).CombinedOutput()
+		out, err := exec.CommandContext(ctx, node.binary, "-config", node.config, "-switch-room", revision, "-operator", "rolling-test").CombinedOutput()
 		if err != nil || !strings.Contains(string(out), "room_id=1001 "+want) {
 			t.Fatalf("房间切换失败: %v %s", err, out)
+		}
+	}
+	type status struct {
+		Instance string `json:"instance_id"`
+		Mode     string `json:"mode"`
+		Playing  uint64 `json:"playing_tables"`
+		Settling uint64 `json:"settling_tables"`
+	}
+	readStatus := func(node accessNodeProcess) status {
+		t.Helper()
+		out, err := exec.CommandContext(ctx, node.binary, "-config", node.config, "-node-status").Output()
+		var view status
+		if err != nil {
+			t.Fatalf("节点状态查询失败: %v", err)
+		}
+		if err := json.Unmarshal(out, &view); err != nil || view.Instance == "" {
+			t.Fatalf("节点状态无效: %v %s", err, out)
+		}
+		return view
+	}
+	waitStatus := func(node accessNodeProcess, mode string, playing, settling uint64) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			view := readStatus(node)
+			if view.Mode == mode && view.Playing == playing && view.Settling == settling {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("节点进度不符: %+v", view)
+			}
+			time.Sleep(100 * time.Millisecond)
 		}
 	}
 	login := func(index int, gate string) *accessClient {
@@ -63,6 +97,12 @@ func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string
 	}
 
 	switchRoom(next, "1", "game_node=landlord-new revision=2")
+	oldInstance, newInstance := readStatus(old).Instance, readStatus(next).Instance
+	record, _ := accessOnlineRPC(t, processes["online"].address, onlinerpc.GetRoomRolloutCommand, "landlord", room).(map[string]any)
+	if record["operator"] != "rolling-test" || record["previous_instance_id"] != oldInstance || record["instance_id"] != newInstance {
+		t.Fatalf("切换记录没有采用预检确认的节点实例: %v", record)
+	}
+	waitStatus(old, "draining", 1, 0)
 	out, err := exec.CommandContext(ctx, next.binary, "-config", next.config, "-room-status").CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "room_id=1001 game_node=landlord-new revision=2") {
 		t.Fatalf("切换后读取房间失败: %v %s", err, out)
@@ -105,6 +145,7 @@ func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string
 		len(accessProcessRedis(t, ctx, redisAddress, "HGET", key, operation)) == 0 {
 		t.Fatal("旧节点未保存原结算请求")
 	}
+	waitStatus(old, "draining", 0, 1)
 	conn, err := net.DialTimeout("tcp", old.address, time.Second)
 	if err != nil {
 		t.Fatalf("旧节点在待结算时退出: %v", err)

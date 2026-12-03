@@ -24,7 +24,10 @@ bin/landlord -config configs/landlord-02.yaml -switch-room 0
 
 ```sh
 bin/landlord -config configs/landlord-03.yaml -room-status
-bin/landlord -config configs/landlord-03.yaml -switch-room 1
+bin/landlord -config configs/landlord-03.yaml -switch-room 1 -operator ops
+bin/landlord -config configs/landlord-02.yaml -node-status
 ```
+
+切换会记录 `-operator`，默认值为 `landlord-cli`。`-node-status` 输出配置节点的 JSON 快照，包含实例和等待、进行中、待结算、清理中的桌数。
 
 如果切换结果未知，先用 `-room-status` 核对目标和修订号。两台机器部署时，所有实例的 `nodes_file` 要能解析两个 NodeID 的实际监听地址，两节点使用同一房间号，分别保留自己的日志和进程锁目录。旧节点按[设计](../../docs/DESIGN.md#64-同房间滚服)自动排空。

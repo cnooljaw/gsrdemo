@@ -2,35 +2,40 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 
 	"github.com/cnooljaw/gsr"
+	"github.com/cnooljaw/gsr/logging"
 	"github.com/cnooljaw/gsr/runtime"
 	landlordrpc "github.com/cnooljaw/gsrdemo/common/rpc/landlord"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 )
 
 type roomAdmin struct {
-	roomID   string
-	target   string
-	status   bool
-	expected uint64
-	stop     context.CancelFunc
+	roomID     string
+	target     string
+	roomStatus bool
+	nodeStatus bool
+	expected   uint64
+	operator   string
+	stop       context.CancelFunc
 }
 
 var _ gsr.Service = (*roomAdmin)(nil)
 
-func runRoomAdmin(ctx context.Context, cluster gsr.ClusterConfig, config landlordConfig, status bool, switchRoom string) error {
+func runRoomAdmin(ctx context.Context, cluster gsr.ClusterConfig, config landlordConfig, roomStatus, nodeStatus bool, switchRoom, operator string) error {
 	if config.RoomID == "" {
 		return errors.New("房间操作需要在配置中设置 room_id")
 	}
-	if status && switchRoom != "" {
-		return errors.New("room-status 和 switch-room 只能指定一个")
+	if roomStatus && nodeStatus || switchRoom != "" && (roomStatus || nodeStatus) {
+		return errors.New("room-status、node-status 和 switch-room 只能指定一个")
 	}
-	admin := &roomAdmin{roomID: config.RoomID, target: config.Node.Listen, status: status}
-	if !status {
+	admin := &roomAdmin{roomID: config.RoomID, target: config.Node.Listen, roomStatus: roomStatus, nodeStatus: nodeStatus, operator: operator}
+	if switchRoom != "" {
 		expected, err := strconv.ParseUint(switchRoom, 10, 64)
 		if err != nil {
 			return fmt.Errorf("无效的房间修订号: %w", err)
@@ -40,11 +45,12 @@ func runRoomAdmin(ctx context.Context, cluster gsr.ClusterConfig, config landlor
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	admin.stop = stop
-	return gsr.Run(ctx, gsr.Config{Cluster: cluster}, admin)
+	return gsr.Run(ctx, gsr.Config{Cluster: cluster, Logging: logging.Config{Writer: os.Stderr}}, admin)
 }
 
 func (admin *roomAdmin) OnStart(_ context.Context, self gsr.ServiceContext) error {
-	if admin.status {
+	switch {
+	case admin.roomStatus:
 		value, err := remote(self, "online", onlinerpc.ServiceName, onlinerpc.GetRoomNodeCommand, landlordName, admin.roomID)
 		if err != nil {
 			return err
@@ -60,11 +66,24 @@ func (admin *roomAdmin) OnStart(_ context.Context, self gsr.ServiceContext) erro
 			}
 			fmt.Printf("room_id=%s game_node=%s revision=%d\n", admin.roomID, node, revision)
 		}
-	} else {
-		if _, err := remote(self, admin.target, landlordrpc.ServiceName, landlordrpc.CheckRoomTargetCommand, admin.roomID); err != nil {
+	case admin.nodeStatus:
+		value, err := remote(self, admin.target, landlordrpc.ServiceName, landlordrpc.GetRoomStatusCommand, admin.roomID)
+		if err != nil {
+			return err
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(value); err != nil {
+			return err
+		}
+	default:
+		value, err := remote(self, admin.target, landlordrpc.ServiceName, landlordrpc.CheckRoomTargetCommand, admin.roomID)
+		if err != nil {
 			return fmt.Errorf("目标节点未就绪: %w", err)
 		}
-		value, err := remote(self, "online", onlinerpc.ServiceName, onlinerpc.SwitchRoomNodeCommand, landlordName, admin.roomID, admin.target, admin.expected)
+		instance, ok := value.(string)
+		if !ok || !validIdentity(instance) {
+			return errLandlordInput
+		}
+		value, err = remote(self, "online", onlinerpc.ServiceName, onlinerpc.SwitchReadyRoomNodeCommand, landlordName, admin.roomID, admin.target, instance, admin.expected, admin.operator)
 		if err != nil {
 			return err
 		}

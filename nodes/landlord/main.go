@@ -68,7 +68,9 @@ func main() {
 func run() (result error) {
 	path := flag.String("config", "", "节点 YAML 配置文件")
 	roomStatus := flag.Bool("room-status", false, "读取房间当前接客节点和修订号")
+	nodeStatus := flag.Bool("node-status", false, "读取配置节点的房间状态和排空进度")
 	switchRoom := flag.String("switch-room", "", "按指定修订号将房间切到配置中的节点")
+	operator := flag.String("operator", "landlord-cli", "切换记录中的操作者")
 	flag.Parse()
 	config, err := loadLandlordConfig(*path)
 	if err != nil {
@@ -80,8 +82,8 @@ func run() (result error) {
 	for name, address := range config.Node.Nodes {
 		nodes[cluster.NodeID(name)] = address
 	}
-	if *roomStatus || *switchRoom != "" {
-		return runRoomAdmin(ctx, gsr.ClusterConfig{Nodes: nodes}, config, *roomStatus, *switchRoom)
+	if *roomStatus || *nodeStatus || *switchRoom != "" {
+		return runRoomAdmin(ctx, gsr.ClusterConfig{Nodes: nodes}, config, *roomStatus, *nodeStatus, *switchRoom, *operator)
 	}
 	options, err := redis.ParseURL(config.RedisURL)
 	if err != nil {
