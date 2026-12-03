@@ -59,6 +59,30 @@ func startClaimTestOnline(t *testing.T, routes map[cluster.NodeID]string, claims
 	}})
 }
 
+// TestLandlordDrainingWaitingTableReleasesReconnect 保护排空中的等待桌确认原座离开，重登产生的新预留不会阻塞释放。
+func TestLandlordDrainingWaitingTableReleasesReconnect(t *testing.T) {
+	const uid, claimID, newLogin = uint64(1), "claim-1", "new-login"
+	table, _ := occupiedLandlordTable()
+	table.game.Phase, table.draining = "waiting", true
+	table.game.Players[0].ClaimID = claimID
+	name := string(tableServiceName(table.game.tableID))
+	routes := map[cluster.NodeID]string{}
+	startClaimTestOnline(t, routes, map[uint64]string{uid: claimID})
+	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{
+		landlordrpc.ServiceName: directoryForLandlordClusterTables(table),
+		name:                    &claimTestTable{attackService: table},
+	})
+	landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.BindCommand, uid, newLogin)
+	route := landlordTestValue(t, routes, "landlord", landlordrpc.ServiceName, landlordrpc.ResumeCommand, uid, newLogin, claimID).(map[string]any)
+	if _, err := landlordTestRPC(t, routes, "landlord", name, landlordattack.TableJoinGameCommand,
+		uid, newLogin, "access-01", "agent", route["membership"], claimID, true); !errors.Is(err, errLandlordOriginalTableGone) {
+		t.Fatalf("等待桌恢复未确认释放: %v", err)
+	}
+	if claim := landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, uid, newLogin); claim != nil {
+		t.Fatalf("排空的等待桌仍保留原占用: %v", claim)
+	}
+}
+
 type claimTestTable struct{ *attackService }
 
 // 测试宿主已经登记牌桌名，不启动会推进测试牌局的 Pulse。

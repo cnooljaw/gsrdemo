@@ -285,6 +285,8 @@ Entry 核对占用中的当前进程 `instance_id`。占用不匹配时返回 `m
 | `ServiceName` | `TableSnapshotCommand` | 4 | `U, L` | 本人桌快照 |
 | `ServiceName` | `TableLeaveCommand` | 5 | `U, L` | 本桌接纳离开或已无该用户时返回 true。局中离开会开启托管并保留座位。同一用户在桌但 LoginID 不匹配时返回 stale_login。客户端切换规则见[公共桌协议](#13-公共桌协议)，服务端回收边界见[设计](DESIGN.md#63-重试清理与恢复) |
 
+运维切房前 Call 目标节点的 `landlord.CheckRoomTargetCommand`（12），参数 `roomID string`，成功表示房间相符、节点持有本地有效租约且可接客。随后向 Online 发起 `SwitchRoomNodeCommand`。旧节点进入排空后，新的 Resolve 或开局返回 `landlord.room_unavailable`。本地租约失效返回 `landlord.lease_expired`。具体行为见[同房间滚服](DESIGN.md#64-同房间滚服)。
+
 Access 核对 Join、Snapshot 回包的 `table_id`，将快照 map 转成公共 `TableSnapshot` 及对应的斗地主字段。Ready、Call、Rob、Play、Trustee、Leave 的 `true` 转为 `ActionAck`。异常回包走[非法回包流程](DESIGN.md#33-失败替换与断线)。Join 超时可能已加入；仅在明确目标已消失时走 Discard，随后首次入桌可重选，恢复请求仍只查原桌。目录和牌桌之间的本地消息见[节点内协作](#29-节点内协作)。
 
 Join 失败仍可能伴随旧成员回收的更新推送；该推送不代表本次进入成功，Call 继续返回原错误。成功 Join 广播入座事件，回收通知规则见[设计](DESIGN.md#63-重试清理与恢复)。
@@ -439,14 +441,18 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 内部验收入口包括 `mole` 的 `moleBalanceCommand`（9，`U` → 余额视图）、`molePoolCommand`（10，无参数 → 确认统计）、`moleOperationStatusCommand`（11，`U, hitID string` → 状态 map 或 nil），以及 `mole-submission` 的 `submissionStateCommand`（3）。它们未接入客户端 MsgID，也不形成网络访问隔离。
 
-斗地主的 AttackService 通过本地消息访问目录。目录拒绝跨节点调用下列四条目录命令，并对已登记的桌核对发起者的 ServiceID。桌记录已回收时，迟到的本地释放仍可幂等确认，成员核对返回 false。Pulse 通过本地 Send 唤醒对应牌桌。
+斗地主的 AttackService 和 MainService 通过本地消息访问目录。目录核对桌命令的本地来源和已登记的 ServiceID，并核对续约及排空检查来自 MainService。桌记录已回收时，迟到的本地释放仍可幂等确认，成员核对返回 false。
 
 | 调用方 → 目标 Service | 本地 Command 常量 | CommandID | 方式 | 顺序参数 | 结果 |
 | --- | --- | ---: | --- | --- | --- |
 | AttackService → `landlord` | `checkRouteCommand` | 3 | Call | `U, L, tableID string, M` | 当前身份匹配且预留尚未过期或已解除期限时返回 true |
 | AttackService → `landlord` | `sealCommand` | 4 | Send | `tableID string, sealed bool` | 封桌接纳，无业务回执 |
 | AttackService → `landlord` | `releaseCommand` | 2 | Call | `U, L, tableID string, M, waiting bool` | 同桌有新预留时返回 false，保留原座位。true 表示可以移除旧成员 |
-| AttackService → `landlord` | `reconcileReservationsCommand` | 6 | Call | `tableID string, members [3]table.Member`，元素只含 UserID、LoginID、Membership，空位 UserID=0 | 目录仍占位时返回 true，没有成员或有效预留时返回 false |
+| AttackService → `landlord` | `reconcileReservationsCommand` | 6 | Call | `tableID string, members [3]table.Member`，元素只含 UserID、LoginID、Membership，空位 UserID=0 | 目录是否仍占位、租约截止时间及排空状态 |
+| MainService → `landlord` | `updateNodeLeaseCommand` | 8 | Call | `deadline time.Time` | 更新续约后的本地截止时间 |
+| AttackService → `landlord` | `readNodeLeaseCommand` | 9 | Call | 无 | 本地租约截止时间 |
+| MainService → `landlord` | `refreshRoomRouteCommand` | 10 | Call | 无 | 旧节点进入排空且所有牌桌已退出时返回 true |
+| AttackService → `landlord` | `checkRoundStartCommand` | 11 | Call | `tableID string` | 最后一次 Ready 时核对本节点仍可开新局 |
 | Pulse → 本桌 ServiceID | `tableTickCommand` | 8 | Send | 无 | 推进超时、结算重试及清理。仅接收非零本地来源 |
 
 `reconcileReservationsCommand` 传 Go 值类型身份快照。入座确认、到期回收、重登保护和空桌退出见[斗地主设计](DESIGN.md#61-凑桌规则与可见性)及[恢复边界](DESIGN.md#63-重试清理与恢复)。完整注册见[斗地主目录](../nodes/landlord/landlordservice.go)和[AttackService](../nodes/landlord/attackservice.go)。

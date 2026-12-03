@@ -1,0 +1,8 @@
+instance: landlord-03
+listen: landlord-03
+nodes_file: nodes.yaml
+room_id: "1001"
+settlement_node: settlement
+log_directory: ../logs/landlord-03
+redis_url: redis://127.0.0.1:6379/0
+redis_key: gsrdemo:landlord:pending

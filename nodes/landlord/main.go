@@ -7,17 +7,20 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/logging"
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
 	"github.com/cnooljaw/gsrdemo/common/model"
 	"github.com/redis/go-redis/v9"
 )
 
 type landlordConfig struct {
+	RoomID         string           `yaml:"room_id"`
 	SettlementNode string           `yaml:"settlement_node"`
 	Node           model.NodeConfig `yaml:",inline"`
 	RedisURL       string           `yaml:"redis_url"`
@@ -29,7 +32,13 @@ func loadLandlordConfig(path string) (landlordConfig, error) {
 	if err := model.ReadYAMLFile(path, &config); err != nil {
 		return config, err
 	}
-	node, err := model.ResolveNodeConfig(config.Node, path, "landlord")
+	listen := config.Node.Listen
+	if !validIdentity(listen) || len(listen) > 95 || strings.ContainsAny(listen, "/\\") ||
+		(listen != landlordName && (!strings.HasPrefix(listen, landlordName+"-") || config.RoomID == "")) ||
+		(config.RoomID != "" && !validIdentity(config.RoomID)) {
+		return config, errors.New("斗地主多节点配置需要 landlord-* 监听名和 room_id")
+	}
+	node, err := model.ResolveNodeConfig(config.Node, path, listen)
 	if err != nil {
 		return config, err
 	}
@@ -58,6 +67,8 @@ func main() {
 
 func run() (result error) {
 	path := flag.String("config", "", "节点 YAML 配置文件")
+	roomStatus := flag.Bool("room-status", false, "读取房间当前接客节点和修订号")
+	switchRoom := flag.String("switch-room", "", "按指定修订号将房间切到配置中的节点")
 	flag.Parse()
 	config, err := loadLandlordConfig(*path)
 	if err != nil {
@@ -65,6 +76,13 @@ func run() (result error) {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	nodes := map[cluster.NodeID]string{}
+	for name, address := range config.Node.Nodes {
+		nodes[cluster.NodeID(name)] = address
+	}
+	if *roomStatus || *switchRoom != "" {
+		return runRoomAdmin(ctx, gsr.ClusterConfig{Nodes: nodes}, config, *roomStatus, *switchRoom)
+	}
 	options, err := redis.ParseURL(config.RedisURL)
 	if err != nil {
 		return errors.New("invalid redis_url")
@@ -74,17 +92,22 @@ func run() (result error) {
 	options.DialTimeout, options.ReadTimeout, options.WriteTimeout = time.Second, time.Second, time.Second
 	client := redis.NewClient(options)
 	defer func() { result = errors.Join(result, client.Close()) }()
-	journal := landlordJournal{client: client, key: config.RedisKey}
-	wait, stop := context.WithTimeout(ctx, callTimeout)
-	pending, err := journal.load(wait)
-	stop()
+	key := config.RedisKey
+	if config.RoomID != "" {
+		key += ":" + config.Node.Listen
+	}
+	journal := landlordJournal{client: client, key: key}
+	process, err := gamenode.Open(config.Node.LogDirectory, config.Node.Listen)
 	if err != nil {
 		return err
 	}
-	nodes := map[cluster.NodeID]string{}
-	for name, address := range config.Node.Nodes {
-		nodes[cluster.NodeID(name)] = address
+	defer func() { result = errors.Join(result, process.Close()) }()
+	runContext, fail := context.WithCancelCause(ctx)
+	defer fail(nil)
+	err = gsr.Run(runContext, gsr.Config{Logging: logging.Config{Directory: config.Node.LogDirectory}, Cluster: gsr.ClusterConfig{Nodes: nodes}},
+		&mainService{node: cluster.NodeID(config.Node.Listen), roomID: config.RoomID, settlementNode: cluster.NodeID(config.SettlementNode), journal: journal, process: process, stop: fail})
+	if cause := context.Cause(runContext); cause != nil && !errors.Is(cause, context.Canceled) {
+		return errors.Join(err, cause)
 	}
-	return gsr.Run(ctx, gsr.Config{Logging: logging.Config{Directory: config.Node.LogDirectory}, Cluster: gsr.ClusterConfig{Nodes: nodes}},
-		&mainService{node: cluster.NodeID(config.Node.Listen), settlementNode: cluster.NodeID(config.SettlementNode), journal: journal, pending: pending})
+	return err
 }

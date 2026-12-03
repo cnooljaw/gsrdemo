@@ -14,6 +14,7 @@ import (
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/logging"
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
 	"github.com/cnooljaw/gsrdemo/common/model"
 	"github.com/redis/go-redis/v9"
 )
@@ -95,7 +96,7 @@ func run() (result error) {
 		defer stop()
 		return checkpoint.initialize(wait, molePool{})
 	}
-	process, err := openMoleProcess(config.Node.LogDirectory)
+	process, err := gamenode.Open(config.Node.LogDirectory, config.Node.Listen)
 	if err != nil {
 		return err
 	}

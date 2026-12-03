@@ -1,0 +1,124 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"net"
+	"os/exec"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
+)
+
+// TestAccessLandlordRollingRoomLiveMySQL 保护同房换节点时，新玩家去新桌，原桌重登并打完，旧节点确认结算后退出。
+func TestAccessLandlordRollingRoomLiveMySQL(t *testing.T) {
+	runAccessProcessFixture(t, 5, 2, "landlord", dhmjOutageNone, true)
+}
+
+func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string, players []accessDemoPlayer, db *sql.DB,
+	operationIDs *[]string, processes map[string]accessNodeProcess, redisAddress string) {
+	t.Helper()
+	const room = "1001"
+	old, next, settlement := processes["landlord-old"], processes["landlord-new"], processes["settlement"]
+	switchRoom := func(node accessNodeProcess, revision, want string) {
+		t.Helper()
+		out, err := exec.CommandContext(ctx, node.binary, "-config", node.config, "-switch-room", revision).CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "room_id=1001 "+want) {
+			t.Fatalf("房间切换失败: %v %s", err, out)
+		}
+	}
+	login := func(index int, gate string) *accessClient {
+		t.Helper()
+		client := dialAccess(t, gate)
+		var reply demopb.LoginResponse
+		player := &players[index]
+		accessLoginResponse(t, client, player.username, player.password, &reply)
+		if reply.UserId != player.id {
+			t.Fatalf("登录用户变化: %d", reply.UserId)
+		}
+		return client
+	}
+	enter := func(client *accessClient, resume bool) landlordTestView {
+		t.Helper()
+		view := landlordProcessView(t, client, demopb.MsgId_C2S_ENTER_TABLE,
+			&demopb.EnterTableRequest{Game: "landlord", RoomId: room, ResumeOnly: resume})
+		if view.RoomId != room {
+			t.Fatalf("同房切换改变房间号: %q", view.RoomId)
+		}
+		return view
+	}
+	switchRoom(old, "0", "game_node=landlord-old revision=1")
+	clients, bySeat, active := seatAccessLandlordRound(t, gates, players[:3], room)
+	if active.GetPhase() != "playing" {
+		t.Fatalf("老桌未开局: %s", active.GetPhase())
+	}
+	*operationIDs = append(*operationIDs, "landlord-"+active.GetTableId())
+	waiting := login(3, gates[0])
+	waitingView := enter(waiting, false)
+	if waitingView.GetPhase() != "waiting" || waitingView.TableId == active.TableId {
+		t.Fatal("未建成独立等待桌")
+	}
+
+	switchRoom(next, "1", "game_node=landlord-new revision=2")
+	out, err := exec.CommandContext(ctx, next.binary, "-config", next.config, "-room-status").CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "room_id=1001 game_node=landlord-new revision=2") {
+		t.Fatalf("切换后读取房间失败: %v %s", err, out)
+	}
+	newTable := enter(login(4, gates[1]), false)
+	claimKey := func(index int) string {
+		return accessGameClaimKey + ":" + strconv.FormatUint(players[index].id, 10)
+	}
+	if newTable.TableId == active.TableId || newTable.TableId == waitingView.TableId ||
+		!strings.Contains(string(accessProcessRedis(t, ctx, redisAddress, "GET", claimKey(4))), "landlord-new") {
+		t.Fatal("切换后新玩家未去新节点")
+	}
+	resumed := login(0, gates[1])
+	view := enter(resumed, true)
+	if view.TableId != active.TableId || view.GetPlayers()[view.Seat].GetLandlord().GetTrustee() {
+		t.Fatal("切换后未恢复原桌并解除托管")
+	}
+	clients[0] = resumed
+	bySeat[view.Seat] = resumed
+
+	deadline := time.Now().Add(5 * time.Second)
+	for len(accessProcessRedis(t, ctx, redisAddress, "GET", claimKey(3))) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("旧节点未释放等待桌占用")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := enter(waiting, false); got.TableId != newTable.TableId {
+		t.Fatal("释放等待桌后未在原连接进入新桌")
+	}
+
+	if err := settlement.process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	waitAccessProcessListenerClosed(t, settlement.address)
+	_, pending := finishAccessLandlordRound(t, clients, bySeat, active, false)
+	operation := pending.GetSettlement().GetOperationId()
+	key := accessRedisKey + ":landlord-old"
+	if operation != (*operationIDs)[len(*operationIDs)-1] ||
+		len(accessProcessRedis(t, ctx, redisAddress, "HGET", key, operation)) == 0 {
+		t.Fatal("旧节点未保存原结算请求")
+	}
+	conn, err := net.DialTimeout("tcp", old.address, time.Second)
+	if err != nil {
+		t.Fatalf("旧节点在待结算时退出: %v", err)
+	}
+	_ = conn.Close()
+	startAccessProcess(t, settlement.binary, []string{"-config", settlement.config}, settlement.address)
+	accessWaitCommitted(t, ctx, db, operation)
+	waitAccessProcessListenerClosed(t, old.address)
+	if string(accessProcessRedis(t, ctx, redisAddress, "HLEN", key)) != "0" {
+		t.Fatal("旧节点退出时仍有待结算记录")
+	}
+	for index := range 3 {
+		if len(accessProcessRedis(t, ctx, redisAddress, "GET", claimKey(index))) != 0 {
+			t.Fatalf("旧节点退出时仍有在局占用: %d", players[index].id)
+		}
+	}
+}

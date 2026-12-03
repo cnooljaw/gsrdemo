@@ -40,6 +40,11 @@ type attackService struct {
 	releaseRetryAt     time.Time
 	reservationCheckAt time.Time
 	dispatcher         *gsr.Dispatcher
+	leaseDeadline      time.Time
+	node               cluster.NodeID
+	instance           string
+	roomID             string
+	draining           bool
 }
 
 var _ gsr.Service = (*attackService)(nil)
@@ -49,6 +54,7 @@ func newAttackService(tableID table.ID, journal landlordJournal, pending *landlo
 		game:       newAttackGame(tableID),
 		settlement: roundSettlement{journal: journal, operation: pending, node: settlementNode},
 		recovery:   pending != nil,
+		node:       landlordName,
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		tableJoinGameCommand: service.handleJoinGame,
@@ -79,6 +85,9 @@ func (service *attackService) OnStop(context.Context) error {
 }
 
 func (service *attackService) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
+	if !landlordLeaseValid(service.leaseDeadline, time.Now()) {
+		return nil, errLandlordLeaseExpired
+	}
 	return service.dispatcher.Handle(self, cmd, args...)
 }
 
@@ -86,6 +95,23 @@ func (service *attackService) handleTick(self gsr.CommandContext) error {
 	// 唤醒来自本地的独立 Pulse；远程 Command 的 Source 为零。
 	if self.Source() == 0 {
 		return runtime.ErrUnknownCommand
+	}
+	// 平时沿用牌桌已有的目录核对。账务恢复实例没有牌桌路由，临近截止时单独读取。
+	if !service.leaseDeadline.IsZero() && time.Until(service.leaseDeadline) <= 2*reservationCheckInterval {
+		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+		value, err := self.CallName(ctx, landlordName, readNodeLeaseCommand)
+		cancel()
+		if err == nil {
+			if deadline, ok := value.(time.Time); ok && deadline.After(service.leaseDeadline) {
+				if !landlordLeaseValid(service.leaseDeadline, time.Now()) {
+					return errLandlordLeaseExpired
+				}
+				service.leaseDeadline = deadline
+			}
+		}
+		if !landlordLeaseValid(service.leaseDeadline, time.Now()) {
+			return errLandlordLeaseExpired
+		}
 	}
 	before := service.game
 	var cards []int64
@@ -154,18 +180,25 @@ func (service *attackService) reconcileReservations(self gsr.ServiceContext) (bo
 	if err != nil {
 		return false, err
 	}
-	occupied, ok := value.(bool)
+	result, ok := value.(reservationReconciliation)
 	if !ok {
 		return false, errLandlordInput
 	}
-	return occupied, nil
+	if !landlordLeaseValid(service.leaseDeadline, time.Now()) {
+		return false, errLandlordLeaseExpired
+	}
+	if result.deadline.After(service.leaseDeadline) {
+		service.leaseDeadline = result.deadline
+	}
+	service.draining = result.draining
+	return result.occupied, nil
 }
 
 // releaseDetachedPlayers 在牌局不再需要手牌后回收已离开成员；尚未完成的结算仍保留全部参与者。
 func (service *attackService) releaseDetachedPlayers(self gsr.ServiceContext) (bool, error) {
 	reclaimed := false
 	for seat, player := range service.game.Players {
-		if player.UserID == 0 || player.AccessNode != "" {
+		if player.UserID == 0 || (!service.draining && player.AccessNode != "") {
 			continue
 		}
 		released, err := service.releaseRoute(self, player)
@@ -173,8 +206,12 @@ func (service *attackService) releaseDetachedPlayers(self gsr.ServiceContext) (b
 			return reclaimed, err
 		}
 		if released {
-			service.game.remove(seat)
+			if !landlordLeaseValid(service.leaseDeadline, time.Now()) {
+				return reclaimed, errLandlordLeaseExpired
+			}
+			// 滚服时先把离座发给仍在线的本人，再清除其推送路由。
 			service.pushSeat(self, player.UserID, seat, false, false)
+			service.game.remove(seat)
 			reclaimed = true
 		}
 	}
@@ -196,7 +233,7 @@ func (service *attackService) releaseRoute(self gsr.ServiceContext, player landl
 	}
 	if released && player.ClaimID != "" {
 		// 目录已撤销原座路由；只有原占用释放结果明确时才移除本桌的重试身份。
-		if err := releaseLandlordClaim(self, player.UserID, player.ClaimID); err != nil {
+		if err := releaseLandlordClaim(self, player.UserID, service.node, player.ClaimID); err != nil {
 			service.releaseRetryAt = time.Now().Add(releaseRetryDelay)
 			return false, err
 		}
@@ -206,6 +243,9 @@ func (service *attackService) releaseRoute(self gsr.ServiceContext, player landl
 
 // retrySettlement 由局末和 Pulse 调用；确认后只推送一次结果，后续只重试清理待记录。
 func (service *attackService) retrySettlement(self gsr.ServiceContext) {
+	if !landlordLeaseValid(service.leaseDeadline, time.Now()) {
+		return
+	}
 	if service.settlement.pending() {
 		if err := service.settlement.submit(self); err != nil {
 			_ = self.Logger().Error("斗地主待结算保留原操作", "operation_id", service.settlement.operation.ID, "error", err.Error())
@@ -252,7 +292,8 @@ func (service *attackService) handleJoinGame(self gsr.CommandContext, uid uint64
 		return nil, errLandlordStale
 	}
 	// 目录可能已释放旧成员而本桌丢失了回执；主动 Join 不等待后台回收的退避期。
-	if service.game.Phase == "waiting" {
+	waitingDrain := service.draining && service.game.Phase == "waiting"
+	if service.game.Phase == "waiting" && !waitingDrain {
 		_, err := service.releaseDetachedPlayers(self)
 		if err != nil {
 			// 已回收的成员已逐个通知，Join 继续返回原错误。
@@ -263,17 +304,30 @@ func (service *attackService) handleJoinGame(self gsr.CommandContext, uid uint64
 	if exists && service.game.Players[seat].ClaimID != claimID {
 		return nil, errLandlordClaimMismatch
 	}
-	if err := checkLandlordClaim(self, uid, login, claimID); err != nil {
+	if err := checkLandlordClaim(self, uid, login, claimID, service.node, service.instance, service.roomID); err != nil {
 		return nil, err
 	}
-	if resumeOnly && !exists {
-		// 本桌已串行处理所有先到的 Join，此预留没有实际座位。先撤销其入桌资格，再释放占用。
+	if !landlordLeaseValid(service.leaseDeadline, time.Now()) {
+		return nil, errLandlordLeaseExpired
+	}
+	if waitingDrain || (resumeOnly && !exists) {
+		// 排空中的等待桌或只有预留的恢复请求，按本次凭据释放目录路由和原占用。
 		released, err := service.releaseRoute(self, landlordPlayer{UserID: uid, LoginID: login, Membership: membership, ClaimID: claimID})
 		if err != nil {
 			return nil, err
 		}
 		if !released {
 			return nil, errLandlordStale
+		}
+		if !landlordLeaseValid(service.leaseDeadline, time.Now()) {
+			return nil, errLandlordLeaseExpired
+		}
+		if exists {
+			service.pushSeat(self, uid, seat, false, false)
+			service.game.remove(seat)
+		}
+		if !resumeOnly {
+			return nil, errLandlordRoomUnavailable
 		}
 		return nil, errLandlordOriginalTableGone
 	}
@@ -291,6 +345,9 @@ func (service *attackService) handleJoinGame(self gsr.CommandContext, uid uint64
 }
 
 func (service *attackService) handleReady(self gsr.CommandContext, uid uint64, login string) (bool, error) {
+	if service.draining {
+		return false, errLandlordRoomUnavailable
+	}
 	seat, err := service.game.readySeat(uid, login)
 	if err != nil {
 		return false, err
@@ -313,6 +370,14 @@ func (service *attackService) handleReady(self gsr.CommandContext, uid uint64, l
 	next := service.game
 	dealt := next.markReady(seat)
 	if dealt {
+		if service.roomID != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+			_, err := self.CallName(ctx, landlordName, checkRoundStartCommand, string(next.tableID))
+			cancel()
+			if err != nil {
+				return false, err
+			}
+		}
 		deck, err := shuffledDeck()
 		if err != nil {
 			return false, err
@@ -321,6 +386,9 @@ func (service *attackService) handleReady(self gsr.CommandContext, uid uint64, l
 			return false, err
 		}
 		next.deal(deck, rand.IntN(3), time.Now())
+	}
+	if !landlordLeaseValid(service.leaseDeadline, time.Now()) {
+		return false, errLandlordLeaseExpired
 	}
 	service.game = next
 	service.pushReady(self, uid, seat)

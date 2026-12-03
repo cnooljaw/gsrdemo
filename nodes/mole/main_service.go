@@ -2,13 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
-	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
 )
 
 type mainService struct {
@@ -16,7 +17,7 @@ type mainService struct {
 	settlementNode cluster.NodeID
 	checkpoint     moleCheckpoint
 	onStopped      func(error)
-	process        *moleProcess
+	process        *gamenode.Process
 	leaseDeadline  time.Time
 	leaseTargets   []runtime.ServiceID
 }
@@ -24,7 +25,7 @@ type mainService struct {
 var _ gsr.Service = (*mainService)(nil)
 
 // NewMain 组装内存游戏与持有 Redis 检查点的提交 Service，不访问 SQL。
-func NewMain(node, settlementNode cluster.NodeID, checkpoint moleCheckpoint, onStopped func(error), process *moleProcess) gsr.Service {
+func NewMain(node, settlementNode cluster.NodeID, checkpoint moleCheckpoint, onStopped func(error), process *gamenode.Process) gsr.Service {
 	return &mainService{node: node, settlementNode: settlementNode, checkpoint: checkpoint, onStopped: onStopped, process: process}
 }
 
@@ -34,21 +35,14 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 	entry := newMoleEntryService(service.settlementNode)
 	submission := newMoleSubmissionService(service.checkpoint, service.settlementNode)
 	if service.process != nil {
-		var started time.Time
-		ttl, err := service.process.start(func(instance, previous string) (time.Duration, error) {
-			started = time.Now()
-			return callMoleLease(self, onlinerpc.StartGameNodeCommand, service.node, instance, previous)
-		})
+		deadline, err := service.process.Register(self, service.node, moleCallTimeout)
 		if err != nil {
 			return fmt.Errorf("登记地鼠实例: %w", err)
 		}
-		service.leaseDeadline = started.Add(ttl - moleLeaseMargin)
-		if !beforeMoleLeaseDeadline(time.Now(), service.leaseDeadline) {
-			return errMoleLeaseExpired
-		}
+		service.leaseDeadline = deadline
 		lease := moleLease{owner: self.Self(), deadline: service.leaseDeadline}
 		game.lease, submission.lease = lease, lease
-		entry.instance = service.process.instance
+		entry.instance = service.process.Instance()
 	}
 	for _, child := range []struct {
 		name    cluster.ServiceName
@@ -97,21 +91,13 @@ func (service *mainService) Handle(self gsr.CommandContext, command runtime.Comm
 }
 
 func (service *mainService) renewLease(self gsr.ServiceContext) error {
-	started := time.Now()
-	if !beforeMoleLeaseDeadline(started, service.leaseDeadline) {
-		return errMoleLeaseExpired
-	}
-	ttl, err := callMoleLease(self, onlinerpc.RenewGameNodeCommand, service.node, service.process.instance)
-	if !beforeMoleLeaseDeadline(time.Now(), service.leaseDeadline) {
+	deadline, err := service.process.Renew(self, service.node, moleCallTimeout, service.leaseDeadline)
+	if errors.Is(err, gamenode.ErrExpired) {
 		return errMoleLeaseExpired
 	}
 	if err != nil {
 		logMoleError(self, "地鼠续约未确认，沿用原截止时间", err)
 		return service.scheduleRenewal(self)
-	}
-	deadline := started.Add(ttl - moleLeaseMargin)
-	if !beforeMoleLeaseDeadline(time.Now(), deadline) {
-		return errMoleLeaseExpired
 	}
 	// 等待两个 owner 确认，避免续约已写入 Redis 而某个本地 owner 已过期。
 	ctx, cancel := context.WithDeadline(context.Background(), service.leaseDeadline)
@@ -126,9 +112,7 @@ func (service *mainService) renewLease(self gsr.ServiceContext) error {
 }
 
 func (service *mainService) scheduleRenewal(self gsr.ServiceContext) error {
-	remaining := min(time.Until(service.leaseDeadline), time.Duration(service.leaseDeadline.UnixNano()-time.Now().UnixNano()))
-	delay := max(time.Millisecond, min(moleLeaseRenewPeriod, remaining))
-	_, err := self.After(delay, moleLeaseRenewCommand)
+	_, err := self.After(gamenode.RenewalDelay(service.leaseDeadline), moleLeaseRenewCommand)
 	return err
 }
 

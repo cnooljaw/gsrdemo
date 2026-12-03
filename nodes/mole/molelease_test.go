@@ -3,65 +3,15 @@ package main
 import (
 	"context"
 	"errors"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 )
-
-// TestMoleProcessRestartKeepsUnconfirmedInstance 保护启动回执丢失后，重启仍能确认并接管同一节点。
-func TestMoleProcessRestartKeepsUnconfirmedInstance(t *testing.T) {
-	directory := t.TempDir()
-	process, err := openMoleProcess(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if process.lockFD >= 0 {
-			_ = syscall.Close(process.lockFD)
-		}
-	})
-	if duplicate, err := openMoleProcess(directory); err == nil {
-		_ = syscall.Close(duplicate.lockFD)
-		t.Fatal("旧进程持锁时，第二个进程不应接管")
-	}
-	lost := errors.New("start reply lost")
-	var current string
-	if _, err := process.start(func(instance, previous string) (time.Duration, error) {
-		if previous != "" {
-			t.Fatalf("首启不应传旧实例: %q", previous)
-		}
-		current = instance
-		return 0, lost
-	}); !errors.Is(err, lost) || current == "" {
-		t.Fatalf("未保留启动结果未知: %v", err)
-	}
-	if err := syscall.Close(process.lockFD); err != nil {
-		t.Fatal(err)
-	}
-	process.lockFD = -1
-	restarted, err := openMoleProcess(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = syscall.Close(restarted.lockFD) })
-	if ttl, err := restarted.start(func(instance, previous string) (time.Duration, error) {
-		if previous != current {
-			t.Fatalf("已退出实例的 ID 丢失: %q", previous)
-		}
-		if instance == current {
-			return 20 * time.Second, nil
-		}
-		current = instance
-		return 30 * time.Second, nil
-	}); err != nil || ttl != 30*time.Second || current != restarted.instance {
-		t.Fatalf("确认旧进程已退出后未立即接管: ttl=%v err=%v", ttl, err)
-	}
-}
 
 // TestMoleLeaseRejectsLateRenewal 保护本地已到停服截止时间的实例不会重新接纳业务。
 func TestMoleLeaseRejectsLateRenewal(t *testing.T) {
@@ -85,11 +35,11 @@ func TestMoleStopsAfterLosingLease(t *testing.T) {
 	peer := &moleLeaseTestOnline{onlineFixture: newOnlineFixture()}
 	online, _ := startMoleTestNode(t, "online", nil, &moleTestPeer{node: "online", name: onlinerpc.ServiceName, service: peer})
 	routes := map[cluster.NodeID]string{"online": online, "settlement": settlement}
-	process, err := openMoleProcess(t.TempDir())
+	process, err := gamenode.Open(t.TempDir(), "mole")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = syscall.Close(process.lockFD) })
+	t.Cleanup(func() { _ = process.Close() })
 	stopped := make(chan error, 1)
 	checkpoint := testMoleCheckpoint(t)
 	entry := NewMain("mole", "settlement", checkpoint, func(err error) { stopped <- err }, process)

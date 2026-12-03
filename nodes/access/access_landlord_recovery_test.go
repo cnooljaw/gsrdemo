@@ -114,6 +114,16 @@ func landlordDemoRank(card int64) int64 {
 // playAccessLandlordRound 完成叫抢后停止结算服，再由客户端出完牌或在最后一次领出前全部断开。
 func playAccessLandlordRound(t *testing.T, gates []string, players []accessDemoPlayer, settlement accessNodeProcess, allOffline bool) ([]*accessClient, landlordTestView) {
 	t.Helper()
+	clients, bySeat, view := seatAccessLandlordRound(t, gates, players, "")
+	if err := settlement.process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	waitAccessProcessListenerClosed(t, settlement.address)
+	return finishAccessLandlordRound(t, clients, bySeat, view, allOffline)
+}
+
+func seatAccessLandlordRound(t *testing.T, gates []string, players []accessDemoPlayer, roomID string) ([]*accessClient, map[int64]*accessClient, landlordTestView) {
+	t.Helper()
 	clients := make([]*accessClient, 3)
 	bySeat := map[int64]*accessClient{}
 	room := ""
@@ -125,7 +135,7 @@ func playAccessLandlordRound(t *testing.T, gates []string, players []accessDemoP
 		if login.UserId != player.id {
 			t.Fatal("landlord login identity changed")
 		}
-		view := landlordProcessView(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "landlord"})
+		view := landlordProcessView(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "landlord", RoomId: roomID})
 		if room == "" {
 			room = view.TableId
 		}
@@ -155,10 +165,11 @@ func playAccessLandlordRound(t *testing.T, gates []string, players []accessDemoP
 			view = landlordProcessView(t, client, demopb.MsgId_C2S_LANDLORD_ROB, &demopb.LandlordRobRequest{Turn: view.Turn, Yes: true})
 		}
 	}
-	if err := settlement.process.Kill(); err != nil {
-		t.Fatal(err)
-	}
-	waitAccessProcessListenerClosed(t, settlement.address)
+	return clients, bySeat, view
+}
+
+func finishAccessLandlordRound(t *testing.T, clients []*accessClient, bySeat map[int64]*accessClient, view landlordTestView, allOffline bool) ([]*accessClient, landlordTestView) {
+	t.Helper()
 	for actions := 0; view.Phase == "playing" && actions < 400; actions++ {
 		client := bySeat[view.TurnSeat]
 		view = landlordProcessView(t, client, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, &demopb.GetTableSnapshotRequest{})
@@ -363,12 +374,12 @@ func verifyLandlordRecovery(t *testing.T, ctx context.Context, gates []string, p
 		}
 		for index, player := range players {
 			if scenario.restartLandlord {
-				// 重启只补交结算。账号占用仍在，严格恢复确认旧桌不存在后才能释放。
+				// 同 NodeID 换代后，登录即清理旧实例占用。严格恢复仍返回原桌消失。
 				client := dialAccess(t, gates[index%len(gates)])
 				var login demopb.LoginResponse
 				accessLoginResponse(t, client, player.username, player.password, &login)
-				if login.GetResumeGame() != "landlord" {
-					t.Fatalf("重启前的占用丢失：%v", &login)
+				if login.GetResumeGame() != "" {
+					t.Fatalf("换代后仍提示恢复旧实例: %v", &login)
 				}
 				accessExpectOriginalTableGone(t, client, "landlord")
 				_ = client.Close()

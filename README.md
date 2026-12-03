@@ -205,6 +205,8 @@ unset demo_password
 
 斗地主底分 10，每次抢地主、炸弹或王炸各翻倍。输出包含 `authenticated → login → landlord_enter → landlord_bid → landlord_action / landlord_event_play → landlord_settlement → landlord_leave`。`landlord_settlement` 携带本人的实际扣返、确认余额、版本和共同 OperationID。
 
+使用同一房间号切换两台斗地主节点，见[同房滚服](nodes/landlord/README.md#同房滚服)。
+
 #### 定海麻将四人演示
 
 按第 5 步启动 login、online、settlement、dhmj 和 access。另开四个客户端终端执行以下命令，把 `--username` 的值分别设为 `demo1`、`demo2`、`demo3`、`demo4`。

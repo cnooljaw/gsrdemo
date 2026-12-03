@@ -10,20 +10,20 @@ Demo 包含多人打地鼠、三人随机房斗地主和定海麻将，使用示
 | --- | --- | --- |
 | access | MAC WebSocket 接入、每连接 Agent、Token 登录、游戏协议转发与推送 | 当前 UserID/LoginID、连接地址、各游戏路由；无权威钱包或玩法状态 |
 | login | 密码认证、平台 AccessToken 的签发/校验/撤销 | MySQL 账号；Redis Token 摘要、UserID 和过期时间 |
-| online | 登录位置、游戏占用 | 内存保存当前连接，Redis 保存当前游戏占用 |
+| online | 登录位置、游戏占用、节点租约、房间接客分配 | 内存保存当前连接，Redis 保存占用、租约和房间分配 |
 | mole | 分桌、共享地鼠、即时内存记账、批量提交及余额校正 | 组状态和余额投影；Redis 源批次与确认统计 |
 | landlord | 凑桌、叫抢出牌、局末三人结算与待请求恢复 | 本桌内存状态；Redis 待结算请求 |
 | dhmj | 四人随机凑桌、回合裁决、局末结算与待请求恢复 | 目录与单桌内存状态；Redis 待结算请求 |
 | settlement | 通用银子变更、事务、幂等和查询 | MySQL 钱包、操作索引、批次明细与回执 |
 
-当前部署模板为两个 access 实例和其余各一个节点。三个游戏共享 settlement，路由显式配置；Online 不保存房间位置，游戏热点操作不逐次经过 Online。节点之间不导入对方实现，按服务名、命令和参数契约通信。
+默认部署为两个 access 实例和其余各一个节点。斗地主有同房双节点滚服配置。三个游戏共享 settlement，路由显式配置，游戏热点操作由持有状态的本桌处理。节点之间按服务名、命令和参数契约通信。
 
 ## 2. 工程与运行模型
 
 ### 2.1 GSR 与参考边界
 
 - 各节点使用独立 Go module，固定 `github.com/cnooljaw/gsr v1.0.4`；源码位于节点根目录。`common` 提供共享配置、生成的 RPC 契约及对应生成工具，`typeclient` 是独立 TypeScript 项目；本地 replace 仅指向本仓库 common。
-- 节点由 `gsr.Run + MainService` 启动。MainService 创建、命名 Service 并打开 Cluster，组装完成后可以退出，已创建的 Service 和监听继续运行。地鼠的 MainService 保留用于续约。外部 MySQL/Redis 客户端由宿主创建，Run 返回后关闭。
+- 节点由 `gsr.Run + MainService` 启动。MainService 创建、命名 Service 并打开 Cluster，组装完成后可以退出，已创建的 Service 和监听继续运行。地鼠和斗地主的 MainService 保留用于续约。外部 MySQL/Redis 客户端由宿主创建，Run 返回后关闭。
 - 每份可变状态归一个 Service，普通组件由其 owner 串行调用。独立 Service 提供独立 Mailbox 和等待边界；组件拆分不提供并行能力。业务使用 GSR `Call/Send/After`，不保存回调上下文或启动业务 goroutine。
 - 客户端使用 Protobuf Registry/Envelope，Cluster 使用 GSR 的规范 Go 参数。节点地址集中在 [nodes.yaml](../configs/nodes.yaml)，实例 YAML 通过 `nodes_file` 引用；相对路径基于配置文件目录。
 - GSR 接入依据为 v1.0.4 的[开发指南](https://github.com/cnooljaw/gsr/blob/v1.0.4/docs/guides/APPLICATION.md)、[Cluster 教程](https://github.com/cnooljaw/gsr/blob/v1.0.4/docs/guides/CLUSTER.md)及 ADR [0012](https://github.com/cnooljaw/gsr/blob/v1.0.4/docs/adr/0012-node-capabilities-and-service-logging.md)、[0013](https://github.com/cnooljaw/gsr/blob/v1.0.4/docs/adr/0013-client-protocol-boundaries.md)。
@@ -115,7 +115,7 @@ TypeScript CLI 完成密码认证再 Token 登录，也可显式保存 0600 Toke
 
 - **登录位置**在内存。Bind 替换位置，Lookup 读取位置，Unbind 只清除匹配的 LoginID。Online 重启后靠显式登录重建，桌内动作校验桌上的登录身份，不持续查 Online。
 - **游戏占用**在 Redis。每个 UserID 最多一条，换连接或解绑不删除。已登记租约的节点，其占用绑定当前进程实例。Online 在读取或申请时用一次 Redis 原子操作核对租约并清除过期实例的记录。账号记录随访问回收。未登记租约的节点继续由游戏确认回收。
-- **游戏节点租约**在 Redis。Online 按节点名保存当前实例 ID 及 30 秒租约，仅当前有效实例可以续约。可信启动方确认旧进程退出后，可带旧实例 ID 原子换代，旧占用随即失效。旧实例退出未确认时，新实例在租约期满后可取得租约。地鼠已经接入[启动与停服流程](#51-规则与状态归属)。
+- **游戏节点租约**在 Redis。Online 按节点名保存当前实例 ID 及 30 秒租约，仅当前有效实例可以续约。可信启动方确认旧进程退出后，可带旧实例 ID 原子换代，旧占用随即失效。旧实例退出未确认时，新实例在租约期满后可取得租约。地鼠和斗地主已接入，[斗地主滚服](#64-同房间滚服)期间两个 NodeID 各自续约。
 - **房间分配**在 Redis。每个游戏的每个房间只有一个当前接客 `NodeID`。运维在新节点就绪后，按房间修订号切换。按房间申请占用时，在同一次 Redis 操作中读取当前节点并写入新占用。已有有效占用保留原节点和实例，原节点可以继续续约。Access 已接入斗地主选房与按原节点恢复。
 
 Online 重启沿用 Redis 中的占用、租约和房间分配。Redis 访问有 500 毫秒预算，存储失败时返回错误，内存位置命令继续独立处理。
@@ -267,6 +267,16 @@ prepareOperation：固定本局 OperationID 与三人金额
 - 预留核对最多等待 1 秒，无论成功或失败，均用 `reservationCheckAt` 从本次等待结束至少间隔 1 秒再检查；目录不可用时保留原状态。即使无人入座，牌桌仍继续核对；只有目录确认没有成员或有效预留、桌内无人且无待结算/Redis 清理任务时才退出。最后一个实际成员离开也沿用此边界，空桌不会提前终止其他人的有效预留。
 - 启动时加载 Redis 待请求，为各请求创建恢复专用 AttackService；不发布可加入桌名，也不向旧连接广播，确认并清理后退出。只恢复已保存的局末账务，不恢复进行中手牌。清理前崩溃会再次按原 ID 幂等补交。
 
+### 6.4 同房间滚服
+
+房间号面向玩家，NodeID 寻址进程，TableID 标识该节点内的牌桌。正常由一个节点接客。滚服期间同房两个不同 NodeID 可同时运行，各自续约。房间模式的 Redis 待结算 key 在配置值后追加 `:NodeID`，同一 NodeID 重启时补交自己的原请求。
+
+1. 新节点取得租约并开放 Cluster 后待命。运维核对房间修订号，用切房命令先确认目标在同一房间且可接客，再让 Online 原子更新接客节点。
+2. 新匹配根据房间当前分配落到新节点。旧节点已开局的叫抢、出牌、托管和重登沿用原桌和原占用。最后一人准备时查询一次房间分配，切换后旧桌拒绝开新局。
+3. 旧节点观察到已切走后进入排空状态。等待桌和已确认结算的桌释放原占用并发送离座事件，玩家可用原连接在同房重新匹配。等牌桌都退出且本节点 Redis 待结算记录清空后，旧进程主动关闭。结算或清理暂时失败时继续续约和重试，暂停的账务问题需要运维排查。
+
+同一 NodeID 崩溃重启沿用本地进程锁和租约换代，重启后从空桌开服，只补交已经保存的结算。需要换回旧 NodeID 时先等旧进程排空，再启动该 NodeID 新实例并按最新修订号切房。命令见[斗地主节点运行说明](../nodes/landlord/README.md#同房滚服)。
+
 ## 7. Settlement：并行执行与权威账务
 
 ### 7.1 入口与执行边界
@@ -358,6 +368,7 @@ Redis 与 MySQL 之间没有跨库事务。恢复依赖 Redis 中已经保存的
 | 地鼠单 owner 的周期刷新与业务请求混合容量样本 | [显式启用的负载测试](../nodes/mole/moleservice_load_test.go) |
 | 斗地主成员回收、重登隔离、Join 核对与慢目录退避 | [成员回收用例](../nodes/landlord/attackservice_test.go)、[牌桌通信及 Pulse 用例](../nodes/landlord/attackservice_cluster_test.go) |
 | 斗地主未入座预留到期、空桌退出及超时已入座保护 | [期限规则用例](../nodes/landlord/landlordreservation_test.go)、[真实 TCP 与 Pulse 用例](../nodes/landlord/landlordreservation_cluster_test.go) |
+| 斗地主同房滚服、新桌分配、原桌重登和待结算排空 | [双节点进程验收](../nodes/access/access_landlord_rolling_test.go) |
 | 斗地主规则、Call 终态、超时隔离、原请求重试、暂停与清理 | [attackgame_test.go](../nodes/landlord/attackgame_test.go)、[roundsettlement_test.go](../nodes/landlord/roundsettlement_test.go)、[Journal 故障用例](../nodes/landlord/landlordjournal_test.go)、[Call 集成用例](../nodes/landlord/roundsettlement_cluster_test.go) |
 | 定海麻将等待区、牌桌事件、离线托管至终局和空桌回收 | [四人凑桌与重连](../nodes/dhmj/directory_cluster_test.go)、[牌桌事件用例](../nodes/dhmj/roundevents_test.go)、[离线托管与空桌回收](../nodes/dhmj/table_reclaim_test.go) |
 | 定海麻将 CLI 事件恢复与四人实际结算 | [客户端恢复用例](../typeclient/src/dhmj.test.ts)、[四人进程验收](../nodes/access/access_dhmj_cli_test.go) |
@@ -457,8 +468,7 @@ Call 超时、临时故障或回执不完整时，牌桌间隔至少 1 秒重提
 
 | 方向 | 待完成内容与边界 |
 | --- | --- |
-| 斗地主滚服 | 斗地主接入两个可同时运行的节点，同一个房间由就绪的新节点接新匹配，旧节点服务已开牌局直到结算并排空。补充运维切换入口和真实双节点验收。 |
-| 游戏节点接管 | 斗地主与定海麻将接入节点换代和租约，取代节点崩溃后仅靠原桌恢复清理占用的路径。 |
+| 游戏节点接管 | 定海麻将接入节点换代和租约，取代节点崩溃后仅靠原桌恢复清理占用的路径。 |
 | 牌局资金预留（草案，暂不实现） | 为牌局预留额度，附属小游戏实时使用剩余可用余额；不再按“游戏期间禁止整个钱包的其他扣款”推进。额度、封顶基准、并发与异常释放规则待确认，见下方草案。 |
 | 第三方认证 | 微信、苹果及渠道尚未接入；接入时再定义身份映射与认证校验，成功后复用平台 Token 登录。不预建空 Provider 或新节点。 |
 | 历史存储 | 短 ID、按日表、冷热归档和清理策略尚未实施；不能在破坏原 ID 幂等约束的情况下直接删除去重记录。 |

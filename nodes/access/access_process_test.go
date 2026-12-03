@@ -181,6 +181,11 @@ type accessDemoPlayer struct {
 
 func runAccessClientsLiveMySQL(t *testing.T, playerCount, accessCount int, game string, outage dhmjOutageMode) {
 	t.Helper()
+	runAccessProcessFixture(t, playerCount, accessCount, game, outage, false)
+}
+
+func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game string, outage dhmjOutageMode, rollingLandlord bool) {
+	t.Helper()
 	if os.Getenv("GSRDEMO_ACCESS_PROCESSES") != "1" {
 		t.Skip("build all nodes/typeclient and set GSRDEMO_ACCESS_PROCESSES=1 for dedicated local databases")
 	}
@@ -268,6 +273,9 @@ func runAccessClientsLiveMySQL(t *testing.T, playerCount, accessCount int, game 
 	directory := t.TempDir()
 	routes := make(map[string]string)
 	nodeNames := []string{"login", "online", "settlement", game, "access-01"}
+	if rollingLandlord {
+		nodeNames = []string{"login", "online", "settlement", "landlord-old", "landlord-new", "access-01"}
+	}
 	if outage == dhmjOutageRejoin {
 		nodeNames = append(nodeNames, "mole")
 	}
@@ -301,6 +309,9 @@ func runAccessClientsLiveMySQL(t *testing.T, playerCount, accessCount int, game 
 		if strings.HasPrefix(node, "access-") {
 			role = "access"
 		}
+		if strings.HasPrefix(node, "landlord-") {
+			role = "landlord"
+		}
 		if node == "access-02" {
 			gate = gateAddresses[1]
 		}
@@ -314,12 +325,15 @@ func runAccessClientsLiveMySQL(t *testing.T, playerCount, accessCount int, game 
 		if node == "settlement" {
 			body += "mysql_dsn: " + strconv.Quote(settlementDSN) + "\n"
 		}
-		if node == "mole" || node == "landlord" || node == "dhmj" {
+		if node == "mole" || role == "landlord" || node == "dhmj" {
 			key := accessRedisKey
-			if node != game {
+			if node != game && !rollingLandlord {
 				key += ":" + node
 			}
 			body += "redis_url: redis://" + redisAddress + "/0\nredis_key: " + key + "\n"
+		}
+		if rollingLandlord && role == "landlord" {
+			body += "room_id: \"1001\"\n"
 		}
 		if role == "access" {
 			body += fmt.Sprintf("gate:\n  address: %s\n  max_connections: 8\n  max_frame_bytes: 4096\n  max_outbound_queue_bytes: 65536\n", gate)
@@ -352,6 +366,10 @@ func runAccessClientsLiveMySQL(t *testing.T, playerCount, accessCount int, game 
 		}
 		process := startAccessProcess(t, binary, []string{"-config", path}, address)
 		processes[node] = accessNodeProcess{process: process, binary: binary, config: path, address: address}
+	}
+	if rollingLandlord {
+		verifyLandlordRollingRoom(t, ctx, gateAddresses, players, settlementDB, &operationIDs, processes, redisAddress)
+		return
 	}
 	if outage != dhmjOutageNone {
 		verifyDhmjSettlementOutage(t, ctx, gateAddress, players, settlementDB, &operationIDs, processes["settlement"], redisAddress, outage)

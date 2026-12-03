@@ -7,3 +7,24 @@
 - [roundsettlement.go](roundsettlement.go) 在局末生成原结算请求并调用结算写池。[landlordjournal.go](landlordjournal.go) 保存待确认请求，供失败重试或节点重启后补交。
 
 [斗地主设计](../../docs/DESIGN.md#6-斗地主牌桌与局末结算) · [运行方式](../../README.md#运行-demo)
+
+## 同房滚服
+
+先启动 login、online、settlement、access 并构建斗地主二进制。在独立终端启动房间 1001 的 `landlord-02`。首次开房传修订号 0，已有房间先用 `-room-status` 获取当前修订号。
+
+```sh
+bin/landlord -config configs/landlord-02.yaml
+```
+
+```sh
+bin/landlord -config configs/landlord-02.yaml -switch-room 0
+```
+
+玩家用 `--game landlord --room 1001` 进入。需要滚服时，在另一终端用 `bin/landlord -config configs/landlord-03.yaml` 启动新节点。确认就绪后读取修订号。若当前返回 1，执行以下切换。
+
+```sh
+bin/landlord -config configs/landlord-03.yaml -room-status
+bin/landlord -config configs/landlord-03.yaml -switch-room 1
+```
+
+如果切换结果未知，先用 `-room-status` 核对目标和修订号。两台机器部署时，所有实例的 `nodes_file` 要能解析两个 NodeID 的实际监听地址，两节点使用同一房间号，分别保留自己的日志和进程锁目录。旧节点按[设计](../../docs/DESIGN.md#64-同房间滚服)自动排空。

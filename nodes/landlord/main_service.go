@@ -2,32 +2,62 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
+)
+
+const (
+	renewNodeLeaseCommand   runtime.CommandID = 1
+	observeRoomRouteCommand runtime.CommandID = 2
+	roomRoutePollPeriod                       = time.Second
 )
 
 type mainService struct {
 	node           cluster.NodeID
+	roomID         string
 	settlementNode cluster.NodeID
 	journal        landlordJournal
-	pending        []*landlordOperation
+	process        *gamenode.Process
+	stop           context.CancelCauseFunc
+	leaseDeadline  time.Time
+	directoryID    runtime.ServiceID
 }
 
 var _ gsr.Service = (*mainService)(nil)
 
 func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext) error {
-	id, err := self.CreateService(ctx, newLandlordService(service.journal, service.settlementNode))
+	deadline, err := service.process.Register(self, service.node, callTimeout)
+	if err != nil {
+		return fmt.Errorf("登记斗地主实例: %w", err)
+	}
+	service.leaseDeadline = deadline
+	wait, cancel := context.WithTimeout(ctx, callTimeout)
+	pending, err := service.journal.load(wait)
+	cancel()
+	if err != nil {
+		return err
+	}
+	directory := newLandlordService(service.journal, service.settlementNode)
+	directory.leaseOwner, directory.leaseDeadline, directory.instance = self.Self(), deadline, service.process.Instance()
+	directory.node, directory.roomID = service.node, service.roomID
+	id, err := self.CreateService(ctx, directory)
 	if err != nil {
 		return err
 	}
 	if err := self.Node().RegisterService(landlordName, id); err != nil {
 		return err
 	}
-	for _, result := range service.pending {
-		if _, err := self.CreateService(ctx, newAttackService("", service.journal, result, service.settlementNode)); err != nil {
+	service.directoryID = id
+	for _, result := range pending {
+		job := newAttackService("", service.journal, result, service.settlementNode)
+		job.leaseDeadline = deadline
+		if _, err := self.CreateService(ctx, job); err != nil {
 			return err
 		}
 	}
@@ -37,12 +67,79 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 	if _, err := fmt.Printf("%s 就绪：Cluster=%s（随机房，3 人一桌）\n", service.node, self.Node().ClusterListenAddress()); err != nil {
 		return err
 	}
-	self.Exit()
-	return nil
+	if service.roomID != "" {
+		if _, err := self.After(roomRoutePollPeriod, observeRoomRouteCommand); err != nil {
+			return err
+		}
+	}
+	return service.scheduleRenewal(self)
 }
 
-func (service *mainService) Handle(_ gsr.CommandContext, _ runtime.CommandID, _ ...any) (any, error) {
-	return nil, runtime.ErrUnknownCommand
+func (service *mainService) Handle(self gsr.CommandContext, command runtime.CommandID, _ ...any) (any, error) {
+	if self.Source() != 0 {
+		return nil, runtime.ErrUnknownCommand
+	}
+	var err error
+	switch command {
+	case renewNodeLeaseCommand:
+		err = service.renewLease(self)
+	case observeRoomRouteCommand:
+		err = service.observeRoomRoute(self)
+	default:
+		return nil, runtime.ErrUnknownCommand
+	}
+	if err != nil {
+		service.stop(err)
+		self.Exit()
+	}
+	return nil, err
+}
+
+func (service *mainService) observeRoomRoute(self gsr.CommandContext) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*callTimeout)
+	value, err := self.Call(ctx, service.directoryID, refreshRoomRouteCommand)
+	cancel()
+	if err != nil {
+		_ = self.Logger().Error("斗地主房间状态未确认", "error", err.Error())
+	}
+	if value == true {
+		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+		pending, err := service.journal.client.HLen(ctx, service.journal.key).Result()
+		cancel()
+		if err != nil {
+			_ = self.Logger().Error("斗地主待结算数量未确认", "error", err.Error())
+		} else if pending == 0 {
+			_ = self.Logger().Info("斗地主房间已排空", "room_id", service.roomID)
+			service.stop(nil)
+			self.Exit()
+			return nil
+		}
+	}
+	_, err = self.After(roomRoutePollPeriod, observeRoomRouteCommand)
+	return err
+}
+
+func (service *mainService) renewLease(self gsr.ServiceContext) error {
+	deadline, err := service.process.Renew(self, service.node, callTimeout, service.leaseDeadline)
+	if errors.Is(err, gamenode.ErrExpired) {
+		return errLandlordLeaseExpired
+	}
+	if err != nil {
+		_ = self.Logger().Error("斗地主续约未确认，沿用原截止时间", "error", err.Error())
+		return service.scheduleRenewal(self)
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), service.leaseDeadline)
+	defer cancel()
+	if _, err := self.Call(ctx, service.directoryID, updateNodeLeaseCommand, deadline); err != nil {
+		return fmt.Errorf("斗地主目录未确认续约: %w", err)
+	}
+	service.leaseDeadline = deadline
+	return service.scheduleRenewal(self)
+}
+
+func (service *mainService) scheduleRenewal(self gsr.ServiceContext) error {
+	_, err := self.After(gamenode.RenewalDelay(service.leaseDeadline), renewNodeLeaseCommand)
+	return err
 }
 
 func (service *mainService) OnStop(context.Context) error {
