@@ -180,16 +180,16 @@ func TestDhmjReentersAfterSeatExpires(t *testing.T) {
 		Identity: func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} },
 		Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, cmd runtime.CommandID, args ...any) (any, error) {
 			switch {
-			case node == dhmjNode && service == dhmjrpc.ServiceName && cmd == dhmjrpc.ResolveCommand:
+			case node == "dhmj" && service == dhmjrpc.ServiceName && cmd == dhmjrpc.ResolveCommand:
 				resolved++
 				if resolved == 1 {
 					return map[string]any{"table_id": "old", "service_name": "old-table", "membership": "old-seat"}, nil
 				}
 				return map[string]any{"table_id": "new", "service_name": "new-table", "membership": "new-seat"}, nil
-			case node == dhmjNode && service == "old-table" && cmd == dhmjattack.TableJoinGameCommand && len(args) == 7 && args[4] == "old-seat":
+			case node == "dhmj" && service == "old-table" && cmd == dhmjattack.TableJoinGameCommand && len(args) == 7 && args[4] == "old-seat":
 				joined++
 				return nil, runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.seat_expired", "原座已经回收")
-			case node == dhmjNode && service == "new-table" && cmd == dhmjattack.TableJoinGameCommand && len(args) == 7 && args[4] == "new-seat":
+			case node == "dhmj" && service == "new-table" && cmd == dhmjattack.TableJoinGameCommand && len(args) == 7 && args[4] == "new-seat":
 				joined++
 				return map[string]any{"table_id": "new", "phase": "waiting", "seat": int64(0), "players": []any{
 					map[string]any{"user_id": uint64(7), "seat": int64(0)},

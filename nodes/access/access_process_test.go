@@ -184,7 +184,7 @@ func runAccessClientsLiveMySQL(t *testing.T, playerCount, accessCount int, game 
 	runAccessProcessFixture(t, playerCount, accessCount, game, outage, false)
 }
 
-func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game string, outage dhmjOutageMode, rollingLandlord bool) {
+func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game string, outage dhmjOutageMode, rolling bool) {
 	t.Helper()
 	if os.Getenv("GSRDEMO_ACCESS_PROCESSES") != "1" {
 		t.Skip("build all nodes/typeclient and set GSRDEMO_ACCESS_PROCESSES=1 for dedicated local databases")
@@ -273,9 +273,10 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 	directory := t.TempDir()
 	routes := make(map[string]string)
 	nodeNames := []string{"login", "online", "settlement", game, "access-01"}
-	if rollingLandlord {
-		nodeNames = []string{"login", "online", "settlement", "landlord-old", "landlord-new", "access-01"}
+	if rolling {
+		nodeNames = []string{"login", "online", "settlement", game + "-old", game + "-new", "access-01"}
 	}
+	rollingLandlord := rolling && game == "landlord"
 	if outage == dhmjOutageRejoin || outage == dhmjOutageRestart {
 		nodeNames = append(nodeNames, "mole")
 	}
@@ -313,8 +314,8 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 		if strings.HasPrefix(node, "access-") {
 			role = "access"
 		}
-		if strings.HasPrefix(node, "landlord-") {
-			role = "landlord"
+		if rolling && strings.HasPrefix(node, game+"-") {
+			role = game
 		}
 		if node == "access-02" {
 			gate = gateAddresses[1]
@@ -332,14 +333,14 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 		if node == "settlement" {
 			body += "mysql_dsn: " + strconv.Quote(settlementDSN) + "\n"
 		}
-		if node == "mole" || role == "landlord" || node == "dhmj" {
+		if role == "mole" || role == "landlord" || role == "dhmj" {
 			key := accessRedisKey
-			if node != game && !rollingLandlord {
+			if node != game && !rolling {
 				key += ":" + node
 			}
 			body += "redis_url: redis://" + redisAddress + "/0\nredis_key: " + key + "\n"
 		}
-		if rollingLandlord && role == "landlord" {
+		if rolling && role == game {
 			body += "room_id: \"1001\"\n"
 		}
 		if role == "access" {
@@ -376,6 +377,10 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 	}
 	if rollingLandlord {
 		verifyLandlordRollingRoom(t, ctx, gateAddresses, players, settlementDB, &operationIDs, processes, redisAddress, roomAdminAddress)
+		return
+	}
+	if rolling && game == "dhmj" {
+		verifyDhmjRollingRoom(t, ctx, gateAddresses, players, settlementDB, &operationIDs, processes, redisAddress)
 		return
 	}
 	if outage != dhmjOutageNone {

@@ -11,13 +11,15 @@ import (
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 )
 
-const dhmjNode = "dhmj"
+const dhmjGame = "dhmj"
 
 // comDhmj 属于当前 Agent，保留目录返回的牌桌地址。
 type comDhmj struct {
 	deps         componentDependencies
 	tableID      table.ID
 	tableService cluster.ServiceName
+	tableNode    cluster.NodeID
+	roomID       string
 	seat         int64
 }
 
@@ -27,12 +29,12 @@ func newComDhmj(deps componentDependencies) *comDhmj {
 	return &comDhmj{deps: deps}
 }
 
-func (*comDhmj) Name() string { return dhmjNode }
+func (*comDhmj) Name() string { return dhmjGame }
 
 func (game *comDhmj) Entered() bool { return game.tableID != "" }
 
 func (game *comDhmj) ClearTableRoute() {
-	game.tableID, game.tableService, game.seat = "", "", 0
+	game.tableID, game.tableService, game.tableNode, game.roomID, game.seat = "", "", "", "", 0
 }
 
 func (game *comDhmj) ProtocolHandlers() map[uint32]any {
@@ -156,12 +158,12 @@ func (game *comDhmj) handleSettlementPush(_ gsr.CommandContext, login string, pa
 func (game *comDhmj) EnterTable(self gsr.CommandContext, entry gameEntry) (*demopb.TableSnapshot, error) {
 	identity := game.deps.Identity()
 	route, value, err := joinNamedTable(self, game.deps, identity, tableEntryRPC{
-		node: dhmjNode, directory: dhmjrpc.ServiceName,
+		node: entry.node, directory: dhmjrpc.ServiceName,
 		resolve: dhmjrpc.ResolveCommand, resume: dhmjrpc.ResumeCommand, discard: dhmjrpc.DiscardCommand, join: dhmjattack.TableJoinGameCommand,
 		retryCode: "dhmj.seat_expired",
 	}, entry)
 	if route.id != "" {
-		game.tableID, game.tableService = route.id, route.service
+		game.tableID, game.tableService, game.tableNode, game.roomID = route.id, route.service, entry.node, entry.roomID
 	}
 	if err != nil {
 		return nil, err
@@ -174,6 +176,7 @@ func (game *comDhmj) EnterTable(self gsr.CommandContext, entry gameEntry) (*demo
 		return nil, errInvalidBackendReply
 	}
 	game.seat = snapshot.Seat
+	snapshot.RoomId = game.roomID
 	return snapshot, nil
 }
 
@@ -222,6 +225,7 @@ func (game *comDhmj) TableSnapshot(self gsr.CommandContext) (*demopb.TableSnapsh
 	if err != nil || table.ID(snapshot.TableId) != game.tableID || snapshot.Seat != game.seat {
 		return nil, errInvalidBackendReply
 	}
+	snapshot.RoomId = game.roomID
 	return snapshot, nil
 }
 
@@ -242,17 +246,16 @@ func (game *comDhmj) callTable(self gsr.CommandContext, cmd runtime.CommandID, a
 	if !game.Entered() {
 		return nil, errEnterRequired
 	}
-	return game.deps.Call(self, dhmjNode, game.tableService, cmd, append([]any{identity.UserID, identity.LoginID}, args...)...)
+	return game.deps.Call(self, game.tableNode, game.tableService, cmd, append([]any{identity.UserID, identity.LoginID}, args...)...)
 }
 
 func (game *comDhmj) Disconnect(self gsr.ServiceContext) error {
+	defer game.ClearTableRoute()
 	if !game.Entered() {
 		return nil
 	}
-	service := game.tableService
-	game.ClearTableRoute()
 	identity := game.deps.Identity()
-	_, err := game.deps.Call(self, dhmjNode, service, dhmjattack.TableLeaveCommand, identity.UserID, identity.LoginID)
+	_, err := game.deps.Call(self, game.tableNode, game.tableService, dhmjattack.TableLeaveCommand, identity.UserID, identity.LoginID)
 	return err
 }
 

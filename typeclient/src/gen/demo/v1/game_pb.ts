@@ -1106,7 +1106,7 @@ export type EnterTableRequest = Message<"demo.v1.EnterTableRequest"> & {
   resumeOnly: boolean;
 
   /**
-   * 斗地主房间号。恢复时由服务端从原占用取得。
+   * 斗地主或定海麻将的房间号。恢复时由服务端从原占用取得。
    *
    * @generated from field: string room_id = 3;
    */

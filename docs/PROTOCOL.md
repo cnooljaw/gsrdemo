@@ -53,7 +53,7 @@
 
 登录回包有 `resume_game` 时，客户端优先恢复该游戏。普通入桌发现同一游戏仍有占用时，只恢复原桌；占用属于另一游戏时，返回 `resume_game`。旧游戏占用失效后，一次普通 `EnterTable` 即可在同一连接进入新游戏。若恢复时游戏节点报告占用已变更，Access 向 Online 核对当前占用后再返回业务结果。超时和通信故障仍走通用错误处理。
 
-`room_id` 用于斗地主新入桌选房。现有固定节点演示可省略。恢复时沿用原占用的房间与节点，传入另一个房间号也先恢复原桌。入桌和快照回包中的 `TableSnapshot.room_id` 是实际所在房间，固定节点演示未选房时为空。
+`room_id` 用于斗地主和定海麻将新入桌选房。固定节点演示可省略。恢复时沿用原占用的房间与节点，传入另一个房间号也先恢复原桌。入桌和快照回包中的 `TableSnapshot.room_id` 是实际所在房间，固定节点演示未选房时为空。
 
 地鼠确认成员已移除且占用已释放后回应离桌成功。斗地主和麻将的局中离桌只撤销当前连接的操作权，牌局继续托管；原占用按游戏本身的回收规则释放。Leave 未确认时可按原路由重试。
 
@@ -247,7 +247,7 @@ Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice
 
 Bind 超时可能已经生效，access 不自动重发，只尝试清理候选 LoginID 并关闭连接；Lookup 只给当时快照，不证明远端从未执行。位置命中不保证连接仍然存活；旧连接清理不会删除新绑定，Online 重启后需要显式登录重建。
 
-占用 map 含 `game/game_node/claim_id string`。绑定进程实例时另有 `instance_id string`，按房间申请时还有 `room_id string`。滚服只改变后续房间分配，现有占用保留申请时的实际 `game_node` 和 `instance_id`。Access 收到斗地主选房请求时使用 `ClaimRoomGameCommand`。其他固定节点演示入口使用 `ClaimGameCommand`。
+占用 map 含 `game/game_node/claim_id string`。绑定进程实例时另有 `instance_id string`，按房间申请时还有 `room_id string`。滚服只改变后续房间分配，现有占用保留申请时的实际 `game_node` 和 `instance_id`。Access 收到选房请求时使用 `ClaimRoomGameCommand`，固定节点演示入口使用 `ClaimGameCommand`。
 
 读取或申请时会回收已失效实例的旧占用。普通申请目标已登记但暂无有效租约时，返回 `online.game_node_unavailable`。Access 为每次新占用生成新的 ID。`online.stale_login` 表示登录已失效。占用申请超时或回包异常时，Access 尚未转发入桌，只用本次生成的 ID 尝试一次条件释放，再返回原错误。按房间申请时，Access 先确认候选占用及其实际节点，再释放。
 
@@ -471,7 +471,7 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 ### 2.10 dhmj：定海麻将凑桌与准备
 
-[comDhmj](../nodes/access/comdhmj.go) 当前通过固定节点 `dhmj` 的目录获取桌号、服务名和入座凭据，再按服务名直呼本桌。配置 `room_id` 的实例沿用同一套目录与牌桌命令，入座时以 Online 占用中的实际节点、房间和进程实例核对身份。客户端通过桌号识别同桌场景。命令定义见[目录契约](../common/rpc/dhmj/commands.gen.go)和[牌桌契约](../common/rpc/dhmjattack/commands.gen.go)。
+[comDhmj](../nodes/access/comdhmj.go) 从账号占用取得实际 NodeID，向该节点的 `dhmj` 目录获取桌号、服务名和入座凭据，再直呼本桌。入座时核对 Online 占用的节点、房间和进程实例。客户端通过桌号识别同桌场景。命令定义见[目录契约](../common/rpc/dhmj/commands.gen.go)和[牌桌契约](../common/rpc/dhmjattack/commands.gen.go)。
 
 | Service | Command 常量 | CommandID | 顺序参数 | 成功结果 |
 | --- | --- | ---: | --- | --- |

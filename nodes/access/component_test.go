@@ -132,12 +132,13 @@ func TestLandlordEnterDiscardsMissingTableByID(t *testing.T) {
 func TestLeaveRetainsRouteUntilConfirmed(t *testing.T) {
 	for _, test := range []struct {
 		game    string
+		node    cluster.NodeID
 		service cluster.ServiceName
 		command runtime.CommandID
 	}{
-		{"mole", moleentry.ServiceName, moleentry.MoleLeaveGameCommand},
-		{"landlord", "old-table-service", landlordattack.TableLeaveCommand},
-		{"dhmj", "old-table-service", dhmjattack.TableLeaveCommand},
+		{"mole", "mole", moleentry.ServiceName, moleentry.MoleLeaveGameCommand},
+		{"landlord", "landlord-old", "old-table-service", landlordattack.TableLeaveCommand},
+		{"dhmj", "dhmj-old", "old-table-service", dhmjattack.TableLeaveCommand},
 	} {
 		t.Run(test.game, func(t *testing.T) {
 			var callErr error
@@ -146,7 +147,7 @@ func TestLeaveRetainsRouteUntilConfirmed(t *testing.T) {
 			deps := componentDependencies{
 				Identity: agent.session.snapshot,
 				Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, cmd runtime.CommandID, args ...any) (any, error) {
-					if string(node) != test.game || service != test.service || cmd != test.command ||
+					if node != test.node || service != test.service || cmd != test.command ||
 						len(args) < 2 || args[0] != uint64(7) || args[1] != "current" ||
 						(test.game == "mole" && (len(args) != 3 || args[2] != "claim")) {
 						t.Fatalf("离桌未使用原路由和当前登录：%s/%s/%d %v", node, service, cmd, args)
@@ -158,9 +159,9 @@ func TestLeaveRetainsRouteUntilConfirmed(t *testing.T) {
 			mole := newComMole(deps)
 			mole.tableID, mole.claimID = "old-table", "claim"
 			landlord := newComLandlord(deps)
-			landlord.tableID, landlord.tableService, landlord.tableNode = "old-table", "old-table-service", "landlord"
+			landlord.tableID, landlord.tableService, landlord.tableNode = "old-table", "old-table-service", test.node
 			dhmj := newComDhmj(deps)
-			dhmj.tableID, dhmj.tableService = "old-table", "old-table-service"
+			dhmj.tableID, dhmj.tableService, dhmj.tableNode = "old-table", "old-table-service", test.node
 			game := map[string]gameComponent{"mole": mole, "landlord": landlord, "dhmj": dhmj}[test.game]
 			agent.games = []gameComponent{game}
 			handlers := agent.protocolHandlers()

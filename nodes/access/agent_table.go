@@ -27,13 +27,17 @@ type gameEntry struct {
 	resumeOnly bool
 }
 
+func supportsRoomAdmission(game string) bool {
+	return game == "landlord" || game == dhmjGame
+}
+
 func (agent *agent) onEnterTable(self gsr.CommandContext, reply protocol.Context, request *demopb.EnterTableRequest) error {
 	game, err := agent.gameForEntry(request.Game)
 	if err != nil {
 		return err
 	}
 	roomID := request.GetRoomId()
-	if roomID != "" && game.Name() != "landlord" {
+	if roomID != "" && !supportsRoomAdmission(game.Name()) {
 		return errTableGameUnavailable
 	}
 	entry, err := agent.claimEntry(self, game.Name(), roomID, request.GetResumeOnly())
@@ -120,7 +124,7 @@ func (agent *agent) claimEntry(self gsr.ServiceContext, game, roomID string, res
 	node, _ := claim["game_node"].(string)
 	id, _ := claim["claim_id"].(string)
 	room, _ := claim["room_id"].(string)
-	roomRouted := name == "landlord" && room != ""
+	roomRouted := room != "" && supportsRoomAdmission(name)
 	if name == "" || node == "" || id == "" || (!roomRouted && node != name) ||
 		(id == candidate && (name != game || room != roomID)) {
 		if candidate != "" {

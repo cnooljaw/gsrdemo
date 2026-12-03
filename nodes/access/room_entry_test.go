@@ -9,6 +9,8 @@ import (
 	"github.com/cnooljaw/gsr/cluster"
 	commonv1 "github.com/cnooljaw/gsr/protocol/gen/go/gsr/common/v1"
 	"github.com/cnooljaw/gsr/runtime"
+	dhmjrpc "github.com/cnooljaw/gsrdemo/common/rpc/dhmj"
+	"github.com/cnooljaw/gsrdemo/common/rpc/dhmjattack"
 	landlordrpc "github.com/cnooljaw/gsrdemo/common/rpc/landlord"
 	"github.com/cnooljaw/gsrdemo/common/rpc/landlordattack"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
@@ -16,9 +18,40 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// TestAccessLandlordRoomKeepsActualNode 保护房间切换后新玩家走新节点，原玩家重登和桌内操作继续走原节点。
-func TestAccessLandlordRoomKeepsActualNode(t *testing.T) {
-	const room, oldNode, newNode = "1001", "landlord-01", "landlord-02"
+type roomEntryFixture struct {
+	game                         string
+	directory                    cluster.ServiceName
+	resolve, resume              runtime.CommandID
+	join, snapshot, ready, leave runtime.CommandID
+	component                    func(componentDependencies) gameComponent
+}
+
+// TestAccessRoomKeepsActualNode 保护房间切换后新玩家走新节点，原玩家重登和桌内操作继续走原节点。
+func TestAccessRoomKeepsActualNode(t *testing.T) {
+	for _, fixture := range []roomEntryFixture{
+		{
+			game: "landlord", directory: landlordrpc.ServiceName,
+			resolve: landlordrpc.ResolveCommand, resume: landlordrpc.ResumeCommand,
+			join: landlordattack.TableJoinGameCommand, snapshot: landlordattack.TableSnapshotCommand,
+			ready: landlordattack.TableReadyCommand, leave: landlordattack.TableLeaveCommand,
+			component: func(deps componentDependencies) gameComponent { return newComLandlord(deps) },
+		},
+		{
+			game: "dhmj", directory: dhmjrpc.ServiceName,
+			resolve: dhmjrpc.ResolveCommand, resume: dhmjrpc.ResumeCommand,
+			join: dhmjattack.TableJoinGameCommand, snapshot: dhmjattack.TableSnapshotCommand,
+			ready: dhmjattack.TableReadyCommand, leave: dhmjattack.TableLeaveCommand,
+			component: func(deps componentDependencies) gameComponent { return newComDhmj(deps) },
+		},
+	} {
+		t.Run(fixture.game, func(t *testing.T) { verifyRoomEntryRouting(t, fixture) })
+	}
+}
+
+func verifyRoomEntryRouting(t *testing.T, fixture roomEntryFixture) {
+	t.Helper()
+	const room = "1001"
+	oldNode, newNode := fixture.game+"-old", fixture.game+"-new"
 	admission := oldNode
 	claims := map[uint64]map[string]any{}
 	newAgent := func(uid uint64, login string) *agent {
@@ -27,11 +60,11 @@ func TestAccessLandlordRoomKeepsActualNode(t *testing.T) {
 			if node == "online" && name == onlinerpc.ServiceName {
 				switch command {
 				case onlinerpc.ClaimRoomGameCommand:
-					if len(args) != 5 || args[0] != uid || args[1] != login || args[2] != "landlord" {
+					if len(args) != 5 || args[0] != uid || args[1] != login || args[2] != fixture.game {
 						t.Fatalf("申请房间参数: %v", args)
 					}
 					if claims[uid] == nil {
-						claims[uid] = map[string]any{"game": "landlord", "game_node": admission, "room_id": args[3], "claim_id": args[4]}
+						claims[uid] = map[string]any{"game": fixture.game, "game_node": admission, "room_id": args[3], "claim_id": args[4]}
 					}
 					return claims[uid], nil
 				case onlinerpc.GetGameCommand:
@@ -41,23 +74,29 @@ func TestAccessLandlordRoomKeepsActualNode(t *testing.T) {
 			if string(node) != claims[uid]["game_node"] {
 				t.Fatalf("调用未走占用记录中的节点: %s / %s / %d", node, name, command)
 			}
-			if name == landlordrpc.ServiceName {
-				if login == "login-after-switch" && command != landlordrpc.ResumeCommand {
-					t.Fatalf("重登选了新桌: %d", command)
+			if name == fixture.directory {
+				want := fixture.resolve
+				if login == "login-after-switch" {
+					want = fixture.resume
+				}
+				if command != want {
+					t.Fatalf("入桌目录命令不符: %d，期望 %d", command, want)
 				}
 				return map[string]any{"table_id": string(node), "service_name": "room-service", "membership": "seat"}, nil
 			}
 			switch command {
-			case landlordattack.TableJoinGameCommand, landlordattack.TableSnapshotCommand:
-				return map[string]any{"table_id": string(node)}, nil
-			case landlordattack.TableReadyCommand, landlordattack.TableLeaveCommand:
+			case fixture.join, fixture.snapshot:
+				return map[string]any{"table_id": string(node), "phase": "waiting", "seat": int64(0), "players": []any{
+					map[string]any{"user_id": uid, "seat": int64(0), "ready": false},
+				}}, nil
+			case fixture.ready, fixture.leave:
 				return true, nil
 			default:
 				t.Fatalf("意外调用: %s/%s/%d", node, name, command)
 				return nil, nil
 			}
 		}
-		candidate.games = []gameComponent{newComLandlord(componentDependencies{Identity: candidate.session.snapshot, Call: candidate.call})}
+		candidate.games = []gameComponent{fixture.component(componentDependencies{Identity: candidate.session.snapshot, Call: candidate.call})}
 		return candidate
 	}
 	enter := func(agent *agent, request *demopb.EnterTableRequest, want string) {
@@ -70,12 +109,12 @@ func TestAccessLandlordRoomKeepsActualNode(t *testing.T) {
 		}
 	}
 	first := newAgent(1, "login-before-switch")
-	enter(first, &demopb.EnterTableRequest{Game: "landlord", RoomId: room}, oldNode)
+	enter(first, &demopb.EnterTableRequest{Game: fixture.game, RoomId: room}, oldNode)
 	admission = newNode
 	resumed := newAgent(1, "login-after-switch")
-	enter(resumed, &demopb.EnterTableRequest{Game: "landlord", ResumeOnly: true}, oldNode)
-	enter(resumed, &demopb.EnterTableRequest{Game: "landlord", RoomId: "2002"}, oldNode)
-	enter(newAgent(2, "new-player"), &demopb.EnterTableRequest{Game: "landlord", RoomId: room}, newNode)
+	enter(resumed, &demopb.EnterTableRequest{Game: fixture.game, ResumeOnly: true}, oldNode)
+	enter(resumed, &demopb.EnterTableRequest{Game: fixture.game, RoomId: "2002"}, oldNode)
+	enter(newAgent(2, "new-player"), &demopb.EnterTableRequest{Game: fixture.game, RoomId: room}, newNode)
 	if reply, err := requestWithHandlers(t, resumed.protocolHandlers(), demopb.MsgId_C2S_READY_TABLE, &demopb.ReadyTableRequest{}); err != nil ||
 		reply.GetMsgId() != uint32(demopb.MsgId_S2C_ACTION_ACK) {
 		t.Fatalf("准备失败: %v %v", reply, err)
