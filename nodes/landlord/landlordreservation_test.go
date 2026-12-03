@@ -17,6 +17,37 @@ var _ gsr.CommandContext = (*remoteReservationContext)(nil)
 
 func (*remoteReservationContext) Source() runtime.ServiceID { return 0 }
 
+type closedTableContext struct{ tableCleanupContext }
+
+func (*closedTableContext) Send(runtime.ServiceID, runtime.CommandID, ...any) error {
+	return runtime.ErrServiceClosed
+}
+
+// TestRoomDrainRequiresTableCleanupBeforeExit 保护只有明确清理完成的桌退出后才可确认排空，异常退出显示状态未确认。
+func TestRoomDrainRequiresTableCleanupBeforeExit(t *testing.T) {
+	self := &closedTableContext{}
+	for _, test := range []struct {
+		stage    tableDrainStage
+		revision uint64
+		mode     string
+	}{
+		{tableCleared, 7, "draining"},
+		{tableSettling, 0, "unavailable"},
+	} {
+		directory := newLandlordService(landlordJournal{}, "settlement")
+		directory.roomID, directory.roomMode, directory.drainRevision, directory.leaseOwner = "1001", roomDraining, 7, self.Source()
+		directory.liveTables = map[table.ID]liveLandlordTable{"table": {address: 2, stage: test.stage}}
+		revision, err := directory.handleRefreshRoomRoute(self)
+		if err != nil || revision != test.revision {
+			t.Fatalf("牌桌退出状态 %d 得到错误修订号: %d %v", test.stage, revision, err)
+		}
+		status, err := directory.handleGetRoomStatus(self, "1001")
+		if err != nil || status["mode"] != test.mode {
+			t.Fatalf("牌桌退出状态 %d 显示错误: %v %v", test.stage, status, err)
+		}
+	}
+}
+
 // TestReservationReconcileRejectsInvalidSourceOrRoster 保护零来源和重复成员快照不能驱动目录回收。
 func TestReservationReconcileRejectsInvalidSourceOrRoster(t *testing.T) {
 	service := newLandlordService(landlordJournal{}, "settlement")

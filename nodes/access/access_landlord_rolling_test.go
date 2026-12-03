@@ -188,6 +188,12 @@ func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string
 		t.Fatal("旧节点未保存原结算请求")
 	}
 	waitStatus(old, "draining", 0, 1)
+	var awaiting struct {
+		Rollout map[string]any `json:"rollout"`
+	}
+	if err := json.Unmarshal(request(roomPath, ""), &awaiting); err != nil || awaiting.Rollout["drained_at_ms"] != nil {
+		t.Fatalf("待结算时提前确认了排空: %v %v", awaiting, err)
+	}
 	conn, err := net.DialTimeout("tcp", old.address, time.Second)
 	if err != nil {
 		t.Fatalf("旧节点在待结算时退出: %v", err)
@@ -203,9 +209,13 @@ func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string
 			Status map[string]any `json:"status"`
 		} `json:"nodes"`
 	}
-	if err := json.Unmarshal(request(roomPath, ""), &report); err != nil || len(report.Nodes) != 2 ||
-		report.Nodes[0].Node != "landlord-old" || report.Nodes[0].Status != nil || report.Rollout["drained_at_ms"] != nil {
-		t.Fatalf("控制台应将未上报完成的旧节点显示为状态未确认: %v %v", report, err)
+	err = json.Unmarshal(request(roomPath, ""), &report)
+	drainedAt, _ := report.Rollout["drained_at_ms"].(float64)
+	switchedAt, _ := report.Rollout["switched_at_ms"].(float64)
+	if err != nil || len(report.Nodes) != 2 || report.Nodes[0].Node != "landlord-old" || report.Nodes[0].Status != nil ||
+		report.Rollout["revision"] != float64(2) || report.Rollout["previous_instance_id"] != oldInstance ||
+		switchedAt <= 0 || drainedAt < switchedAt {
+		t.Fatalf("旧节点退出后，控制台应仍能查到本次排空完成: %v %v", report, err)
 	}
 	if string(accessProcessRedis(t, ctx, redisAddress, "HLEN", key)) != "0" {
 		t.Fatal("旧节点退出时仍有待结算记录")

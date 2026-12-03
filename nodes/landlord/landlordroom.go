@@ -25,6 +25,7 @@ const (
 	tablePlaying
 	tableSettling
 	tableCleaning
+	tableCleared
 	tableDrainStageCount
 )
 
@@ -46,18 +47,20 @@ func (service *landlordService) refreshRoomRoute(self gsr.ServiceContext) error 
 		return err
 	}
 	var target string
+	var revision uint64
 	if value != nil {
 		fields, _ := value.(map[string]any)
 		target, _ = fields["game_node"].(string)
-		if target == "" {
+		revision, _ = fields["revision"].(uint64)
+		if target == "" || revision == 0 {
 			return errLandlordInput
 		}
 	}
-	service.observeRoomNode(target)
+	service.observeRoomNode(target, revision)
 	return nil
 }
 
-func (service *landlordService) observeRoomNode(target string) {
+func (service *landlordService) observeRoomNode(target string, revision uint64) {
 	if service.roomMode == roomDraining {
 		return
 	}
@@ -65,15 +68,16 @@ func (service *landlordService) observeRoomNode(target string) {
 		service.roomMode = roomServing
 	} else if service.roomMode == roomServing {
 		service.roomMode = roomDraining
+		service.drainRevision = revision
 	}
 }
 
-func (service *landlordService) handleRefreshRoomRoute(self gsr.CommandContext) (bool, error) {
+func (service *landlordService) handleRefreshRoomRoute(self gsr.CommandContext) (uint64, error) {
 	if self.Source() == 0 || self.Source() != service.leaseOwner {
-		return false, runtime.ErrUnknownCommand
+		return 0, runtime.ErrUnknownCommand
 	}
 	if err := service.refreshRoomRoute(self); err != nil {
-		return false, err
+		return 0, err
 	}
 	// 目录路由可能先于 Online 占用移除，仍在释放占用的牌桌必须留在排空范围内。
 	for id, table := range service.liveTables {
@@ -82,11 +86,18 @@ func (service *landlordService) handleRefreshRoomRoute(self gsr.CommandContext) 
 		}
 		err := self.Send(table.address, tableTickCommand)
 		if errors.Is(err, runtime.ErrServiceClosed) || errors.Is(err, runtime.ErrServiceNotFound) {
+			if table.stage != tableCleared {
+				service.drainUnverified = true
+				_ = self.Logger().Error("斗地主牌桌退出前未确认已清理", "table_id", string(id))
+			}
 			service.tables.Discard(id)
 			delete(service.liveTables, id)
 		}
 	}
-	return service.roomMode == roomDraining && len(service.liveTables) == 0, nil
+	if service.roomMode != roomDraining || len(service.liveTables) != 0 || service.drainUnverified {
+		return 0, nil
+	}
+	return service.drainRevision, nil
 }
 
 func (service *landlordService) handleCheckRoomTarget(self gsr.CommandContext, roomID string) (string, error) {
@@ -110,15 +121,19 @@ func (service *landlordService) handleGetRoomStatus(_ gsr.CommandContext, roomID
 		return nil, errLandlordRoomUnavailable
 	}
 	modes := [...]string{roomStandby: "standby", roomServing: "serving", roomDraining: "draining"}
+	mode := modes[service.roomMode]
+	if service.roomMode == roomDraining && (service.drainUnverified || service.drainRevision == 0) {
+		mode = "unavailable"
+	}
 	var counts [tableDrainStageCount]uint64
 	for _, table := range service.liveTables {
 		counts[table.stage]++
 	}
 	return map[string]any{
 		"game": landlordName, "room_id": service.roomID, "game_node": string(service.node),
-		"instance_id": service.instance, "mode": modes[service.roomMode], "lease_deadline_ms": service.leaseDeadline.UnixMilli(),
+		"instance_id": service.instance, "mode": mode, "lease_deadline_ms": service.leaseDeadline.UnixMilli(),
 		"waiting_tables": counts[tableWaiting], "playing_tables": counts[tablePlaying],
-		"settling_tables": counts[tableSettling], "cleaning_tables": counts[tableCleaning],
+		"settling_tables": counts[tableSettling], "cleaning_tables": counts[tableCleaning] + counts[tableCleared],
 	}, nil
 }
 

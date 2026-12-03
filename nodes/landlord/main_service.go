@@ -10,6 +10,7 @@ import (
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
 	"github.com/cnooljaw/gsrdemo/common/gamenode"
+	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 )
 
 const (
@@ -102,14 +103,11 @@ func (service *mainService) observeRoomRoute(self gsr.CommandContext) error {
 	if err != nil {
 		_ = self.Logger().Error("斗地主房间状态未确认", "error", err.Error())
 	}
-	if value == true {
-		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-		pending, err := service.journal.client.HLen(ctx, service.journal.key).Result()
-		cancel()
+	if revision, _ := value.(uint64); revision > 0 {
+		done, err := service.finishRoomDrain(self, revision)
 		if err != nil {
-			_ = self.Logger().Error("斗地主待结算数量未确认", "error", err.Error())
-		} else if pending == 0 {
-			_ = self.Logger().Info("斗地主房间已排空", "room_id", service.roomID)
+			_ = self.Logger().Error("斗地主排空未确认", "room_id", service.roomID, "error", err.Error())
+		} else if done {
 			service.stop(nil)
 			self.Exit()
 			return nil
@@ -117,6 +115,34 @@ func (service *mainService) observeRoomRoute(self gsr.CommandContext) error {
 	}
 	_, err = self.After(roomRoutePollPeriod, observeRoomRouteCommand)
 	return err
+}
+
+func (service *mainService) finishRoomDrain(self gsr.ServiceContext, revision uint64) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	pending, err := service.journal.client.HLen(ctx, service.journal.key).Result()
+	cancel()
+	if err != nil || pending != 0 {
+		return false, err
+	}
+	if !gamenode.BeforeDeadline(time.Now(), service.leaseDeadline) {
+		return false, errLandlordLeaseExpired
+	}
+	value, err := remote(self, "online", onlinerpc.ServiceName, onlinerpc.ConfirmRoomDrainCommand,
+		landlordName, service.roomID, string(service.node), service.process.Instance(), revision)
+	if err != nil {
+		var status *runtime.StatusError
+		if errors.As(err, &status) && (status.Code == "online.room_route_changed" || status.Code == "online.room_drain_source_changed") {
+			_ = self.Logger().Info("旧节点清理结束，房间切换记录已更新", "room_id", service.roomID, "revision", revision)
+			return true, nil
+		}
+		return false, err
+	}
+	confirmed, _ := value.(int64)
+	if confirmed <= 0 {
+		return false, errLandlordInput
+	}
+	_ = self.Logger().Info("斗地主房间已确认排空", "room_id", service.roomID, "revision", revision, "drained_at_ms", confirmed)
+	return true, nil
 }
 
 func (service *mainService) renewLease(self gsr.ServiceContext) error {

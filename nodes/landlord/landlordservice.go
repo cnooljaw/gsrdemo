@@ -54,17 +54,19 @@ var (
 
 // landlordService 管理入座目录及牌桌注册，真实座位由各桌持有。
 type landlordService struct {
-	tables         gametable.Directory[runtime.ServiceID]
-	journal        landlordJournal
-	settlementNode cluster.NodeID
-	dispatcher     *gsr.Dispatcher
-	leaseOwner     runtime.ServiceID
-	leaseDeadline  time.Time
-	instance       string
-	node           cluster.NodeID
-	roomID         string
-	roomMode       landlordRoomMode
-	liveTables     map[gametable.ID]liveLandlordTable
+	tables          gametable.Directory[runtime.ServiceID]
+	journal         landlordJournal
+	settlementNode  cluster.NodeID
+	dispatcher      *gsr.Dispatcher
+	leaseOwner      runtime.ServiceID
+	leaseDeadline   time.Time
+	instance        string
+	node            cluster.NodeID
+	roomID          string
+	roomMode        landlordRoomMode
+	drainRevision   uint64
+	drainUnverified bool
+	liveTables      map[gametable.ID]liveLandlordTable
 }
 
 var _ gsr.Service = (*landlordService)(nil)
@@ -341,12 +343,16 @@ func (service *landlordService) handleReconcileReservations(self gsr.CommandCont
 		}
 		seen[member.UserID] = true
 	}
+	occupied := service.tables.Reconcile(tableID, members[:], time.Now())
 	if tracked {
+		if stage == tableCleared && occupied {
+			stage = tableWaiting
+		}
 		live.stage = stage
 		service.liveTables[tableID] = live
 	}
 	return reservationReconciliation{
-		occupied: service.tables.Reconcile(tableID, members[:], time.Now()),
+		occupied: occupied,
 		deadline: service.leaseDeadline,
 		draining: service.roomMode == roomDraining,
 	}, nil

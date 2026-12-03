@@ -160,7 +160,7 @@ func (service *attackService) handleTick(self gsr.CommandContext) error {
 	if err != nil {
 		return err
 	}
-	if !occupied && service.game.empty() && !service.settlement.pending() && !service.settlement.cleanupPending {
+	if !occupied && service.readyToExit() {
 		self.Exit()
 		return nil
 	}
@@ -195,6 +195,9 @@ func (service *attackService) reconcileReservations(self gsr.ServiceContext) (bo
 }
 
 func (service *attackService) drainStage() tableDrainStage {
+	if service.readyToExit() {
+		return tableCleared
+	}
 	switch service.game.Phase {
 	case "waiting":
 		return tableWaiting
@@ -206,6 +209,10 @@ func (service *attackService) drainStage() tableDrainStage {
 	default:
 		return tablePlaying
 	}
+}
+
+func (service *attackService) readyToExit() bool {
+	return service.game.empty() && !service.settlement.pending() && !service.settlement.cleanupPending
 }
 
 // releaseDetachedPlayers 在牌局不再需要手牌后回收已离开成员；尚未完成的结算仍保留全部参与者。

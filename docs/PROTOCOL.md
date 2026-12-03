@@ -463,7 +463,7 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 | AttackService → `landlord` | `reconcileReservationsCommand` | 6 | Call | `tableID string, members [3]table.Member, stage tableDrainStage`，空位 UserID=0 | 更新目录的牌桌状态，返回是否仍占位、租约截止时间及排空状态 |
 | MainService → `landlord` | `updateNodeLeaseCommand` | 8 | Call | `deadline time.Time` | 更新续约后的本地截止时间 |
 | AttackService → `landlord` | `readNodeLeaseCommand` | 9 | Call | 无 | 本地租约截止时间 |
-| MainService → `landlord` | `refreshRoomRouteCommand` | 10 | Call | 无 | 旧节点进入排空且所有牌桌已退出时返回 true |
+| MainService → `landlord` | `refreshRoomRouteCommand` | 10 | Call | 无 | 所有牌桌已确认清理并退出时返回本次滚服的修订号 `uint64`，尚不能确认时返回 0 |
 | AttackService → `landlord` | `checkRoundStartCommand` | 11 | Call | `tableID string` | 最后一次 Ready 时核对本节点仍可开新局 |
 | Pulse → 本桌 ServiceID | `tableTickCommand` | 8 | Send | 无 | 推进超时、结算重试及清理。仅接收非零本地来源 |
 
