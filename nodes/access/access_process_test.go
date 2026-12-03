@@ -292,7 +292,7 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 	}
 	gateAddress, redisAddress := gateAddresses[0], freeAccessAddress(t)
 	var roomAdminAddress string
-	if rolling && game != "mole" {
+	if rolling {
 		roomAdminAddress = freeAccessAddress(t)
 	}
 	nodes := "nodes:\n"
@@ -385,7 +385,7 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 		return
 	}
 	if rolling && game == "mole" {
-		verifyMoleRollingRoom(t, ctx, gateAddresses, players, settlementDB, &operationIDs, processes, redisAddress)
+		verifyMoleRollingRoom(t, ctx, gateAddresses, players, settlementDB, &operationIDs, processes, redisAddress, roomAdminAddress)
 		return
 	}
 	if outage != dhmjOutageNone {

@@ -13,6 +13,8 @@ import (
 	"github.com/cnooljaw/gsr/runtime"
 	dhmjrpc "github.com/cnooljaw/gsrdemo/common/rpc/dhmj"
 	landlordrpc "github.com/cnooljaw/gsrdemo/common/rpc/landlord"
+	molerpc "github.com/cnooljaw/gsrdemo/common/rpc/mole"
+	"github.com/cnooljaw/gsrdemo/common/rpc/moleentry"
 )
 
 type roomAdminConfig struct {
@@ -38,6 +40,9 @@ var roomAdminRPCByGame = map[string]roomAdminRPC{
 	},
 	dhmjrpc.ServiceName: {
 		service: dhmjrpc.ServiceName, checkTarget: dhmjrpc.CheckRoomTargetCommand, getStatus: dhmjrpc.GetRoomStatusCommand,
+	},
+	molerpc.ServiceName: {
+		service: moleentry.ServiceName, checkTarget: moleentry.CheckRoomTargetCommand, getStatus: moleentry.GetRoomStatusCommand,
 	},
 }
 

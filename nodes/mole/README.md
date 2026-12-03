@@ -8,6 +8,8 @@
 
 同机重启沿用同一份配置和 `log_directory`。该目录内的 `mole-process.lock` 与 `mole-instance` 用于立即接管，运行和重启期间须保留。[重启与停服](../../docs/DESIGN.md#51-规则与状态归属)
 
-[mole-02](../../configs/mole-02.yaml) 与 [mole-03](../../configs/mole-03.yaml) 共用示例房间 1001。分别用各自配置运行 `-init-accounting` 后再启动。实例各自维护检查点，节点侧支持排空。 [同房滚服](../../docs/DESIGN.md#55-同房滚服)
-
 [地鼠设计](../../docs/DESIGN.md#5-地鼠即时玩法与后台入账) · [运行方式](../../README.md#运行-demo)
+
+## 同房滚服
+
+[mole-02](../../configs/mole-02.yaml) 与 [mole-03](../../configs/mole-03.yaml) 共用示例房间 1001。首次运行时分别用各自配置执行 `-init-accounting`，再去掉该参数启动，例如 `bin/mole -config configs/mole-02.yaml`。启动后在控制台选择「打地鼠 1001」，预检目标节点并确认切换。 [滚服控制台](../online/README.md#滚服控制台)

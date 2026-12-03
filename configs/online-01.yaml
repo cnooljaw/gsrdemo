@@ -13,3 +13,6 @@ room_admin:
     - game: dhmj
       room_id: "1001"
       nodes: [dhmj-02, dhmj-03]
+    - game: mole
+      room_id: "1001"
+      nodes: [mole-02, mole-03]

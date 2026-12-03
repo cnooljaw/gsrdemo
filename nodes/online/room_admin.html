@@ -335,7 +335,8 @@ input {
     <div id="room-view" hidden>
       <dl class="metrics"><div><dt>当前接客节点</dt><dd id="current-node">—</dd></div><div><dt>房间修订号</dt><dd id="revision">—</dd></div><div><dt>上次切换</dt><dd id="switch-time">—</dd></div></dl>
       <section class="panel"><h2>节点进度</h2><div class="table-wrap"><table>
-        <thead><tr><th scope="col">节点</th><th scope="col">状态</th><th scope="col">等待桌</th><th scope="col">进行中</th><th scope="col">待结算</th><th scope="col">清理中</th></tr></thead>
+        <thead><tr><th scope="col">节点</th><th scope="col">状态</th><th scope="col">等待桌</th><th scope="col">进行中</th><th scope="col">待结算</th><th scope="col">清理中</th>
+          <th scope="col" data-mole-metric="pending_hits" hidden>待确认命中</th><th scope="col" data-mole-metric="held_claims" hidden>保留占用</th></tr></thead>
         <tbody id="node-rows"></tbody>
       </table></div></section>
       <section class="panel"><h2>切换接客节点</h2>
@@ -379,6 +380,11 @@ function render(view) {
     targets.value = Array.from(targets.options).find(option => !option.disabled)?.value || "";
     clearCheck();
   }
+  const metrics = ["waiting_tables","playing_tables","settling_tables","cleaning_tables"];
+  for (const column of document.querySelectorAll("[data-mole-metric]")) {
+    column.hidden = selected.game !== "mole";
+    if (!column.hidden) metrics.push(column.dataset.moleMetric);
+  }
   byID("node-rows").replaceChildren(...view.nodes.map(({node,status}) => {
     const row = document.createElement("tr");
     row.insertCell().textContent = node;
@@ -388,7 +394,7 @@ function render(view) {
     badge.className = "badge " + mode;
     badge.textContent = modes[mode] || modes.unavailable;
     row.insertCell().append(badge);
-    for (const key of ["waiting_tables","playing_tables","settling_tables","cleaning_tables"]) {
+    for (const key of metrics) {
       row.insertCell().textContent = mode === "completed" ? "0" : status?.[key] ?? "—";
     }
     return row;

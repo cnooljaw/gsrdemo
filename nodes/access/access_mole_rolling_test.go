@@ -10,29 +10,37 @@ import (
 	"github.com/cnooljaw/gsr/cluster"
 	commonv1 "github.com/cnooljaw/gsr/protocol/gen/go/gsr/common/v1"
 	"github.com/cnooljaw/gsrdemo/common/rpc/moleentry"
-	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 )
 
-// TestAccessMoleRollingRoomLiveMySQL 保护旧账户结清后才跨节点重进，新玩家可直接进入新节点。
+// TestAccessMoleRollingRoomLiveMySQL 保护控制台切换、待入账时保留占用，以及结清后跨节点重进。
 func TestAccessMoleRollingRoomLiveMySQL(t *testing.T) {
 	runAccessProcessFixture(t, 2, 2, "mole", dhmjOutageNone, true)
 }
 
 func verifyMoleRollingRoom(t *testing.T, ctx context.Context, gates []string, players []accessDemoPlayer, db *sql.DB,
-	operationIDs *[]string, processes map[string]accessNodeProcess, redisAddress string) {
+	operationIDs *[]string, processes map[string]accessNodeProcess, redisAddress, roomAdminAddress string) {
 	t.Helper()
 	const room, oldNode, newNode = "1001", "mole-old", "mole-new"
-	online, old := processes["online"].address, processes[oldNode]
+	const roomPath = "/api/rooms/mole/" + room
+	old := processes[oldNode]
+	readStatus := func() accessRoomAdminReport {
+		t.Helper()
+		var report accessRoomAdminReport
+		body := accessRoomAdminRequest(t, ctx, roomAdminAddress, roomPath, nil)
+		if err := json.Unmarshal(body, &report); err != nil || len(report.Nodes) != 2 ||
+			report.Nodes[0].Node != oldNode || report.Nodes[1].Node != newNode {
+			t.Fatalf("控制台未返回地鼠房间的两个节点：%s %v", body, err)
+		}
+		return report
+	}
 	switchRoom := func(node string, revision uint64) {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			instance, err := tryAccessProcessRPC(t, cluster.NodeID(node), processes[node].address, moleentry.ServiceName, moleentry.CheckRoomTargetCommand, room)
+			_, err := tryAccessProcessRPC(t, cluster.NodeID(node), processes[node].address, moleentry.ServiceName, moleentry.CheckRoomTargetCommand, room)
 			if err == nil {
-				if value := accessOnlineRPC(t, online, onlinerpc.SwitchReadyRoomNodeCommand, "mole", room, node, instance, revision, "test"); value != revision+1 {
-					t.Fatalf("地鼠切换修订号不符：%v", value)
-				}
+				switchAccessRoomOnConsole(t, ctx, roomAdminAddress, roomPath, node, revision)
 				return
 			}
 			if time.Now().After(deadline) {
@@ -83,8 +91,9 @@ func verifyMoleRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 	switchRoom(newNode, 1)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		status := accessProcessRPC(t, oldNode, old.address, moleentry.ServiceName, moleentry.GetRoomStatusCommand, room).(map[string]any)
-		if status["mode"] == "draining" && status["pending_hits"] == uint64(1) {
+		report := readStatus()
+		status := report.Nodes[0].Status
+		if status["mode"] == "draining" && status["pending_hits"] == float64(1) && report.Rollout["drained_at_ms"] == nil {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -107,6 +116,9 @@ func verifyMoleRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 		t.Fatal("新玩家进了旧桌")
 	}
 	accessProcessResponse(t, first, demopb.MsgId_C2S_LEAVE_TABLE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveTableRequest{}, &demopb.ActionAck{})
+	if status := readStatus().Nodes[0].Status; status["pending_hits"] != float64(1) || status["held_claims"] != float64(1) {
+		t.Fatalf("离桌后控制台待确认命中或保留占用计数不符：%v", status)
+	}
 	restored, response := login(0, 1)
 	if response.GetResumeGame() != "mole" {
 		t.Fatalf("未保留待结算账号的原占用：%v", response)
@@ -128,11 +140,11 @@ func verifyMoleRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 		t.Fatalf("结清后未以确认余额和新节点入桌：%v", view)
 	}
 	waitAccessProcessListenerClosed(t, old.address)
-	record := accessOnlineRPC(t, online, onlinerpc.GetRoomRolloutCommand, "mole", room).(map[string]any)
+	report := readStatus()
 	var checkpoint accessMoleCheckpoint
 	if err := json.Unmarshal(accessProcessRedis(t, ctx, redisAddress, "GET", accessRedisKey+":"+oldNode), &checkpoint); err != nil ||
-		record["drained_at_ms"] == nil || checkpoint.Pending != nil || checkpoint.Pool.Hits != 1 {
-		t.Fatalf("旧节点退出前未完成唯一入账和排空：%v %+v %v", record, checkpoint, err)
+		report.Rollout["drained_at_ms"] == nil || report.Nodes[0].Status != nil || checkpoint.Pending != nil || checkpoint.Pool.Hits != 1 {
+		t.Fatalf("旧节点退出前未完成唯一入账和排空：%v %+v %v", report, checkpoint, err)
 	}
 	newHit := accessHitTarget(t, restored, view, "in-new-mole-room")
 	*operationIDs = append(*operationIDs, newHit.HitId)
