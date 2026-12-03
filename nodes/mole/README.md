@@ -2,10 +2,12 @@
 
 地鼠使用[公共桌协议](../../docs/PROTOCOL.md#13-公共桌协议)入桌即玩。每次命中先返回即时结果和可用银子，再后台归批入账。MoleService 串行持有桌、成员、目标和内存账，结算服持有权威余额。
 
-- [moleentryservice.go](moleentryservice.go) 接收 Access 的入桌和离桌请求。入桌核对当前登录和账号占用，缺余额时查询结算读池。离桌确认座位已移除后释放账号占用。
+- [moleentryservice.go](moleentryservice.go) 核对当前登录和账号占用，缺余额时查询结算读池。离桌有待入账命中时，等本人结清后再释放账号占用。
 - [moleservice.go](moleservice.go) 处理入桌、命中和离开。离开立即离桌，已接纳的命中继续结算。[attackgame.go](attackgame.go) 实现目标与命中规则，[molespawn.go](molespawn.go) 推进目标刷新。
 - [moleaccounting.go](moleaccounting.go) 维护显示余额、待确认扣返和在途批次。[molesubmissionservice.go](molesubmissionservice.go) 保存原批次、调用结算写池并交回回执，余额有变化时由玩法侧校正。
 
 同机重启沿用同一份配置和 `log_directory`。该目录内的 `mole-process.lock` 与 `mole-instance` 用于立即接管，运行和重启期间须保留。[重启与停服](../../docs/DESIGN.md#51-规则与状态归属)
+
+[mole-02](../../configs/mole-02.yaml) 与 [mole-03](../../configs/mole-03.yaml) 共用示例房间 1001。分别用各自配置运行 `-init-accounting` 后再启动。实例各自维护检查点，节点侧支持排空。 [同房滚服](../../docs/DESIGN.md#55-同房滚服)
 
 [地鼠设计](../../docs/DESIGN.md#5-地鼠即时玩法与后台入账) · [运行方式](../../README.md#运行-demo)

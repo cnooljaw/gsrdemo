@@ -42,7 +42,7 @@ func TestMoleStopsAfterLosingLease(t *testing.T) {
 	t.Cleanup(func() { _ = process.Close() })
 	stopped := make(chan error, 1)
 	checkpoint := testMoleCheckpoint(t)
-	entry := NewMain("mole", "settlement", checkpoint, func(err error) { stopped <- err }, process)
+	entry := NewMain("mole", "settlement", "", checkpoint, func(err error) { stopped <- err }, process)
 	startMoleTestNode(t, "mole", routes, &moleLeaseTestMain{Service: entry})
 	select {
 	case err := <-stopped:

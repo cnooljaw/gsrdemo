@@ -59,6 +59,7 @@ func TestMoleClaimedLeaveDoesNotHoldTableOrSettlement(t *testing.T) {
 		t.Fatalf("迟到的旧连接离开影响了新连接：%v", err)
 	}
 	hit := testHitTarget(t, routes, view, uid, "current", "before-leave")
+	waitMoleOperation(t, routes, uid, hit["hit_id"].(string), "committed")
 	call("online", onlinerpc.ServiceName, 98, true)
 	if _, err := leave("current"); !errors.Is(err, runtime.ErrCallTimeout) {
 		t.Fatalf("释放结果不明却确认离桌：%v", err)
@@ -69,7 +70,6 @@ func TestMoleClaimedLeaveDoesNotHoldTableOrSettlement(t *testing.T) {
 	if call("online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, uid, "current") == nil {
 		t.Fatal("释放超时却丢失占用")
 	}
-	waitMoleOperation(t, routes, uid, hit["hit_id"].(string), "committed")
 	call("online", onlinerpc.ServiceName, 98, false)
 	if _, err := enter("current", claim, true); !errors.Is(err, errMoleOriginalTableGone) {
 		t.Fatalf("已离桌的地鼠被当作恢复进了新桌：%v", err)
@@ -77,4 +77,54 @@ func TestMoleClaimedLeaveDoesNotHoldTableOrSettlement(t *testing.T) {
 	if call("online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, uid, "current") != nil {
 		t.Fatal("已确认离桌，原占用未释放")
 	}
+}
+
+// TestMoleLeaveHoldsClaimUntilReceipt 保护离桌即时生效，旧命中待确认时账号仍不能进入其他游戏。
+func TestMoleLeaveHoldsClaimUntilReceipt(t *testing.T) {
+	const uid, claim = uint64(1), "claim-1"
+	fixture := newSettlementFixture()
+	fixture.hideReceipts = true
+	routes, _ := prepareMoleCluster(t, fixture)
+	waitMoleReady(t, routes)
+	call := func(node, name string, cmd runtime.CommandID, args ...any) any {
+		t.Helper()
+		value, err := moleRPC(t, routes, node, name, cmd, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	call("online", onlinerpc.ServiceName, onlinerpc.BindCommand, uid, "login", "access-01", "agent")
+	call("online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, "login", "mole", "mole", claim)
+	view, err := callMoleEnter(t, routes, uid, "login", "access-01", claim, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scene := view.(map[string]any)
+	hit := testHitTarget(t, routes, scene, uid, "login", "pending-hit")
+	for range 2 {
+		if call("mole", moleentry.ServiceName, moleentry.MoleLeaveGameCommand, uid, "login", claim) != true {
+			t.Fatal("有待结算时未确认离桌")
+		}
+	}
+	if _, err := moleRPC(t, routes, "mole", moleServiceName, moleSnapshotCommand, uid, "login", scene["table_id"]); !errors.Is(err, errMoleStaleLogin) {
+		t.Fatalf("离桌后仍可读取原桌：%v", err)
+	}
+	competing := call("online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, "login", "landlord", "landlord", "new")
+	if competing.(map[string]any)["claim_id"] != claim {
+		t.Fatalf("原命中未确认时获得了另一款游戏的占用：%v", competing)
+	}
+	_, err = callMoleEnter(t, routes, uid, "login", "access-01", claim, true)
+	var status *runtime.StatusError
+	if !errors.As(err, &status) || status.Code != "mole.settlement_pending" {
+		t.Fatalf("恢复请求未明确告知原占用待结算：%v", err)
+	}
+	call("online", onlinerpc.ServiceName, 98, true)
+	call("settlement", "settlement-write", 997, false)
+	waitMoleOperation(t, routes, uid, hit["hit_id"].(string), "committed")
+	if call("online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, uid, "login") == nil {
+		t.Fatal("Online 未确认释放却丢失原占用")
+	}
+	call("online", onlinerpc.ServiceName, 98, false)
+	waitMoleClaimReleased(t, routes, uid, "login")
 }

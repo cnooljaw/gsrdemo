@@ -255,18 +255,20 @@ Bind 超时可能已经生效，access 不自动重发，只尝试清理候选 L
 
 ### 2.4 mole：进入与桌内操作
 
-Node 为 `mole`。access Call 固定 [Entry](../nodes/mole/moleentryservice.go) 和 [MoleService](../nodes/mole/moleservice.go)，共享常量见 [Entry 契约](../common/rpc/moleentry/commands.gen.go)与 [Mole 契约](../common/rpc/mole/commands.gen.go)。表中的 `tableID string` 对应快照字段 `table_id`，随业务参数传给固定的 MoleService。
+Access 当前调用固定节点 `mole` 的 [Entry](../nodes/mole/moleentryservice.go) 和 [MoleService](../nodes/mole/moleservice.go)。配置房间的实例沿用相同服务名和命令，在各自实际 NodeID 下提供 RPC。共享常量见 [Entry 契约](../common/rpc/moleentry/commands.gen.go)与 [Mole 契约](../common/rpc/mole/commands.gen.go)。表中的 `tableID string` 对应快照字段 `table_id`，随业务参数传给 MoleService。
 
 | Service | Command 常量 | CommandID | 顺序参数 | 成功结果 |
 | --- | --- | ---: | --- | --- |
 | `mole-entry` | `MoleEnterGameCommand` | 2 | `U, L, N, A, claimID string, resumeOnly bool` | 核对当前登录和 Access 已申请的账号占用，返回地鼠快照和 `silver`。`true` 只接管仍在桌的原成员，不选新桌 |
-| `mole-entry` | `MoleLeaveGameCommand` | 3 | `U, L, claimID string` | 地鼠移除匹配成员后，确认原占用已释放或已不存在才返回 true。旧登录不能移除新成员 |
+| `mole-entry` | `MoleLeaveGameCommand` | 3 | `U, L, claimID string` | true 表示已离桌。有本人命中待入账时保留原占用，待结清后由后台条件释放。无待入账时，确认原占用已释放或已不存在才返回 true |
 | `mole` | `MoleHitCommand` | 2 | `U, L, tableID string, actionID string, spawnSeq uint64, hole int64` | Hit 字段 map。accepted 附 `balance/available int64, revision uint64`，已拒绝原记录可无余额 |
 | `mole` | `MoleSnapshotCommand` | 3 | `U, L, tableID string` | 快照 map，`players` 为桌成员。Access 转成公共快照和地鼠场景 |
 
 Access 核对 Snapshot 的 `table_id` 与当前桌一致，确认 Leave 后清理桌标识。断线时仍按 UserID、LoginID、占用 ID 尽力调用 `MoleLeaveGameCommand`，不要求已有桌 ID。非法回包处理见[失败与断线](DESIGN.md#33-失败替换与断线)。
 
-Entry 核对占用中的当前进程 `instance_id`。占用不匹配时返回 `mole.game_claim_mismatch`，当地鼠本地租约失效时返回 `mole.lease_expired`。`mole.original_table_gone` 表示确认没有原成员、原占用已释放或已不存在，恢复请求没有选新桌。离桌后如果占用的释放结果未知，返回错误；可按同一占用 ID 重试离桌，或在下一次恢复中核对原成员。已接纳的命中继续入账。
+Entry 核对原占用、实际节点、当前进程 `instance_id` 及配置的房间。占用不匹配返回 `mole.game_claim_mismatch`，本地租约失效返回 `mole.lease_expired`。原座已离开但本人结算或占用释放待确认时，恢复返回 `mole.settlement_pending`。`mole.original_table_gone` 表示确认没有原成员且原占用已释放或已不存在。排空时新入桌和新命中可返回 `mole.room_unavailable`。
+
+配置房间的实例在 `mole-entry` 提供 `CheckRoomTargetCommand`（12）和 `GetRoomStatusCommand`（13），均接受 `roomID string`。预检返回可切入的实例 ID，状态回包沿用[房间运维字段](#25-landlord凑桌与牌桌操作)，并提供 `pending_hits` 与 `held_claims` 两个 `uint64` 计数。
 
 内部余额视图字段为 `balance/confirmed_balance/available int64`、`version/revision uint64`；access 在 C/S 边界把 confirmed_balance/version 转成 ConfirmedSilver。只有 MoleService 明确返回 `mole.balance_required`，Entry 才调用 `settlementread.GetBalanceCommand`；已有内存账不接受查询结果覆盖。
 

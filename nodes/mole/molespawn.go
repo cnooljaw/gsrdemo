@@ -30,7 +30,9 @@ func (service *moleService) handleRefresh(self gsr.CommandContext) error {
 		return nil
 	}
 	service.refreshQueued = false
-	service.refreshTables(self)
+	if !service.draining {
+		service.refreshTables(self)
+	}
 	return nil
 }
 

@@ -75,13 +75,19 @@ func (game *attackGame) spawn(now time.Time) {
 	}
 }
 
-func (game *attackGame) hit(now time.Time, userID uint64, loginID, action string, sequence uint64, hole int64) (*hitRecord, bool, error) {
+func (game *attackGame) hit(now time.Time, userID uint64, loginID, action string, sequence uint64, hole int64, draining bool) (*hitRecord, bool, error) {
 	key := hitRequest{UserID: userID, LoginID: loginID, Action: action}
 	if record, ok := game.requests[key]; ok {
 		if record.Result.Event.Sequence != sequence || record.Result.Event.Hole != hole {
 			return nil, false, errMoleConflict
 		}
+		if draining && record.Status == "pending" {
+			return nil, false, errMoleRoomUnavailable
+		}
 		return record, true, nil
+	}
+	if draining {
+		return nil, false, errMoleRoomUnavailable
 	}
 	if hole < 0 || hole >= attackHoles || sequence == 0 {
 		return nil, false, errInvalidMoleInput

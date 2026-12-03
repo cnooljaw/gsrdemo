@@ -333,6 +333,7 @@ func TestMoleExitDoesNotCancelHandedOffHit(t *testing.T) {
 	name := snapshot["table_id"].(string)
 	leaveMoleTestUser(t, routes, 1, "login")
 	waitMoleOperation(t, routes, 1, hit["hit_id"].(string), "committed")
+	waitMoleClaimReleased(t, routes, 1, "login")
 	reentered := enterMoleTestUser(t, routes, 1, "login", "access-01")
 	if reentered["table_id"] == name {
 		t.Fatal("empty table was reused")

@@ -39,11 +39,11 @@ func (currentTable *moleTable) view(userID uint64) map[string]any {
 	view["players"], view["seat"] = players, currentTable.members[userID].Seat
 	return view
 }
-func (currentTable *moleTable) hit(accounting *moleAccounting, userID uint64, loginID, actionID string, sequence uint64, hole int64) (map[string]any, error) {
+func (currentTable *moleTable) hit(accounting *moleAccounting, userID uint64, loginID, actionID string, sequence uint64, hole int64, draining bool) (map[string]any, error) {
 	if !validMoleIdentifier(actionID) {
 		return nil, errInvalidMoleInput
 	}
-	record, repeated, err := currentTable.game.hit(time.Now(), userID, loginID, actionID, sequence, hole)
+	record, repeated, err := currentTable.game.hit(time.Now(), userID, loginID, actionID, sequence, hole, draining)
 	if err != nil {
 		return nil, err
 	}

@@ -527,8 +527,14 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 	}
 	t.Logf("%d 个接入节点，%d 个并发 CLI，共 %d 个唯一 HitID、%d 次目标失效后继续", accessCount, playerCount, len(seenHits), totalMisses)
 	if accessCount == 2 {
+		for _, player := range players {
+			waitAccessMoleClaimReleased(t, ctx, redisAddress, player.id)
+		}
 		hitID := verifyAccessReconnect(t, ctx, routes, gateAddresses, &players[0], settlementDB, &operationIDs)
 		verifyAccessProcessCrash(t, ctx, routes, gateAddresses, players[:2], settlementDB, &operationIDs, processes["access-01"].process, hitID)
+		for _, player := range players[:2] {
+			waitAccessMoleClaimReleased(t, ctx, redisAddress, player.id)
+		}
 		verifyAccessSettlementRecovery(t, ctx, gateAddresses[1], &players[0], settlementDB, &operationIDs,
 			processes["settlement"], processes["mole"], redisAddress)
 		verifyAccessSettlementRejection(t, ctx, gateAddresses[1], &players[2], &players[1], settlementDB,

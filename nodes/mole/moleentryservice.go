@@ -7,6 +7,7 @@ import (
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 	"github.com/cnooljaw/gsrdemo/common/rpc/settlementread"
 )
@@ -15,12 +16,15 @@ import (
 //
 //rpc:service moleentry public name=moleEntryName
 const (
-	moleEntryName                          = "mole-entry"
-	moleEnterGameCommand runtime.CommandID = 2
-	moleLeaveGameCommand runtime.CommandID = 3
+	moleEntryName                            = "mole-entry"
+	moleEnterGameCommand   runtime.CommandID = 2
+	moleLeaveGameCommand   runtime.CommandID = 3
+	checkRoomTargetCommand runtime.CommandID = 12
+	getRoomStatusCommand   runtime.CommandID = 13
 )
 
 type moleEntryService struct {
+	room           gamenode.Room
 	instance       string
 	settlementNode cluster.NodeID
 	dispatcher     *gsr.Dispatcher
@@ -29,15 +33,23 @@ type moleEntryService struct {
 var _ gsr.Service = (*moleEntryService)(nil)
 
 func newMoleEntryService(settlementNode cluster.NodeID) *moleEntryService {
-	service := &moleEntryService{settlementNode: settlementNode}
+	service := &moleEntryService{
+		room: gamenode.Room{Game: moleServiceName, Node: moleServiceName, Mode: gamenode.Standby}, settlementNode: settlementNode,
+	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
-		moleEnterGameCommand: service.handleEnterGame,
-		moleLeaveGameCommand: service.handleLeaveGame,
+		moleEnterGameCommand:            service.handleEnterGame,
+		moleLeaveGameCommand:            service.handleLeaveGame,
+		moleReleaseSettledClaimsCommand: service.handleReleaseSettledClaims,
+		checkRoomTargetCommand:          service.handleCheckRoomTarget,
+		getRoomStatusCommand:            service.handleGetRoomStatus,
+		moleRefreshRoomCommand:          service.handleRefreshRoom,
 	})
 	return service
 }
-func (*moleEntryService) OnStart(context.Context, gsr.ServiceContext) error { return nil }
-func (*moleEntryService) OnStop(context.Context) error                      { return nil }
+func (service *moleEntryService) OnStart(_ context.Context, self gsr.ServiceContext) error {
+	return service.room.Refresh(self, moleCallTimeout)
+}
+func (*moleEntryService) OnStop(context.Context) error { return nil }
 func (service *moleEntryService) Handle(self gsr.CommandContext, command runtime.CommandID, args ...any) (any, error) {
 	return service.dispatcher.Handle(self, command, args...)
 }
@@ -58,9 +70,25 @@ func (service *moleEntryService) handleEnterGame(self gsr.CommandContext, userID
 		return nil, err
 	}
 	claim, _ := value.(map[string]any)
-	if claim["game"] != moleServiceName || claim["game_node"] != moleServiceName || claim["claim_id"] != claimID ||
-		(service.instance != "" && claim["instance_id"] != service.instance) {
+	if claim["game"] != moleServiceName || claim["game_node"] != string(service.room.Node) || claim["claim_id"] != claimID ||
+		(service.instance != "" && claim["instance_id"] != service.instance) ||
+		(service.room.ID != "" && claim["room_id"] != service.room.ID) {
 		return nil, errMoleClaimMismatch
+	}
+	if service.room.ID != "" {
+		if service.room.Mode == gamenode.Standby {
+			if err := service.room.Refresh(self, moleCallTimeout); err != nil {
+				return nil, err
+			}
+			if !service.room.AdmitsNewTables() {
+				return nil, errMoleRoomUnavailable
+			}
+		}
+		if service.room.Mode == gamenode.Draining {
+			if _, err := service.roomProgress(self, true); err != nil {
+				return nil, err
+			}
+		}
 	}
 	var seed map[string]any
 	for attempt := 0; attempt < 2; attempt++ {
@@ -75,7 +103,7 @@ func (service *moleEntryService) handleEnterGame(self gsr.CommandContext, userID
 			return snapshot, nil
 		}
 		if errors.Is(callErr, errMoleOriginalTableGone) {
-			if err := releaseGameClaim(self, userID, claimID); err != nil {
+			if err := service.releaseGameClaim(self, userID, claimID); err != nil {
 				return nil, err
 			}
 			return nil, callErr
@@ -109,11 +137,19 @@ func (service *moleEntryService) handleLeaveGame(self gsr.CommandContext, userID
 	if err != nil {
 		return false, err
 	}
-	if value != true {
+	releaseNow, ok := value.(bool)
+	if !ok {
 		return false, errAccountingUnavailable
 	}
-	if err := releaseGameClaim(self, userID, claimID); err != nil {
-		return false, err
+	if releaseNow {
+		if err := service.releaseGameClaim(self, userID, claimID); err != nil {
+			return false, err
+		}
+		if service.room.ID != "" {
+			if err := self.SendName(moleServiceName, moleClaimsReleasedCommand, []moleClaim{{userID: userID, id: claimID}}); err != nil {
+				logMoleError(self, "地鼠占用释放确认未接纳", err)
+			}
+		}
 	}
 	return true, nil
 }
@@ -124,8 +160,15 @@ func callOnline(self gsr.ServiceContext, command runtime.CommandID, args ...any)
 	return self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, command, args...)
 }
 
-func releaseGameClaim(self gsr.ServiceContext, userID uint64, claimID string) error {
-	value, err := callOnline(self, onlinerpc.ReleaseGameCommand, userID, moleServiceName, moleServiceName, claimID)
+func (service *moleEntryService) releaseGameClaim(self gsr.ServiceContext, userID uint64, claimID string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), moleCallTimeout)
+	defer cancel()
+	return service.releaseClaim(ctx, self, moleClaim{userID: userID, id: claimID})
+}
+
+func (service *moleEntryService) releaseClaim(ctx context.Context, self gsr.ServiceContext, claim moleClaim) error {
+	value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.ReleaseGameCommand,
+		claim.userID, moleServiceName, string(service.room.Node), claim.id)
 	if err != nil {
 		return err
 	}

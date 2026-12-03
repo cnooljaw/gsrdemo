@@ -64,12 +64,17 @@ type moleService struct {
 	dispatcher      *gsr.Dispatcher
 	onStopped       func(error)
 	lease           moleLease
+	heldClaims      map[uint64]string
+	nextClaimSweep  time.Time
+	roomManaged     bool
+	draining        bool
 }
 
 var _ gsr.Service = (*moleService)(nil)
 
 func newMoleService() *moleService {
-	service := &moleService{tables: make(map[table.ID]*moleTable), users: make(map[uint64]table.ID), accounting: newMoleAccounting()}
+	service := &moleService{tables: make(map[table.ID]*moleTable), users: make(map[uint64]table.ID), accounting: newMoleAccounting(),
+		heldClaims: make(map[uint64]string)}
 	for size := 1; size < attackSeats; size++ {
 		service.availableTables[size] = make(map[table.ID]*moleTable)
 	}
@@ -86,6 +91,8 @@ func newMoleService() *moleService {
 		molePoolCommand:              service.handlePool,
 		moleOperationStatusCommand:   service.handleOperationStatus,
 		moleRefreshCommand:           service.handleRefresh,
+		moleClaimsReleasedCommand:    service.handleClaimsReleased,
+		moleRoomProgressCommand:      service.handleRoomProgress,
 	})
 	return service
 }
@@ -119,6 +126,9 @@ func (service *moleService) enter(userID uint64, loginID, accessNode, agentName 
 	if !validMember(userID, loginID, accessNode, agentName) || !validMoleIdentifier(claimID) {
 		return nil, errInvalidMoleInput
 	}
+	if service.heldClaims[userID] == claimID {
+		return nil, errMoleSettlementPending
+	}
 	currentTable := service.tables[service.users[userID]]
 	if currentTable == nil && resumeOnly {
 		return nil, errMoleOriginalTableGone
@@ -126,10 +136,16 @@ func (service *moleService) enter(userID uint64, loginID, accessNode, agentName 
 	if currentTable != nil && currentTable.members[userID].ClaimID != claimID {
 		return nil, errMoleClaimMismatch
 	}
+	if service.draining {
+		if resumeOnly {
+			return nil, errMoleSettlementPending
+		}
+		return nil, errMoleRoomUnavailable
+	}
 	if !service.accounting.ready {
 		return nil, errAccountingUnavailable
 	}
-	if currentTable == nil && len(service.users) >= maxMoleUsers {
+	if currentTable == nil && len(service.users)+len(service.heldClaims) >= maxMoleUsers {
 		return nil, errMoleBusy
 	}
 	account := service.accounting.accounts[userID]
@@ -234,7 +250,7 @@ func (service *moleService) handleHit(self gsr.CommandContext, userID uint64, lo
 	if err != nil {
 		return nil, err
 	}
-	result, err := currentTable.hit(&service.accounting, userID, loginID, actionID, sequence, hole)
+	result, err := currentTable.hit(&service.accounting, userID, loginID, actionID, sequence, hole, service.draining)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +259,9 @@ func (service *moleService) handleHit(self gsr.CommandContext, userID uint64, lo
 			logMoleError(self, "提交队列未接纳，保留内存操作", err)
 		}
 	}
-	service.broadcast(self, currentTable)
+	if !service.draining {
+		service.broadcast(self, currentTable)
+	}
 	return result, nil
 }
 func (service *moleService) handleSnapshot(_ gsr.CommandContext, userID uint64, loginID, tableID string) (map[string]any, error) {
@@ -264,7 +282,7 @@ func (service *moleService) handleLeaveGame(self gsr.CommandContext, userID uint
 	if currentTable != nil && len(currentTable.members) > 0 {
 		service.broadcast(self, currentTable)
 	}
-	return true, nil
+	return service.heldClaims[userID] != claimID || !service.accounting.hasPending(userID), nil
 }
 func (service *moleService) leave(userID uint64, loginID, claimID string) (*moleTable, error) {
 	if userID == 0 || !validMoleIdentifier(loginID) || !validMoleIdentifier(claimID) {
@@ -288,6 +306,9 @@ func (service *moleService) leave(userID uint64, loginID, claimID string) (*mole
 	if len(currentTable.members) == 0 {
 		service.removeTable(currentTable)
 	}
+	if service.roomManaged || service.accounting.hasPending(userID) {
+		service.heldClaims[userID] = claimID
+	}
 	service.releaseAccount(userID)
 	return currentTable, nil
 }
@@ -304,9 +325,12 @@ func (service *moleService) handleTick(self gsr.CommandContext) error {
 	if err != nil {
 		logMoleError(self, "地鼠归批未完成，保留内存操作", err)
 	}
-	if !service.refreshQueued {
+	if service.draining {
+		service.removeSettledMembers(self)
+	} else if !service.refreshQueued {
 		service.refreshTables(self)
 	}
+	service.sweepClaims(self, time.Now())
 	return err
 }
 func (service *moleService) handleInitAccounting(self gsr.CommandContext, pool molePool, sequence uint64) error {

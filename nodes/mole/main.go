@@ -29,6 +29,7 @@ func main() {
 type moleConfig struct {
 	SettlementNode string           `yaml:"settlement_node"`
 	Node           model.NodeConfig `yaml:",inline"`
+	RoomID         string           `yaml:"room_id"`
 	RedisURL       string           `yaml:"redis_url"`
 	RedisKey       string           `yaml:"redis_key"`
 }
@@ -41,7 +42,13 @@ func loadMoleConfig(path string) (moleConfig, error) {
 	if err := model.ReadYAMLFile(path, &config); err != nil {
 		return config, err
 	}
-	node, err := model.ResolveNodeConfig(config.Node, path, "mole")
+	listen := config.Node.Listen
+	if !validMoleIdentifier(listen) || len(listen) > 95 || strings.ContainsAny(listen, "/\\") ||
+		(listen != moleServiceName && (!strings.HasPrefix(listen, moleServiceName+"-") || config.RoomID == "")) ||
+		(config.RoomID != "" && !validMoleIdentifier(config.RoomID)) {
+		return config, errors.New("地鼠多节点配置需要 mole-* 监听名和 room_id")
+	}
+	node, err := model.ResolveNodeConfig(config.Node, path, listen)
 	if err != nil {
 		return config, err
 	}
@@ -90,7 +97,11 @@ func run() (result error) {
 		return err
 	}
 	defer func() { result = errors.Join(result, client.Close()) }()
-	checkpoint := moleCheckpoint{client: client, key: config.RedisKey}
+	key := config.RedisKey
+	if config.RoomID != "" {
+		key += ":" + config.Node.Listen
+	}
+	checkpoint := moleCheckpoint{client: client, key: key}
 	if *initialize {
 		wait, stop := context.WithTimeout(ctx, moleCallTimeout)
 		defer stop()
@@ -100,6 +111,7 @@ func run() (result error) {
 	if err != nil {
 		return err
 	}
+	defer func() { result = errors.Join(result, process.Close()) }()
 
 	nodes := make(map[cluster.NodeID]string, len(config.Node.Nodes))
 	for name, address := range config.Node.Nodes {
@@ -110,7 +122,7 @@ func run() (result error) {
 	err = gsr.Run(runContext, gsr.Config{
 		Logging: logging.Config{Directory: config.Node.LogDirectory},
 		Cluster: gsr.ClusterConfig{Nodes: nodes},
-	}, NewMain(cluster.NodeID(config.Node.Listen), cluster.NodeID(config.SettlementNode), checkpoint, fail, process))
+	}, NewMain(cluster.NodeID(config.Node.Listen), cluster.NodeID(config.SettlementNode), config.RoomID, checkpoint, fail, process))
 	if cause := context.Cause(runContext); cause != nil && !errors.Is(cause, context.Canceled) {
 		return errors.Join(err, cause)
 	}

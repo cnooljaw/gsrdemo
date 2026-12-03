@@ -15,6 +15,7 @@ import (
 	"github.com/cnooljaw/gsr/logging"
 	commonv1 "github.com/cnooljaw/gsr/protocol/gen/go/gsr/common/v1"
 	"github.com/cnooljaw/gsr/runtime"
+	molerpc "github.com/cnooljaw/gsrdemo/common/rpc/mole"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 	"google.golang.org/protobuf/proto"
@@ -41,17 +42,22 @@ func accessProcessResponse(t *testing.T, client *accessClient, id, expected demo
 
 func accessOnlineRPC(t *testing.T, address string, command runtime.CommandID, args ...any) any {
 	t.Helper()
+	return accessProcessRPC(t, "online", address, onlinerpc.ServiceName, command, args...)
+}
+
+func accessProcessRPC(t *testing.T, node cluster.NodeID, address string, service cluster.ServiceName, command runtime.CommandID, args ...any) any {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	var result any
 	main := &accessFixtureCaller{cancel: cancel, work: func(self gsr.ServiceContext) error {
 		var err error
-		result, err = self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, command, args...)
+		result, err = self.Cluster().Call(ctx, node, service, command, args...)
 		return err
 	}}
 	err := gsr.Run(ctx, gsr.Config{
 		Logging: logging.Config{Directory: t.TempDir()},
-		Cluster: gsr.ClusterConfig{Nodes: map[cluster.NodeID]string{"online": address}},
+		Cluster: gsr.ClusterConfig{Nodes: map[cluster.NodeID]string{node: address}},
 	}, main)
 	if err != nil {
 		t.Fatal(err)
@@ -232,6 +238,16 @@ func verifyAccessReconnect(t *testing.T, ctx context.Context, routes map[string]
 	hit := accessHitTarget(t, old, snapshot, "cross-access-hit")
 	*operationIDs = append(*operationIDs, hit.HitId)
 
+	// 本段验收连接替换。离桌时仍有待入账的边界由结算中断场景独立覆盖。
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(25 * time.Millisecond) {
+		value := accessProcessRPC(t, "mole", routes["mole"], molerpc.ServiceName, molerpc.MoleOperationStatusCommand, player.id, hit.HitId)
+		if record, _ := value.(map[string]any); record["status"] == "committed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("替换连接前未收到原命中回执")
+		}
+	}
 	current, snapshot := accessLoginAndEnter(t, gates[1], player)
 	accessExpectClosed(t, old)
 

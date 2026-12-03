@@ -439,7 +439,7 @@ func newMoleTestMain(t *testing.T, fixture *settlementFixture) gsr.Service {
 	if fixture.checkpoint.client == nil {
 		fixture.checkpoint = testMoleCheckpoint(t)
 	}
-	return NewMain("mole", "settlement", fixture.checkpoint, nil, nil)
+	return NewMain("mole", "settlement", "", fixture.checkpoint, nil, nil)
 }
 
 func prepareMoleCluster(t *testing.T, fixture *settlementFixture) (map[cluster.NodeID]string, func()) {
@@ -478,6 +478,22 @@ func moleTestClaimID(t *testing.T, routes map[cluster.NodeID]string, uid uint64,
 		t.Fatalf("测试占用不存在: %v %v", value, err)
 	}
 	return value.(map[string]any)["claim_id"].(string)
+}
+
+func waitMoleClaimReleased(t *testing.T, routes map[cluster.NodeID]string, uid uint64, login string) {
+	t.Helper()
+	deadline := time.Now().Add(moleTestWait)
+	for time.Now().Before(deadline) {
+		value, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, uid, login)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if value == nil {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("本人结算确认后未释放占用")
 }
 
 func leaveMoleTestUser(t *testing.T, routes map[cluster.NodeID]string, uid uint64, login string) {

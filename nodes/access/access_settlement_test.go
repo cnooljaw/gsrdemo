@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os/exec"
+	"strconv"
 	"testing"
 	"time"
 
@@ -53,23 +54,18 @@ func verifyAccessSettlementRecovery(t *testing.T, ctx context.Context, gateAddre
 			t.Fatalf("结算停止时出现账务记录: count=%d err=%v", count, err)
 		}
 		if !restartMole {
-			// 主动退出不取消已接纳账务；Settlement 仍停止，重新进入必须沿用待确认内存余额。
+			// 主动离桌即时生效，原命中尚未入账时保留账号占用。
 
 			accessProcessResponse(t, client, demopb.MsgId_C2S_LEAVE_TABLE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveTableRequest{}, &demopb.ActionAck{})
 			outside := accessRequest(t, client, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, &demopb.GetTableSnapshotRequest{})
 			if outside.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
 				t.Fatalf("离开后仍可读取组快照: %v", outside)
 			}
-			var enter demopb.EnterTableResponse
-			accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}, &enter)
-			balance := enter.GetSnapshot().GetMole().GetSilver()
-			if enter.GetSnapshot().GetTableId() == "" || balance == nil || balance.Confirmed == nil || memory.Silver == nil ||
-				balance.Balance != before-hit.Debit+hit.Credit || balance.Available != before-hit.Debit ||
-				balance.Confirmed.Amount != before || balance.Confirmed.Version != previousVersion ||
-				balance.Revision != memory.Silver.Revision {
-				t.Fatalf("退出重进丢失待扣或重置确认余额: memory=%v enter=%v", memory, &enter)
+			enter := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"})
+			if enter.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
+				t.Fatalf("原命中待结算时重新入桌成功: %v", enter)
 			}
-			t.Log("Settlement 中断时主动 Leave 后重新 Enter 成功，待确认扣返、可用余额、确认版本和修订号均保留")
+			accessExpectResumeGame(t, client, &demopb.EnterTableRequest{Game: "landlord"}, "mole")
 		}
 
 		var prepared accessMoleCheckpoint
@@ -138,9 +134,31 @@ func verifyAccessSettlementRecovery(t *testing.T, ctx context.Context, gateAddre
 		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM settlement_operations WHERE operation_id = ?", hit.HitId).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("恢复后丢账或重复入账: count=%d err=%v", count, err)
 		}
+		if !restartMole {
+			waitAccessMoleClaimReleased(t, ctx, redisAddress, player.id)
+			var enter demopb.EnterTableResponse
+			accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}, &enter)
+			balance := enter.GetSnapshot().GetMole().GetSilver()
+			if enter.GetSnapshot().GetTableId() == "" || balance.GetConfirmed().GetAmount() != amount || balance.GetConfirmed().GetVersion() != version {
+				t.Fatalf("结算确认后未按新余额入桌: %v", &enter)
+			}
+		}
 
 		accessProcessResponse(t, client, demopb.MsgId_C2S_LEAVE_TABLE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveTableRequest{}, &demopb.ActionAck{})
+		waitAccessMoleClaimReleased(t, ctx, redisAddress, player.id)
 		t.Logf("结算恢复（%s）：原 HitID 仅入账一次，余额 %d，版本 %d → %d", scenario, amount, previousVersion, version)
+	}
+}
+
+func waitAccessMoleClaimReleased(t *testing.T, ctx context.Context, redisAddress string, userID uint64) {
+	t.Helper()
+	key := accessGameClaimKey + ":" + strconv.FormatUint(userID, 10)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(accessProcessRedis(t, ctx, redisAddress, "GET", key)) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("本人结算后未释放地鼠占用：%d", userID)
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 }
 

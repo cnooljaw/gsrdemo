@@ -11,19 +11,19 @@ func TestAttackTargetAndRequestIdentity(t *testing.T) {
 	game := newAttackGame("attack-test")
 	now := time.Unix(100, 0)
 	game.spawn(now)
-	first, repeated, err := game.hit(now, 7, "login-a", "a1", 1, 0)
+	first, repeated, err := game.hit(now, 7, "login-a", "a1", 1, 0, false)
 	if err != nil || repeated || first.Result.Event.Debit != 100 {
 		t.Fatalf("first hit: %+v repeated=%v err=%v", first, repeated, err)
 	}
-	again, repeated, err := game.hit(now, 7, "login-a", "a1", 1, 0)
+	again, repeated, err := game.hit(now, 7, "login-a", "a1", 1, 0, false)
 	if err != nil || !repeated || again != first {
 		t.Fatalf("retry changed result: %+v %v %v", again, repeated, err)
 	}
-	if _, _, err := game.hit(now, 8, "login-b", "b1", 1, 0); !errors.Is(err, errTargetUnavailable) {
+	if _, _, err := game.hit(now, 8, "login-b", "b1", 1, 0, false); !errors.Is(err, errTargetUnavailable) {
 		t.Fatalf("second claimant: %v", err)
 	}
 	game.finish(first, "rejected", now)
-	second, _, err := game.hit(now, 8, "login-b", "b1", 1, 0)
+	second, _, err := game.hit(now, 8, "login-b", "b1", 1, 0, false)
 	if err != nil || second.Result.Event.HitID == first.Result.Event.HitID {
 		t.Fatalf("new attempt reused operation: %+v %v", second, err)
 	}
@@ -34,18 +34,18 @@ func TestAttackExpiredInstanceCannotHitReplacement(t *testing.T) {
 	game := newAttackGame("attack-test")
 	now := time.Unix(100, 0)
 	game.spawn(now)
-	first, _, err := game.hit(now, 7, "login", "a1", 1, 0)
+	first, _, err := game.hit(now, 7, "login", "a1", 1, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := game.hit(now.Add(2*time.Second), 8, "other", "a2", 1, 0); !errors.Is(err, errTargetUnavailable) {
+	if _, _, err := game.hit(now.Add(2*time.Second), 8, "other", "a2", 1, 0, false); !errors.Is(err, errTargetUnavailable) {
 		t.Fatalf("expired target: %v", err)
 	}
 	for range 9 {
 		game.spawn(now.Add(3 * time.Second))
 	}
 	game.finish(first, "rejected", now.Add(3*time.Second))
-	if _, _, err := game.hit(now.Add(3*time.Second), 7, "login", "old", 1, 0); !errors.Is(err, errTargetUnavailable) {
+	if _, _, err := game.hit(now.Add(3*time.Second), 7, "login", "old", 1, 0, false); !errors.Is(err, errTargetUnavailable) {
 		t.Fatalf("old instance hit replacement: %v", err)
 	}
 	if game.targets[0].Sequence != 10 || game.targets[0].Claim != "" {
@@ -58,7 +58,7 @@ func TestAttackAcceptAndSnapshotOwnState(t *testing.T) {
 	game := newAttackGame("attack-test")
 	now := time.Unix(100, 0)
 	game.spawn(now)
-	record, _, err := game.hit(now, 7, "login", "action", 1, 0)
+	record, _, err := game.hit(now, 7, "login", "action", 1, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,5 +84,23 @@ func TestAttackAcceptAndSnapshotOwnState(t *testing.T) {
 	}
 	if len(game.view(now, 8)["hits"].([]any)) != 0 {
 		t.Fatal("其他用户读到了私人命中记录")
+	}
+}
+
+// TestAttackDrainOnlyReplaysKnownHits 保护旧桌排空时仍可重取已接纳的结果，新请求不产生 HitID。
+func TestAttackDrainOnlyReplaysKnownHits(t *testing.T) {
+	game := newAttackGame("attack-test")
+	now := time.Unix(100, 0)
+	game.spawn(now)
+	record, _, err := game.hit(now, 7, "login", "accepted", 1, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	game.finish(record, "accepted", now)
+	if retry, repeated, err := game.hit(now, 7, "login", "accepted", 1, 0, true); err != nil || !repeated || retry != record {
+		t.Fatalf("排空时未保留原命中：%v %v", retry, err)
+	}
+	if _, _, err := game.hit(now, 7, "login", "new", 1, 0, true); !errors.Is(err, errMoleRoomUnavailable) || game.hitCounter != 1 {
+		t.Fatalf("排空时新操作进入了记账：%v", err)
 	}
 }
