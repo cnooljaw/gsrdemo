@@ -287,8 +287,8 @@ func TestAccessResumeAfterConcurrentRelease(t *testing.T) {
 	}
 }
 
-// TestAccessCanSwitchAfterOriginalTableGone 保护离桌回执丢失后，同一连接确认原座消失即可选择另一款游戏。
-func TestAccessCanSwitchAfterOriginalTableGone(t *testing.T) {
+// TestAccessCanSwitchWhenLeaveReplyIsLost 保护占用已释放但离桌回执丢失时，原连接可直接进入其他游戏。
+func TestAccessCanSwitchWhenLeaveReplyIsLost(t *testing.T) {
 	gateAddress, _, _ := startAccessBusinessFixture(t, "leave-reply-lost", nil)
 	client := dialAccess(t, gateAddress)
 	accessLoginResponse(t, client, "alice", "password", &demopb.LoginResponse{})
@@ -303,12 +303,16 @@ func TestAccessCanSwitchAfterOriginalTableGone(t *testing.T) {
 		t.Fatalf("离桌回执丢失应走通用错误：%v", leave)
 	}
 	request := &demopb.EnterTableRequest{Game: "dhmj"}
-	accessExpectResumeGame(t, client, request, "mole")
-	accessExpectOriginalTableGone(t, client, "mole")
 	var switched demopb.EnterTableResponse
 	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, request, &switched)
 	if switched.GetSnapshot().GetDhmj() == nil {
-		t.Fatalf("确认旧座消失后无法切换到麻将：%v", &switched)
+		t.Fatalf("占用已经释放，未能直接切换到麻将：%v", &switched)
+	}
+	var current demopb.GetTableSnapshotResponse
+	accessProcessResponse(t, client, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, demopb.MsgId_S2C_GET_TABLE_SNAPSHOT,
+		&demopb.GetTableSnapshotRequest{}, &current)
+	if current.GetSnapshot().GetDhmj() == nil || current.GetSnapshot().GetTableId() != switched.GetSnapshot().GetTableId() {
+		t.Fatalf("换游戏后仍按旧桌读取快照：%v", &current)
 	}
 }
 
@@ -364,6 +368,26 @@ func TestAccessResumeAfterClaimCleanupTimeout(t *testing.T) {
 	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, request, &entered)
 	if entered.GetSnapshot().GetDhmj() == nil {
 		t.Fatalf("地鼠确认无原座后应可改选麻将：%v", &entered)
+	}
+}
+
+// TestAccessSwitchClaimTimeoutKeepsCurrentTable 保护 Online 未确认换游戏时，原连接仍按原桌读取场景。
+func TestAccessSwitchClaimTimeoutKeepsCurrentTable(t *testing.T) {
+	gate, _, _ := startAccessBusinessFixture(t, "claim-reply-lost", nil)
+	client := dialAccess(t, gate)
+	accessLoginResponse(t, client, "alice", "password", &demopb.LoginResponse{})
+	var original demopb.EnterTableResponse
+	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE,
+		&demopb.EnterTableRequest{Game: "dhmj"}, &original)
+	response := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"})
+	if response.GetMsgId() != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
+		t.Fatalf("换游戏申请超时应返回错误：%v", response)
+	}
+	var snapshot demopb.GetTableSnapshotResponse
+	accessProcessResponse(t, client, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, demopb.MsgId_S2C_GET_TABLE_SNAPSHOT,
+		&demopb.GetTableSnapshotRequest{}, &snapshot)
+	if snapshot.GetSnapshot().GetDhmj() == nil || snapshot.GetSnapshot().GetTableId() != original.GetSnapshot().GetTableId() {
+		t.Fatalf("换游戏结果未知时丢失原桌路由：%v", &snapshot)
 	}
 }
 

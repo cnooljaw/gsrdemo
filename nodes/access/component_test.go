@@ -128,21 +128,21 @@ func TestLandlordEnterDiscardsMissingTableByID(t *testing.T) {
 	}
 }
 
-// TestLeaveAllowsGameSwitchOnlyAfterConfirmation 保护离桌未确认时保留连接路由；地鼠须等明确释放回执。
-func TestLeaveAllowsGameSwitchOnlyAfterConfirmation(t *testing.T) {
+// TestLeaveRetainsRouteUntilConfirmed 保护离桌未确认时保留连接路由；地鼠须等明确释放回执。
+func TestLeaveRetainsRouteUntilConfirmed(t *testing.T) {
 	for _, test := range []struct {
-		game, next string
-		service    cluster.ServiceName
-		command    runtime.CommandID
+		game    string
+		service cluster.ServiceName
+		command runtime.CommandID
 	}{
-		{"mole", "landlord", moleentry.ServiceName, moleentry.MoleLeaveGameCommand},
-		{"landlord", "dhmj", "old-table-service", landlordattack.TableLeaveCommand},
-		{"dhmj", "mole", "old-table-service", dhmjattack.TableLeaveCommand},
+		{"mole", moleentry.ServiceName, moleentry.MoleLeaveGameCommand},
+		{"landlord", "old-table-service", landlordattack.TableLeaveCommand},
+		{"dhmj", "old-table-service", dhmjattack.TableLeaveCommand},
 	} {
 		t.Run(test.game, func(t *testing.T) {
 			var callErr error
 			calls := 0
-			agent := &agent{session: agentSession{userID: 7, loginID: "current"}, call: fixtureClaimCall}
+			agent := &agent{session: agentSession{userID: 7, loginID: "current"}}
 			deps := componentDependencies{
 				Identity: agent.session.snapshot,
 				Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, cmd runtime.CommandID, args ...any) (any, error) {
@@ -162,10 +162,8 @@ func TestLeaveAllowsGameSwitchOnlyAfterConfirmation(t *testing.T) {
 			dhmj := newComDhmj(deps)
 			dhmj.tableID, dhmj.tableService = "old-table", "old-table-service"
 			game := map[string]gameComponent{"mole": mole, "landlord": landlord, "dhmj": dhmj}[test.game]
-			next := &fixtureGame{name: test.next}
-			agent.games = []gameComponent{game, next}
+			agent.games = []gameComponent{game}
 			handlers := agent.protocolHandlers()
-			enter := &demopb.EnterTableRequest{Game: test.next}
 			for _, failure := range []error{
 				runtime.ErrCallTimeout,
 				errors.New("连接中断"),
@@ -173,14 +171,8 @@ func TestLeaveAllowsGameSwitchOnlyAfterConfirmation(t *testing.T) {
 			} {
 				callErr = failure
 				response, err := requestWithHandlers(t, handlers, demopb.MsgId_C2S_LEAVE_TABLE, nil)
-				blocked, enterErr := requestWithHandlers(t, handlers, demopb.MsgId_C2S_ENTER_TABLE, enter)
-				var entry demopb.EnterTableResponse
-				if enterErr != nil || blocked.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) || proto.Unmarshal(blocked.Payload, &entry) != nil || entry.GetResumeGame() != test.game {
-					t.Fatalf("离桌未确认后应提示原游戏：%v %v", blocked, enterErr)
-				}
-				if !errors.Is(err, failure) || !game.Entered() ||
-					next.Entered() || response.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
-					t.Fatalf("离桌未确认却解除互斥：%v %v", response, err)
+				if !errors.Is(err, failure) || !game.Entered() || response.MsgId != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
+					t.Fatalf("离桌未确认却清除了原桌路由：%v %v", response, err)
 				}
 			}
 			callErr = runtime.ErrServiceNotFound
@@ -191,10 +183,6 @@ func TestLeaveAllowsGameSwitchOnlyAfterConfirmation(t *testing.T) {
 			if err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ACTION_ACK) || response.RequestId != 1 ||
 				game.Entered() || calls != 4 {
 				t.Fatalf("原服务已消失却未确认离桌：%v %v，调用次数 %d", response, err, calls)
-			}
-			response, err = requestWithHandlers(t, handlers, demopb.MsgId_C2S_ENTER_TABLE, enter)
-			if err != nil || response.MsgId != uint32(demopb.MsgId_S2C_ENTER_TABLE) || !next.Entered() {
-				t.Fatalf("离桌后无法进入另一游戏：%v %v", response, err)
 			}
 		})
 	}

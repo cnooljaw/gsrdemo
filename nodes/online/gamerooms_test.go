@@ -111,3 +111,68 @@ func TestRoomClaimRequiresActiveRoute(t *testing.T) {
 		t.Fatalf("拒绝申请却留下占用: %v %v", claim, err)
 	}
 }
+
+// TestRoomRolloutRequiresPrecheckedInstance 保护目标换代时拒绝旧预检，切换后节点重启仍能读取准确的切换记录。
+func TestRoomRolloutRequiresPrecheckedInstance(t *testing.T) {
+	store := gameClaimStore{client: startClaimRedis(t), prefix: "test:rollout"}
+	address, stop := startOnline(t, store)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	const game, room = "dhmj", "1001"
+	const oldNode, newNode = "dhmj-01", "dhmj-02"
+	if err := runOnlineAccess(ctx, address, "admin", t.TempDir(), func(self gsr.ServiceContext) error {
+		check := expectOnlineCall
+		if err := check(self, onlinerpc.GetRoomRolloutCommand, nil, game, room); err != nil {
+			return err
+		}
+		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), oldNode, "old-instance", ""); err != nil {
+			return err
+		}
+		if err := check(self, onlinerpc.SwitchRoomNodeCommand, uint64(1), game, room, oldNode, uint64(0)); err != nil {
+			return err
+		}
+		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), newNode, "candidate-1", ""); err != nil {
+			return err
+		}
+		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), newNode, "candidate-2", "candidate-1"); err != nil {
+			return err
+		}
+		if _, err := callOnline(self, onlinerpc.SwitchReadyRoomNodeCommand, game, room, newNode, "candidate-1", uint64(1), "operator"); !errors.Is(err, errRoomTargetChanged) {
+			return fmt.Errorf("目标换代后仍使用旧预检切换: %v", err)
+		}
+		if err := check(self, onlinerpc.GetRoomNodeCommand, map[string]any{"game_node": oldNode, "revision": uint64(1)}, game, room); err != nil {
+			return err
+		}
+		if expired, err := store.client.PExpireAt(ctx, store.prefix+":lease:"+oldNode, time.Unix(1, 0)).Result(); !expired || err != nil {
+			return fmt.Errorf("模拟原节点租约到期失败: %v %v", expired, err)
+		}
+		if err := check(self, onlinerpc.SwitchReadyRoomNodeCommand, uint64(2), game, room, newNode, "candidate-2", uint64(1), "operator"); err != nil {
+			return err
+		}
+		if _, err := callOnline(self, onlinerpc.SwitchReadyRoomNodeCommand, game, room, oldNode, "old-instance", uint64(1), "late-operator"); !errors.Is(err, errRoomRouteChanged) {
+			return fmt.Errorf("旧页面的操作覆盖了最新分配: %v", err)
+		}
+		return check(self, onlinerpc.SwitchReadyRoomNodeCommand, uint64(2), game, room, newNode, "candidate-2", uint64(2), "repeat")
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	stop()
+	address, _ = startOnline(t, store)
+	if err := runOnlineAccess(ctx, address, "admin", t.TempDir(), func(self gsr.ServiceContext) error {
+		value, err := callOnline(self, onlinerpc.GetRoomRolloutCommand, game, room)
+		if err != nil {
+			return err
+		}
+		record, _ := value.(map[string]any)
+		switchedAt, _ := record["switched_at_ms"].(int64)
+		if record["previous_node"] != oldNode || record["previous_instance_id"] != "old-instance" ||
+			record["game_node"] != newNode || record["instance_id"] != "candidate-2" || record["operator"] != "operator" ||
+			record["revision"] != uint64(2) || switchedAt <= 0 {
+			return fmt.Errorf("切换记录不完整或重复操作改写了记录: %v", record)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

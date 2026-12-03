@@ -73,7 +73,7 @@ func (game *fixtureGame) Disconnect(self gsr.ServiceContext) error {
 	return nil
 }
 
-// TestAgentGameListAdmissionAndDispatch 保护第三个游戏只加入清单即可注册两种入口、参与互斥，通用登录不受游戏路由影响。
+// TestAgentGameListAdmissionAndDispatch 保护新增组件可由名称选中并注册两种入口，通用登录不受游戏路由影响。
 func TestAgentGameListAdmissionAndDispatch(t *testing.T) {
 	registry, err := protocol.NewRegistry(demopb.MessageCatalogDemoV1Game)
 	if err != nil {
@@ -102,8 +102,8 @@ func TestAgentGameListAdmissionAndDispatch(t *testing.T) {
 	if got, err := agent.gameForEntry(third.Name()); err != nil || got != third {
 		t.Fatalf("未选择当前游戏供重入：%v %v", got, err)
 	}
-	if _, err := agent.gameForEntry(first.Name()); !errors.Is(err, resumeGameRequired(third.Name())) {
-		t.Fatal(err)
+	if got, err := agent.gameForEntry(first.Name()); err != nil || got != first {
+		t.Fatalf("本地旧桌路由阻止选择目标组件：%v %v", got, err)
 	}
 	if err := agent.onLogin(nil, protocol.Context{}, &demopb.LoginRequest{}); !errors.Is(err, errAlreadyLoggedIn) {
 		t.Fatal(err)
@@ -121,9 +121,8 @@ func TestAgentGameListAdmissionAndDispatch(t *testing.T) {
 	if !slices.Equal(calls, []string{"command", "protocol"}) {
 		t.Fatal(calls)
 	}
-	third.entered = false
-	if got, err := agent.gameForEntry(first.Name()); err != nil || got != first {
-		t.Fatalf("离开后未找到目标游戏：%v %v", got, err)
+	if _, err := agent.gameForEntry("unknown"); !errors.Is(err, errTableGameUnavailable) {
+		t.Fatalf("接受了未注册的游戏：%v", err)
 	}
 	agent.session.userID, agent.session.loginID = 0, ""
 	if _, err := agent.gameForEntry(third.Name()); !errors.Is(err, errLoginRequired) {

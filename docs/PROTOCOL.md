@@ -51,7 +51,7 @@
 | `resume_game string` | 账号仍占用该游戏，对该游戏发起 `resume_only=true` 的请求 |
 | `original_table_gone` | 原座已消失，或已无原占用。Access 已清除本连接的旧桌路由，玩家可以在当前连接重新选择游戏 |
 
-登录回包有 `resume_game` 时，客户端优先恢复该游戏。普通入桌发现同一游戏仍有占用时，也只恢复原桌。若恢复时游戏节点报告占用已变更，Access 向 Online 核对当前占用后再返回业务结果。超时和通信故障仍走通用错误处理，已有占用留待后续核对。
+登录回包有 `resume_game` 时，客户端优先恢复该游戏。普通入桌发现同一游戏仍有占用时，只恢复原桌；占用属于另一游戏时，返回 `resume_game`。旧游戏占用失效后，一次普通 `EnterTable` 即可在同一连接进入新游戏。若恢复时游戏节点报告占用已变更，Access 向 Online 核对当前占用后再返回业务结果。超时和通信故障仍走通用错误处理。
 
 `room_id` 用于斗地主新入桌选房。现有固定节点演示可省略。恢复时沿用原占用的房间与节点，传入另一个房间号也先恢复原桌。入桌和快照回包中的 `TableSnapshot.room_id` 是实际所在房间，固定节点演示未选房时为空。
 
@@ -233,14 +233,18 @@ Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice
 | `StartGameNodeCommand` | 7 | 游戏节点启动方，Call | `gameNode, instanceID, stoppedInstanceID string` | 返回 `int64` 剩余租约毫秒，`0` 表示未取得。正常申请传空旧实例 ID，现有租约到期后可取得。确认旧进程已退出时传其实例 ID，匹配当前实例后立即替换。重复提交仍有效的同一实例只返回剩余时间 |
 | `RenewGameNodeCommand` | 8 | 当前游戏实例，Call | `gameNode, instanceID string` | 有效实例续期后返回 `int64` 租期毫秒，`0` 表示该实例已无法续约 |
 | `GetRoomNodeCommand` | 9 | 可信运维调用方，Call | `game, roomID string` | 当前接客节点 `game_node string` 和 `revision uint64`，房间未配置返回 nil |
-| `SwitchRoomNodeCommand` | 10 | 可信运维调用方，Call | `game, roomID, gameNode string, expectedRevision uint64` | 原子切换接客节点，返回新的 `revision uint64`。首次配置传 `0`；修订号不匹配返回 `online.room_route_changed`，目标无有效租约返回 `online.game_node_unavailable` |
+| `SwitchRoomNodeCommand` | 10 | 现有斗地主命令行，Call | `game, roomID, gameNode string, expectedRevision uint64` | 核对房间修订号和目标租约后切换，返回 `revision uint64` |
 | `ClaimRoomGameCommand` | 11 | 房间入桌调用方，Call | `U, L, game, roomID, claimID string` | 先返回仍有效的原占用；无原占用时，按房间的当前接客节点创建占用。房间未配置或当前节点租约已失效时返回 `online.room_unavailable` |
+| `SwitchReadyRoomNodeCommand` | 12 | 可信运维调用方，Call | `game, roomID, gameNode, instanceID string, expectedRevision uint64, operator string` | 核对房间修订号与预检实例，原子写入新分配和最近一次切换记录。返回 `revision uint64` |
+| `GetRoomRolloutCommand` | 13 | 可信运维调用方，Call | `game, roomID string` | 最近一次切换记录。含 `game_node/instance_id/previous_node/previous_instance_id/operator string`、`revision uint64`、`switched_at_ms int64`。没有记录返回 nil |
+
+运维先确认目标的游戏、房间及接客就绪状态，再携其实例 ID 切换。首次开房传修订号 0。旧修订号返回 `online.room_route_changed`，目标无有效租约返回 `online.game_node_unavailable`，目标换代返回 `online.room_target_changed`。修订号及目标校验通过后，重复指定当前接客节点会返回当前修订号，保留原切换记录。切换结果未知时，先读取当前分配和最近一次记录。记录里的实例 ID 表示切换当时的实例。
 
 位置 map 含 `login_id/access_node/agent_name string`。不同 LoginID 按目录实际处理顺序替换；当前 LoginID 绑定不同地址报冲突，不修改状态。已被替换或解绑的旧 LoginID 不得再次 Bind；有限的当前重复提交规则不是永久幂等。
 
 Bind 超时可能已经生效，access 不自动重发，只尝试清理候选 LoginID 并关闭连接；Lookup 只给当时快照，不证明远端从未执行。位置命中不保证连接仍然存活；旧连接清理不会删除新绑定，Online 重启后需要显式登录重建。
 
-占用 map 含 `game/game_node/claim_id string`。绑定进程实例时另有 `instance_id string`，按房间申请时还有 `room_id string`。滚服只改变后续房间分配，现有占用保留申请时的实际 `game_node` 和 `instance_id`。切换回包未知时，运维先读取房间的节点和修订号。Access 收到斗地主选房请求时使用 `ClaimRoomGameCommand`。其他固定节点演示入口使用 `ClaimGameCommand`。
+占用 map 含 `game/game_node/claim_id string`。绑定进程实例时另有 `instance_id string`，按房间申请时还有 `room_id string`。滚服只改变后续房间分配，现有占用保留申请时的实际 `game_node` 和 `instance_id`。Access 收到斗地主选房请求时使用 `ClaimRoomGameCommand`。其他固定节点演示入口使用 `ClaimGameCommand`。
 
 读取或申请时会回收已失效实例的旧占用。普通申请目标已登记但暂无有效租约时，返回 `online.game_node_unavailable`。Access 为每次新占用生成新的 ID。`online.stale_login` 表示登录已失效。占用申请超时或回包异常时，Access 尚未转发入桌，只用本次生成的 ID 尝试一次条件释放，再返回原错误。按房间申请时，Access 先确认候选占用及其实际节点，再释放。
 

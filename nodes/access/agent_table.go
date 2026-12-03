@@ -30,7 +30,7 @@ type gameEntry struct {
 func (agent *agent) onEnterTable(self gsr.CommandContext, reply protocol.Context, request *demopb.EnterTableRequest) error {
 	game, err := agent.gameForEntry(request.Game)
 	if err != nil {
-		return replyEnterFailure(reply, nil, err)
+		return err
 	}
 	roomID := request.GetRoomId()
 	if roomID != "" && game.Name() != "landlord" {
@@ -39,6 +39,12 @@ func (agent *agent) onEnterTable(self gsr.CommandContext, reply protocol.Context
 	entry, err := agent.claimEntry(self, game.Name(), roomID, request.GetResumeOnly())
 	if err != nil {
 		return replyEnterFailure(reply, game, err)
+	}
+	// Online 确认了唯一有效的占用，其他游戏的本地路由可以清除。
+	for _, previous := range agent.games {
+		if previous.Name() != game.Name() {
+			previous.ClearTableRoute()
+		}
 	}
 	snapshot, err := game.EnterTable(self, entry)
 	if err != nil {
@@ -161,27 +167,17 @@ func entryStatusIs(err error, code runtime.ErrorCode) bool {
 	return errors.As(err, &status) && status.Code == code
 }
 
-// gameForEntry 在同一次遍历中找到目标组件并检查同连接的入桌互斥。
+// gameForEntry 核对登录并选择目标组件。游戏占用由 Online 判定。
 func (agent *agent) gameForEntry(name string) (gameComponent, error) {
 	if err := agent.session.snapshot().RequireLogin(); err != nil {
 		return nil, err
 	}
-	var target gameComponent
-	var occupied string
 	for _, game := range agent.games {
 		if game.Name() == name {
-			target = game
-		} else if game.Entered() {
-			occupied = game.Name()
+			return game, nil
 		}
 	}
-	if target == nil {
-		return nil, errTableGameUnavailable
-	}
-	if occupied != "" {
-		return nil, resumeGameRequired(occupied)
-	}
-	return target, nil
+	return nil, errTableGameUnavailable
 }
 
 func (agent *agent) currentTableGame() (gameComponent, error) {

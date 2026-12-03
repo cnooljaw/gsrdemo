@@ -365,12 +365,16 @@ func verifyDhmjLeaseRecovery(t *testing.T, ctx context.Context, gate string, pla
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	// 原连接仍有旧桌路由，先按公共恢复协议确认旧桌已消失。
-	accessExpectOriginalTableGone(t, client, "dhmj")
 	var enter demopb.EnterTableResponse
 	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, mole, &enter)
 	if enter.GetSnapshot().GetMole() == nil {
-		t.Fatal("麻将租约到期后仍阻挡进入地鼠")
+		t.Fatalf("麻将租约到期后，原连接未直接进地鼠：%v", &enter)
+	}
+	var snapshot demopb.GetTableSnapshotResponse
+	accessProcessResponse(t, client, demopb.MsgId_C2S_GET_TABLE_SNAPSHOT, demopb.MsgId_S2C_GET_TABLE_SNAPSHOT,
+		&demopb.GetTableSnapshotRequest{}, &snapshot)
+	if snapshot.GetSnapshot().GetMole() == nil || snapshot.GetSnapshot().GetTableId() != enter.GetSnapshot().GetTableId() {
+		t.Fatalf("换游戏后公共快照未走新桌：%v", &snapshot)
 	}
 	dhmjProcessAction(t, client, demopb.MsgId_C2S_LEAVE_TABLE, &demopb.LeaveTableRequest{})
 }

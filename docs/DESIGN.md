@@ -101,7 +101,7 @@ GSR、nbgameserver、ServerLogic/hlddz 和 GoServerActorFsm 的相邻仓库只�
 
 Agent 通过唯一 `games` 清单组装 [comMole](../nodes/access/commole.go)、[comLandlord](../nodes/access/comlandlord.go) 和 [comDhmj](../nodes/access/comdhmj.go)。同包组件实现 [gameComponent](../nodes/access/component.go) 的入桌、快照和离桌；有准备阶段的组件另实现 `ReadyTable`。`Entered` 由当前连接的桌路由推导，用于分发和断线清理。已知路由在回包校验失败或结果未知时仍可用于清理。
 
-[账号准入](../nodes/access/agent_table.go)在入桌时原子取得 Online 占用，已有目标游戏则只恢复原桌。通过登录提示发起的恢复请求只读占用。斗地主按房间申请时，Access 保存占用中的实际节点，与目录返回的牌桌地址一起用于恢复、桌内动作和断线清理。斗地主和麻将共用 [joinNamedTable](../nodes/access/component_table.go) 查目录和直呼本桌。后续每个玩法动作仍由游戏核对桌上的 LoginID。释放条件与客户端流程见[公共桌协议](PROTOCOL.md#13-公共桌协议)和 [Online RPC](PROTOCOL.md#23-online登录位置与游戏占用)。
+[账号准入](../nodes/access/agent_table.go)以 Online 的占用结果为准。普通入桌原子申请占用，恢复请求只读占用。Online 确认目标游戏的占用后，Agent 清除本连接缓存的其他游戏路由。申请结果未知时保留当前路由。斗地主按房间申请时，Access 保存占用中的实际节点，与目录返回的牌桌地址一起用于恢复、桌内动作和断线清理。斗地主和麻将共用 [joinNamedTable](../nodes/access/component_table.go) 查目录和直呼本桌。后续每个玩法动作仍由游戏核对桌上的 LoginID。客户端流程见[公共桌协议](PROTOCOL.md#13-公共桌协议)和 [Online RPC](PROTOCOL.md#23-online登录位置与游戏占用)。
 
 组件通过 [componentDependencies](../nodes/access/component.go) 读取当前身份快照、执行有界 Call 和向客户端 Push。入桌准入由 Agent 统一检查。[组装器](../nodes/access/agent_handlers.go) 集中注册 Agent 的认证、登录和桌请求，合并各游戏的注册表。组装时拒绝空白或重复的游戏名、重复编号及占用 Gate 断线命令。每条推送按命令编号直接绑定处理方法，完整列表见 [Access 回调协议](PROTOCOL.md#27-回调-access快照校正与旧登录替换)。
 
@@ -116,7 +116,7 @@ TypeScript CLI 完成密码认证再 Token 登录，也可显式保存 0600 Toke
 - **登录位置**在内存。Bind 替换位置，Lookup 读取位置，Unbind 只清除匹配的 LoginID。Online 重启后靠显式登录重建，桌内动作校验桌上的登录身份，不持续查 Online。
 - **游戏占用**在 Redis。每个 UserID 最多一条，换连接或解绑不删除。已登记租约的节点，其占用绑定当前进程实例。Online 在读取或申请时用一次 Redis 原子操作核对租约并清除过期实例的记录。账号记录随访问回收。未登记租约的节点继续由游戏确认回收。
 - **游戏节点租约**在 Redis。Online 按节点名保存当前实例 ID 及 30 秒租约，仅当前有效实例可以续约。可信启动方确认旧进程退出后，可带旧实例 ID 原子换代，旧占用随即失效。旧实例退出未确认时，新实例在租约期满后可取得租约。三个游戏节点均已接入，[斗地主滚服](#64-同房间滚服)期间两个 NodeID 各自续约。
-- **房间分配**在 Redis。每个游戏的每个房间只有一个当前接客 `NodeID`。运维在新节点就绪后，按房间修订号切换。按房间申请占用时，在同一次 Redis 操作中读取当前节点并写入新占用。已有有效占用保留原节点和实例，原节点可以继续续约。Access 已接入斗地主选房与按原节点恢复。
+- **房间分配**在 Redis。每个游戏的每个房间只有一个当前接客 `NodeID`。公共切换接口同时核对房间修订号和预检取得的目标实例 ID，原子写入接客节点和最近一次切换记录。记录包含前后实例、操作者和时间。按房间申请占用时，在同一次 Redis 操作中读取当前节点并写入新占用。已有有效占用保留原节点和实例，原节点可以继续续约。Access 已接入斗地主选房与按原节点恢复。
 
 Online 重启沿用 Redis 中的占用、租约和房间分配。Redis 访问有 500 毫秒预算，存储失败时返回错误，内存位置命令继续独立处理。
 
@@ -465,7 +465,7 @@ Call 超时、临时故障或回执不完整时，牌桌间隔至少 1 秒重提
 
 ### 节点换代与停服
 
-[MainService](../nodes/dhmj/main_service.go) 使用固定 `dhmj` NodeID。宿主持有本地进程锁，MainService 先向 Online 登记实例、加载 Redis 待结算请求，再开放 Cluster。新进程从空桌接客，用 GSR After 逐笔补交已保存的原结算，确认后删除待记录。客户端登录或申请游戏占用时，Online 清除旧实例占用。原连接仍缓存旧桌地址时，先用恢复请求取回 `original_table_gone`，再进入其他游戏。
+[MainService](../nodes/dhmj/main_service.go) 使用固定 `dhmj` NodeID。宿主持有本地进程锁，MainService 先向 Online 登记实例、加载 Redis 待结算请求，再开放 Cluster。新进程从空桌接客，用 GSR After 逐笔补交已保存的原结算，确认后删除待记录。换代、租约过期后的入桌沿用[公共桌协议](PROTOCOL.md#13-公共桌协议)。
 
 续约间隔与本地时间余量沿用[地鼠的进程租约](#51-规则与状态归属)。MainService 将续约后的截止时间发给目录，牌桌随现有成员核对读取该时间。牌桌本地截止后暂停手动与托管操作，只允许 Pulse 向同进程目录确认续约。节点实际到期时，目录拒绝业务、牌桌停止新的结算提交，MainService 结束运行。已发出的结算以原 OperationID 核对并幂等补交。
 
@@ -475,6 +475,7 @@ Call 超时、临时故障或回执不完整时，牌桌间隔至少 1 秒重提
 
 | 方向 | 待完成内容与边界 |
 | --- | --- |
+| 公共滚服与控制台 | 斗地主接入公共切换入口并上报排空进度，控制台按房间展示接客节点、进行中牌局和待结算状态。麻将接入后保留离线玩家结算后 30 秒的回看窗口。地鼠接入后停止接收新命中，按批结清已接纳的操作再释放占用。 |
 | 牌局资金预留（草案，暂不实现） | 为牌局预留额度，附属小游戏实时使用剩余可用余额；不再按“游戏期间禁止整个钱包的其他扣款”推进。额度、封顶基准、并发与异常释放规则待确认，见下方草案。 |
 | 第三方认证 | 微信、苹果及渠道尚未接入；接入时再定义身份映射与认证校验，成功后复用平台 Token 登录。不预建空 Provider 或新节点。 |
 | 历史存储 | 短 ID、按日表、冷热归档和清理策略尚未实施；不能在破坏原 ID 幂等约束的情况下直接删除去重记录。 |

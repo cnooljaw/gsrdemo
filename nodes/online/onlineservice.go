@@ -35,6 +35,10 @@ const (
 	switchRoomNodeCommand runtime.CommandID = 10
 	// claimRoomGameCommand 按房间当前节点申请占用，有原占用时返回原占用。
 	claimRoomGameCommand runtime.CommandID = 11
+	// switchReadyRoomNodeCommand 按房间修订号与预检实例切换。
+	switchReadyRoomNodeCommand runtime.CommandID = 12
+	// getRoomRolloutCommand 读取房间最近一次切换记录。
+	getRoomRolloutCommand runtime.CommandID = 13
 )
 
 var (
@@ -70,17 +74,19 @@ var _ gsr.Service = (*onlineService)(nil)
 func newOnlineService(claims gameClaimStore) *onlineService {
 	service := &onlineService{locations: make(map[uint64]onlineLocation), claims: claims}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
-		bindCommand:           service.handleBind,
-		lookupCommand:         service.handleLookup,
-		unbindCommand:         service.handleUnbind,
-		getGameCommand:        service.handleGetGame,
-		claimGameCommand:      service.handleClaimGame,
-		releaseGameCommand:    service.handleReleaseGame,
-		startGameNodeCommand:  service.handleStartGameNode,
-		renewGameNodeCommand:  service.handleRenewGameNode,
-		getRoomNodeCommand:    service.handleGetRoomNode,
-		switchRoomNodeCommand: service.handleSwitchRoomNode,
-		claimRoomGameCommand:  service.handleClaimRoomGame,
+		bindCommand:                service.handleBind,
+		lookupCommand:              service.handleLookup,
+		unbindCommand:              service.handleUnbind,
+		getGameCommand:             service.handleGetGame,
+		claimGameCommand:           service.handleClaimGame,
+		releaseGameCommand:         service.handleReleaseGame,
+		startGameNodeCommand:       service.handleStartGameNode,
+		renewGameNodeCommand:       service.handleRenewGameNode,
+		getRoomNodeCommand:         service.handleGetRoomNode,
+		switchRoomNodeCommand:      service.handleSwitchRoomNode,
+		claimRoomGameCommand:       service.handleClaimRoomGame,
+		switchReadyRoomNodeCommand: service.handleSwitchReadyRoomNode,
+		getRoomRolloutCommand:      service.handleGetRoomRollout,
 	})
 	return service
 }
