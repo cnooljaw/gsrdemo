@@ -43,6 +43,8 @@ type attackService struct {
 	pulse              runtime.ServiceID
 	settledAt          time.Time
 	nextDirectoryCheck time.Time
+	leaseDeadline      time.Time
+	instance           string
 }
 
 var _ gsr.Service = (*attackService)(nil)
@@ -81,6 +83,9 @@ func (*attackService) OnStop(context.Context) error { return nil }
 func (service *attackService) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
 	if cmd == tableTickCommand && self.Source() != service.pulse {
 		return nil, runtime.ErrUnknownCommand
+	}
+	if cmd != tableTickCommand && !leaseValid(service.leaseDeadline, time.Now()) {
+		return nil, errNodeLeaseExpired
 	}
 	return service.dispatcher.Handle(self, cmd, args...)
 }
@@ -133,6 +138,14 @@ func (service *attackService) handleTrustee(self gsr.CommandContext, seat int, e
 
 func (service *attackService) handleTick(self gsr.CommandContext) error {
 	now := time.Now()
+	if !leaseValid(service.leaseDeadline, now) {
+		// 牌桌可能尚未收到本节点已经确认的续约。先核对目录，本次 Tick 暂停推进。
+		if now.Before(service.nextDirectoryCheck) {
+			return errNodeLeaseExpired
+		}
+		service.nextDirectoryCheck = now.Add(tableSweepPeriod)
+		return service.reconcileSeats(self)
+	}
 	if service.started {
 		service.game.tick(now)
 		service.sendEvents(self)
@@ -144,12 +157,18 @@ func (service *attackService) handleTick(self gsr.CommandContext) error {
 	}
 	if service.tableID != "" && !now.Before(service.nextDirectoryCheck) {
 		service.nextDirectoryCheck = now.Add(tableSweepPeriod)
-		return service.reconcileSeats(self, now)
+		if err := service.reclaimSeats(self, time.Now()); err != nil {
+			return err
+		}
+		return service.reconcileSeats(self)
 	}
 	return nil
 }
 
 func (service *attackService) settle(self gsr.ServiceContext) error {
+	if !leaseValid(service.leaseDeadline, time.Now()) {
+		return errNodeLeaseExpired
+	}
 	if service.settlement == nil {
 		var users [seatCount]uint64
 		for seat, player := range service.players {
@@ -164,7 +183,7 @@ func (service *attackService) settle(self gsr.ServiceContext) error {
 		service.settlement = &roundSettlement{operation: operation}
 	}
 	settlement := service.settlement
-	settlement.advance(self, service.journal)
+	settlement.advance(self, service.journal, service.leaseDeadline)
 	if settlement.receipt == nil || !service.settledAt.IsZero() {
 		return nil
 	}

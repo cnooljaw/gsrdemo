@@ -65,8 +65,11 @@ func (service *attackService) handleJoinGame(self gsr.CommandContext, uid uint64
 	if rejoin && service.players[seat].claimID != claimID {
 		return nil, errGameClaimMismatch
 	}
-	if err := checkGameClaim(self, uid, login, claimID); err != nil {
+	if err := checkGameClaim(self, uid, login, claimID, service.instance); err != nil {
 		return nil, err
+	}
+	if !leaseValid(service.leaseDeadline, time.Now()) {
+		return nil, errNodeLeaseExpired
 	}
 	member := gametable.Member{UserID: uid, LoginID: login, Membership: membership}
 	if resumeOnly && !rejoin {
@@ -111,6 +114,9 @@ func (service *attackService) handleJoinGame(self gsr.CommandContext, uid uint64
 		}
 		return nil, errSeatExpired
 	}
+	if !leaseValid(service.leaseDeadline, time.Now()) {
+		return nil, errNodeLeaseExpired
+	}
 	resume := rejoin && (!player.connected() || player.LoginID != login)
 	player.Member, player.access, player.agent = member, cluster.NodeID(access), cluster.ServiceName(agent)
 	player.claimID = claimID
@@ -148,6 +154,9 @@ func (service *attackService) handleReady(self gsr.CommandContext, uid uint64, l
 	if amount < minimumBalance {
 		return false, errFunds
 	}
+	if !leaseValid(service.leaseDeadline, time.Now()) {
+		return false, errNodeLeaseExpired
+	}
 	for i, player := range service.players {
 		if i != seat && !player.ready {
 			service.players[seat].ready = true
@@ -166,6 +175,9 @@ func (service *attackService) handleReady(self gsr.CommandContext, uid uint64, l
 	}
 	if _, err := service.callDirectory(self, sealCommand, string(service.tableID)); err != nil {
 		return false, err
+	}
+	if !leaseValid(service.leaseDeadline, time.Now()) {
+		return false, errNodeLeaseExpired
 	}
 	service.players[seat].ready = true
 	service.pushSeat(self, seat, uid, true, true, 0)
@@ -261,10 +273,7 @@ func (service *attackService) reclaimSeats(self gsr.ServiceContext, now time.Tim
 	return nil
 }
 
-func (service *attackService) reconcileSeats(self gsr.ServiceContext, now time.Time) error {
-	if err := service.reclaimSeats(self, now); err != nil {
-		return err
-	}
+func (service *attackService) reconcileSeats(self gsr.ServiceContext) error {
 	var members [seatCount]gametable.Member
 	for seat, player := range service.players {
 		members[seat] = player.Member
@@ -273,11 +282,17 @@ func (service *attackService) reconcileSeats(self gsr.ServiceContext, now time.T
 	if err != nil {
 		return err
 	}
-	live, ok := value.(bool)
+	result, ok := value.(reservationReconciliation)
 	if !ok {
 		return errInvalidReply
 	}
-	if !live && members == ([seatCount]gametable.Member{}) && (service.settlement == nil || service.settlement.cleared) {
+	if !leaseValid(result.deadline, time.Now()) {
+		return errNodeLeaseExpired
+	}
+	if result.deadline.After(service.leaseDeadline) {
+		service.leaseDeadline = result.deadline
+	}
+	if !result.occupied && members == ([seatCount]gametable.Member{}) && (service.settlement == nil || service.settlement.cleared) {
 		self.Exit()
 	}
 	return nil

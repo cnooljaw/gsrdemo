@@ -203,11 +203,11 @@ type roundSettlement struct {
 }
 
 // advance 由牌桌或启动恢复 Service 串行调用。拿到回执后只重试清理。
-func (s *roundSettlement) advance(self gsr.ServiceContext, journal settlementJournal) {
+func (s *roundSettlement) advance(self gsr.ServiceContext, journal settlementJournal, deadline time.Time) {
 	if s.cleared || s.paused || time.Now().Before(s.retryAt) {
 		return
 	}
-	if err := s.deliver(self, journal); err != nil {
+	if err := s.deliver(self, journal, deadline); err != nil && !errors.Is(err, errNodeLeaseExpired) {
 		s.retryAt = time.Now().Add(settlementRetryDelay)
 		var status *runtime.StatusError
 		s.paused = errors.As(err, &status) && status.Class == runtime.ErrorClassDomain && status.Code != "settlement.store_unavailable" ||
@@ -216,7 +216,10 @@ func (s *roundSettlement) advance(self gsr.ServiceContext, journal settlementJou
 	}
 }
 
-func (s *roundSettlement) deliver(self gsr.ServiceContext, journal settlementJournal) error {
+func (s *roundSettlement) deliver(self gsr.ServiceContext, journal settlementJournal, deadline time.Time) error {
+	if !leaseValid(deadline, time.Now()) {
+		return errNodeLeaseExpired
+	}
 	if s.receipt == nil {
 		if !s.saved {
 			ctx, cancel := context.WithTimeout(context.Background(), journalTimeout)
@@ -226,6 +229,9 @@ func (s *roundSettlement) deliver(self gsr.ServiceContext, journal settlementJou
 				return err
 			}
 			s.saved = true
+		}
+		if !leaseValid(deadline, time.Now()) {
+			return errNodeLeaseExpired
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 		value, err := self.Cluster().Call(ctx, "settlement", settlementwrite.ServiceName, settlementwrite.SettleTransferGroupWithFeesCommand, s.operation.wire())

@@ -13,6 +13,7 @@ import (
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/logging"
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
 	"github.com/cnooljaw/gsrdemo/common/model"
 	"github.com/redis/go-redis/v9"
 )
@@ -60,18 +61,23 @@ func run() (result error) {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	journal := settlementJournal{client: client, key: config.RedisKey}
-	wait, stop := context.WithTimeout(ctx, callTimeout)
-	pending, err := journal.load(wait)
-	stop()
+	process, err := gamenode.Open(node.LogDirectory, node.Listen)
 	if err != nil {
-		return fmt.Errorf("读取定海麻将待结算请求：%w", err)
+		return err
 	}
+	defer func() { result = errors.Join(result, process.Close()) }()
 	nodes := make(map[cluster.NodeID]string, len(node.Nodes))
 	for name, address := range node.Nodes {
 		nodes[cluster.NodeID(name)] = address
 	}
-	return gsr.Run(ctx, gsr.Config{
+	runContext, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	err = gsr.Run(runContext, gsr.Config{
 		Logging: logging.Config{Directory: node.LogDirectory},
 		Cluster: gsr.ClusterConfig{Nodes: nodes},
-	}, &mainService{node: cluster.NodeID(node.Listen), rules: config.Room, journal: journal, pending: pending})
+	}, &mainService{node: cluster.NodeID(node.Listen), rules: config.Room, journal: journal, process: process, stop: stop})
+	if cause := context.Cause(runContext); cause != nil && !errors.Is(cause, context.Canceled) {
+		return errors.Join(err, cause)
+	}
+	return err
 }

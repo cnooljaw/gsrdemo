@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ const (
 	dhmjOutageNone dhmjOutageMode = iota
 	dhmjOutageRejoin
 	dhmjOutageAllOffline
+	dhmjOutageRestart
 )
 
 // TestAccessDhmjSettlementOutageLiveMySQL 保护结算服中断期间重登与全员离线托管，两者均按原 OperationID 唯一入账。
@@ -28,6 +30,11 @@ func TestAccessDhmjSettlementOutageLiveMySQL(t *testing.T) {
 	t.Run("全员离线托管结算", func(t *testing.T) {
 		runAccessClientsLiveMySQL(t, 4, 1, "dhmj", dhmjOutageAllOffline)
 	})
+}
+
+// TestAccessDhmjLeaseRecoveryLiveMySQL 保护同名换代补交原结算、登录清除旧占用，以及再次停机后租约到期释放账号。
+func TestAccessDhmjLeaseRecoveryLiveMySQL(t *testing.T) {
+	runAccessClientsLiveMySQL(t, 4, 1, "dhmj", dhmjOutageRestart)
 }
 
 func joinDhmjProcessTable(t *testing.T, gate string, player accessDemoPlayer, resume, checkSwitch bool) (*accessClient, *demopb.TableSnapshot) {
@@ -126,7 +133,7 @@ func finishDhmjWithSettlementOffline(t *testing.T, ctx context.Context, seats [4
 }
 
 func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, players []accessDemoPlayer, db *sql.DB,
-	ids *[]string, settlement accessNodeProcess, redisAddress string, mode dhmjOutageMode) {
+	ids *[]string, dhmj, settlement accessNodeProcess, redisAddress string, mode dhmjOutageMode) {
 	t.Helper()
 	var seats [4]*accessClient
 	var members [4]accessDemoPlayer
@@ -221,6 +228,28 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 		t.Fatal("恢复前的原结算请求丢失或变化")
 	}
 
+	if mode == dhmjOutageRestart {
+		stopDhmjProcess(t, dhmj)
+		dhmj.process = startAccessProcess(t, dhmj.binary, []string{"-config", dhmj.config}, dhmj.address)
+		for seat, client := range seats {
+			_ = client.Close()
+			player := members[seat]
+			current := dialAccess(t, gate)
+			var login demopb.LoginResponse
+			accessLoginResponse(t, current, player.username, player.password, &login)
+			if login.GetUserId() != player.id || login.GetResumeGame() != "" {
+				t.Fatalf("换代后登录仍提示恢复原麻将桌：%v", &login)
+			}
+			claim := accessGameClaimKey + ":" + strconv.FormatUint(player.id, 10)
+			if len(accessProcessRedis(t, ctx, redisAddress, "GET", claim)) != 0 {
+				t.Fatalf("换代后残留原账号占用：%d", player.id)
+			}
+			_ = current.Close()
+		}
+		if again := accessProcessRedis(t, ctx, redisAddress, "HGET", accessRedisKey, originalID); !bytes.Equal(saved, again) {
+			t.Fatal("同名重启改变了原结算请求")
+		}
+	}
 	startAccessProcess(t, settlement.binary, []string{"-config", settlement.config}, settlement.address)
 	accessWaitCommitted(t, ctx, db, originalID)
 	deadline = time.Now().Add(5 * time.Second)
@@ -229,6 +258,10 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 			t.Fatal("确认入账后 Redis 待记录未清理")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	if mode == dhmjOutageRestart {
+		verifyDhmjLeaseRecovery(t, ctx, gate, members, table, db, dhmj, redisAddress, originalID)
+		return
 	}
 	receipts := make(map[uint64]*demopb.DhmjSettlement, len(players))
 	for seat, client := range seats {
@@ -293,4 +326,51 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 		}
 		dhmjProcessAction(t, seats[0], demopb.MsgId_C2S_LEAVE_TABLE, &demopb.LeaveTableRequest{})
 	}
+}
+
+func stopDhmjProcess(t *testing.T, node accessNodeProcess) {
+	t.Helper()
+	if err := node.process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	waitAccessProcessListenerClosed(t, node.address)
+}
+
+func verifyDhmjLeaseRecovery(t *testing.T, ctx context.Context, gate string, players [4]accessDemoPlayer, oldTable string,
+	db *sql.DB, node accessNodeProcess, redisAddress, operationID string) {
+	t.Helper()
+	var operations int
+	var debit, credit int64
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(SUM(debit),0), COALESCE(SUM(credit),0) FROM settlement_operations WHERE operation_id=?", operationID).
+		Scan(&operations, &debit, &credit); err != nil || operations != 1 || debit-credit != 200 {
+		t.Fatalf("原 ID 未唯一结算四人总手续费：operations=%d debit=%d credit=%d err=%v", operations, debit, credit, err)
+	}
+	for _, player := range players {
+		var version uint64
+		if err := db.QueryRowContext(ctx, "SELECT version FROM silver_balances WHERE user_id=?", player.id).Scan(&version); err != nil || version != 2 {
+			t.Fatalf("用户 %d 钱包未恰好更新一次：version=%d err=%v", player.id, version, err)
+		}
+	}
+	client, view := joinDhmjProcessTable(t, gate, players[0], false, false)
+	if view.GetTableId() == "" || view.GetTableId() == oldTable {
+		t.Fatal("同名节点重启后未进入新桌")
+	}
+	stopDhmjProcess(t, node)
+	mole := &demopb.EnterTableRequest{Game: "mole"}
+	accessExpectResumeGame(t, client, mole, "dhmj")
+	deadline := time.Now().Add(32 * time.Second)
+	for string(accessProcessRedis(t, ctx, redisAddress, "EXISTS", accessGameClaimKey+":lease:dhmj")) != "0" {
+		if time.Now().After(deadline) {
+			t.Fatal("停服后麻将租约没有到期")
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	// 原连接仍有旧桌路由，先按公共恢复协议确认旧桌已消失。
+	accessExpectOriginalTableGone(t, client, "dhmj")
+	var enter demopb.EnterTableResponse
+	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, mole, &enter)
+	if enter.GetSnapshot().GetMole() == nil {
+		t.Fatal("麻将租约到期后仍阻挡进入地鼠")
+	}
+	dhmjProcessAction(t, client, demopb.MsgId_C2S_LEAVE_TABLE, &demopb.LeaveTableRequest{})
 }

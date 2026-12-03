@@ -13,6 +13,8 @@ import (
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/logging"
 	"github.com/cnooljaw/gsr/runtime"
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
+	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 	"github.com/cnooljaw/gsrdemo/common/rpc/settlementwrite"
 	"github.com/redis/go-redis/v9"
 )
@@ -87,6 +89,15 @@ func (b *settlementBackend) Handle(_ gsr.CommandContext, cmd runtime.CommandID, 
 	return drawReceipt(pending[0].operation), nil
 }
 
+type settlementRecoveryOnline struct{ directoryBackend }
+
+func (settlementRecoveryOnline) Handle(_ gsr.CommandContext, cmd runtime.CommandID, _ ...any) (any, error) {
+	if cmd == onlinerpc.StartGameNodeCommand {
+		return (30 * time.Second).Milliseconds(), nil
+	}
+	return nil, runtime.ErrUnknownCommand
+}
+
 // TestRoundSettlementRedisRecovery 保护终局先保存、首次调用失败后重启原样补交，以及回执确认后删除待记录。
 func TestRoundSettlementRedisRecovery(t *testing.T) {
 	addr := os.Getenv("GSRDEMO_DHMJ_REDIS_ADDR")
@@ -138,10 +149,16 @@ func TestRoundSettlementRedisRecovery(t *testing.T) {
 		t.Fatalf("未知结果未保留待记录：%v %v", pending, err)
 	}
 	routes["dhmj"] = "127.0.0.1:0"
-	restartCtx, stopRestart := context.WithCancel(ctx)
-	defer stopRestart()
+	startDirectoryFixture(t, routes, "online", onlinerpc.ServiceName, settlementRecoveryOnline{})
+	process, err := gamenode.Open(t.TempDir(), "dhmj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer process.Close()
+	restartCtx, stopRestart := context.WithCancelCause(ctx)
+	defer stopRestart(nil)
 	go func() {
-		done <- gsr.Run(restartCtx, cfg, &mainService{node: "dhmj", rules: defaultRoomRules, journal: journal, pending: pending})
+		done <- gsr.Run(restartCtx, cfg, &mainService{node: "dhmj", rules: defaultRoomRules, journal: journal, process: process, stop: stopRestart})
 	}()
 	second := awaitSettlementRequest(t, ctx, requests, done)
 	if !reflect.DeepEqual(first, second) {
@@ -163,7 +180,7 @@ func TestRoundSettlementRedisRecovery(t *testing.T) {
 			t.Fatal("回执确认后未删除待记录")
 		}
 	}
-	stopRestart()
+	stopRestart(nil)
 	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}

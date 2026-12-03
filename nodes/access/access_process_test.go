@@ -276,7 +276,7 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 	if rollingLandlord {
 		nodeNames = []string{"login", "online", "settlement", "landlord-old", "landlord-new", "access-01"}
 	}
-	if outage == dhmjOutageRejoin {
+	if outage == dhmjOutageRejoin || outage == dhmjOutageRestart {
 		nodeNames = append(nodeNames, "mole")
 	}
 	if accessCount == 2 {
@@ -372,7 +372,7 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 		return
 	}
 	if outage != dhmjOutageNone {
-		verifyDhmjSettlementOutage(t, ctx, gateAddress, players, settlementDB, &operationIDs, processes["settlement"], redisAddress, outage)
+		verifyDhmjSettlementOutage(t, ctx, gateAddress, players, settlementDB, &operationIDs, processes["dhmj"], processes["settlement"], redisAddress, outage)
 		return
 	}
 	clientPath, err := filepath.Abs("../../typeclient/dist/index.js")

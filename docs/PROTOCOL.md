@@ -479,9 +479,14 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 Respond 动作编号为 1 右吃、2 中吃、3 左吃、4 直杠、5 碰、6 胡、7 过。两类轮次编号分别使用快照中的 `turn` 和 `window_id`。玩法动作由牌桌核对 UserID 和当前 LoginID 并定位座位。玩法请求在开局后才生效。
 
-`dhmj.game_claim_mismatch` 表示请求的占用已变更。仅恢复时如原桌确认已不存在、没有实际座位或座位回看窗口已过期，且原占用已释放或已不存在，返回 `dhmj.original_table_gone`。该结果不会自动转入新桌；Call 超时或节点不可达也不能当作原桌消失。
+`dhmj.game_claim_mismatch` 表示原占用 ID 或进程实例与当前请求不符。本地租约到期返回 `dhmj.lease_expired`。仅恢复时如原桌确认已不存在、没有实际座位或座位回看窗口已过期，且原占用已释放或已不存在，返回 `dhmj.original_table_gone`。该结果不会自动转入新桌；Call 超时或节点不可达也不能当作原桌消失。
 
-牌桌通过本地 Call 核对预留、封桌和释放座位。每秒核对一次实际成员以回收到期预留。目录按本地来源 ServiceID 核对牌桌。牌桌 Pulse 通过 `tableTickCommand` 唤醒本桌，推进截止时间、结算与回收。事件和个人资金回执由牌桌直接 Send 到各在线 Agent。重登期限见[麻将设计](DESIGN.md#10-定海麻将随机房与局末结算)。
+牌桌通过本地 Call 核对预留、封桌和释放座位。目录按本地来源 ServiceID 核对牌桌。牌桌 Pulse 通过 `tableTickCommand` 唤醒本桌，推进截止时间、结算与回收。事件和个人资金回执由牌桌直接 Send 到各在线 Agent。重登期限见[麻将设计](DESIGN.md#10-定海麻将随机房与局末结算)。
+
+| 调用方 → 目标 Service | 本地 Command 常量 | CommandID | 方式 | 顺序参数 | 结果 |
+| --- | --- | ---: | --- | --- | --- |
+| MainService → `dhmj` | `updateNodeLeaseCommand` | 8 | Call | `deadline time.Time` | 目录确认更新本地租约截止时间 |
+| AttackService → `dhmj` | `reconcileReservationsCommand` | 6 | Call | `tableID string, members [4]table.Member`，空位 UserID=0 | 核对实际成员、处理到期预留，返回目录是否仍占位和租约截止时间 |
 
 | 本人快照 | 字段 |
 | --- | --- |

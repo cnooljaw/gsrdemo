@@ -10,6 +10,7 @@ import (
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 	gametable "github.com/cnooljaw/gsrdemo/common/table"
 )
@@ -27,6 +28,7 @@ const (
 	sealCommand                  runtime.CommandID = 4
 	releaseCommand               runtime.CommandID = 5
 	reconcileReservationsCommand runtime.CommandID = 6
+	updateNodeLeaseCommand       runtime.CommandID = 8
 )
 
 const (
@@ -45,14 +47,18 @@ var (
 	errInvalidReply      = errors.New("定海麻将收到无效的内部回包")
 	errOriginalTableGone = runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.original_table_gone", "原麻将桌或座位已不存在")
 	errGameClaimMismatch = runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.game_claim_mismatch", "定海麻将的游戏占用已变更")
+	errNodeLeaseExpired  = runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.lease_expired", "定海麻将节点租约已到期")
 )
 
 // directory 负责注册牌桌和核对本地消息来源。预留状态由 tables 管理。
 type directory struct {
-	tables     gametable.Directory[runtime.ServiceID]
-	rules      roomRules
-	journal    settlementJournal
-	dispatcher *gsr.Dispatcher
+	tables        gametable.Directory[runtime.ServiceID]
+	rules         roomRules
+	journal       settlementJournal
+	dispatcher    *gsr.Dispatcher
+	leaseOwner    runtime.ServiceID
+	leaseDeadline time.Time
+	instance      string
 }
 
 var _ gsr.Service = (*directory)(nil)
@@ -71,6 +77,7 @@ func newDirectory(rules roomRules, journal settlementJournal) *directory {
 		sealCommand:                  service.handleSeal,
 		discardCommand:               service.handleDiscard,
 		reconcileReservationsCommand: service.handleReconcileReservations,
+		updateNodeLeaseCommand:       service.handleUpdateLease,
 	})
 	return service
 }
@@ -84,10 +91,32 @@ func (service *directory) OnStop(context.Context) error {
 }
 
 func (service *directory) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
-	if self.Source() == 0 && cmd >= checkRouteCommand && cmd <= reconcileReservationsCommand {
-		return nil, runtime.ErrUnknownCommand
+	if self.Source() == 0 {
+		switch cmd {
+		case checkRouteCommand, sealCommand, releaseCommand, reconcileReservationsCommand, updateNodeLeaseCommand:
+			return nil, runtime.ErrUnknownCommand
+		}
+	}
+	if !leaseValid(service.leaseDeadline, time.Now()) {
+		return nil, errNodeLeaseExpired
 	}
 	return service.dispatcher.Handle(self, cmd, args...)
+}
+
+func (service *directory) handleUpdateLease(self gsr.CommandContext, deadline time.Time) error {
+	if self.Source() == 0 || self.Source() != service.leaseOwner {
+		return runtime.ErrUnknownCommand
+	}
+	if !gamenode.BeforeDeadline(time.Now(), deadline) {
+		return errNodeLeaseExpired
+	}
+	service.leaseDeadline = deadline
+	return nil
+}
+
+// 节点启动会先取得租约。独立规则和牌桌测试可以省略节点租约。
+func leaseValid(deadline, now time.Time) bool {
+	return deadline.IsZero() || gamenode.BeforeDeadline(now, deadline)
 }
 
 func identifier(prefix string) (string, error) {
@@ -129,7 +158,9 @@ func (service *directory) handleResolve(self gsr.CommandContext, uid uint64, log
 		}
 		tableID = gametable.ID(id)
 		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-		tableService, err := self.CreateService(ctx, newAttackService(tableID, service.rules, service.journal))
+		attack := newAttackService(tableID, service.rules, service.journal)
+		attack.leaseDeadline, attack.instance = service.leaseDeadline, service.instance
+		tableService, err := self.CreateService(ctx, attack)
 		cancel()
 		if err != nil {
 			return nil, err
@@ -144,8 +175,11 @@ func (service *directory) handleResume(self gsr.CommandContext, uid uint64, logi
 	if uid == 0 || !validIdentity(login) || !validIdentity(claimID) {
 		return nil, errStaleLogin
 	}
-	if err := checkGameClaim(self, uid, login, claimID); err != nil {
+	if err := checkGameClaim(self, uid, login, claimID, service.instance); err != nil {
 		return nil, err
+	}
+	if !leaseValid(service.leaseDeadline, time.Now()) {
+		return nil, errNodeLeaseExpired
 	}
 	tableID := service.tables.TableFor(uid)
 	if _, exists := service.tables.Address(tableID); !exists {
@@ -158,6 +192,9 @@ func (service *directory) handleResume(self gsr.CommandContext, uid uint64, logi
 }
 
 func (service *directory) reserve(tableID gametable.ID, uid uint64, login string) (map[string]any, error) {
+	if !leaseValid(service.leaseDeadline, time.Now()) {
+		return nil, errNodeLeaseExpired
+	}
 	membership, err := identifier("seat-")
 	if err != nil {
 		return nil, err
@@ -169,7 +206,7 @@ func (service *directory) reserve(tableID gametable.ID, uid uint64, login string
 	return map[string]any{"table_id": string(tableID), "service_name": string(tableServiceName(tableID)), "membership": membership}, nil
 }
 
-func checkGameClaim(self gsr.ServiceContext, uid uint64, login, claimID string) error {
+func checkGameClaim(self gsr.ServiceContext, uid uint64, login, claimID, instance string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, uid, login)
@@ -177,7 +214,8 @@ func checkGameClaim(self gsr.ServiceContext, uid uint64, login, claimID string) 
 		return err
 	}
 	claim, _ := value.(map[string]any)
-	if claim["game"] != directoryName || claim["game_node"] != directoryName || claim["claim_id"] != claimID {
+	if claim["game"] != directoryName || claim["game_node"] != directoryName || claim["claim_id"] != claimID ||
+		(instance != "" && claim["instance_id"] != instance) {
 		return errGameClaimMismatch
 	}
 	return nil
@@ -232,10 +270,15 @@ func (service *directory) handleDiscard(_ gsr.CommandContext, id string) error {
 	return nil
 }
 
-func (service *directory) handleReconcileReservations(self gsr.CommandContext, id string, members [seatCount]gametable.Member) (bool, error) {
+type reservationReconciliation struct {
+	occupied bool
+	deadline time.Time
+}
+
+func (service *directory) handleReconcileReservations(self gsr.CommandContext, id string, members [seatCount]gametable.Member) (reservationReconciliation, error) {
 	tableID := gametable.ID(id)
 	if address, exists := service.tables.Address(tableID); exists && self.Source() != address {
-		return false, runtime.ErrUnknownCommand
+		return reservationReconciliation{}, runtime.ErrUnknownCommand
 	}
 	seen := make(map[uint64]bool, seatCount)
 	for _, member := range members {
@@ -243,9 +286,12 @@ func (service *directory) handleReconcileReservations(self gsr.CommandContext, i
 			continue
 		}
 		if seen[member.UserID] || !validIdentity(member.LoginID) || !validIdentity(member.Membership) {
-			return false, errStaleLogin
+			return reservationReconciliation{}, errStaleLogin
 		}
 		seen[member.UserID] = true
 	}
-	return service.tables.Reconcile(tableID, members[:], time.Now()), nil
+	return reservationReconciliation{
+		occupied: service.tables.Reconcile(tableID, members[:], time.Now()),
+		deadline: service.leaseDeadline,
+	}, nil
 }

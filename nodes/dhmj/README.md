@@ -5,5 +5,6 @@ Access 先 Call 目录取得牌桌地址，再直接 Call 本桌入座、准备�
 - [directory.go](directory.go) 注册等待桌、核对消息来源，调用 [common/table](../../common/table/directory.go) 选桌和维护入座预留。
 - [tableseats.go](tableseats.go) 管理真实座位、准备与当前登录。[attackservice.go](attackservice.go) 推进对局并按座位向 Agent 发送事件。局中离开转托管，重登更新原座并解除托管。
 - [scoring.go](scoring.go) 计算理论付款。[roundsettlement.go](roundsettlement.go) 先保存原请求再 Call 结算写池，牌桌确认后直接推送个人回执，并保留离线座位供重登。
+- [main_service.go](main_service.go) 登记与续约 `dhmj` 实例，在节点重启时补交已保存的结算。重启沿用实例的 `log_directory`，供同机进程换代核对。
 
 [麻将设计](../../docs/DESIGN.md#10-定海麻将随机房与局末结算) · [运行方式](../../README.md#定海麻将四人演示)
