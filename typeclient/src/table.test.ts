@@ -25,17 +25,21 @@ test("入桌提示区分原座消失和恢复原游戏", async () => {
 });
 
 // 恢复从原占用取房间，普通入桌发送用户选择的房间。
-test("斗地主选房和恢复使用各自的入桌参数", async () => {
-  const client = {
-    async request(id: MsgId, payload: Uint8Array) {
-      assert.equal(id, MsgId.C2S_ENTER_TABLE);
-      const request = fromBinary(EnterTableRequestSchema, payload);
-      assert.equal(request.roomId, request.resumeOnly ? "" : "1001");
-      return create(EnterTableResponseSchema, { result: { case: "snapshot", value: { roomId: "1001" } } });
-    },
-  } as unknown as DemoClient;
-  for (const resumeOnly of [false, true]) {
-    const snapshot = await enterTable(client, "landlord", resumeOnly, "1001");
-    assert.equal(snapshot.roomId, "1001");
+test("三款游戏选房和恢复使用各自的入桌参数", async () => {
+  for (const game of ["mole", "landlord", "dhmj"]) {
+    for (const resumeOnly of [false, true]) {
+      const client = {
+        async request(id: MsgId, payload: Uint8Array) {
+          assert.equal(id, MsgId.C2S_ENTER_TABLE);
+          const request = fromBinary(EnterTableRequestSchema, payload);
+          assert.equal(request.game, game);
+          assert.equal(request.resumeOnly, resumeOnly);
+          assert.equal(request.roomId, resumeOnly ? "" : "1001");
+          return create(EnterTableResponseSchema, { result: { case: "snapshot", value: { roomId: resumeOnly ? "2002" : "1001" } } });
+        },
+      } as unknown as DemoClient;
+      const snapshot = await enterTable(client, game, resumeOnly, "1001");
+      assert.equal(snapshot.roomId, resumeOnly ? "2002" : "1001");
+    }
   }
 });

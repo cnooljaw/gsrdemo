@@ -51,19 +51,20 @@ test("交错响应与余额推送保持修订顺序及 64 位精度", async () =
   const maxUint64 = 18_446_744_073_709_551_615n;
   const client = await DemoClient.connect("ws://fixture", 1000);
   try {
-    client.enter(moleView(create(TableSnapshotSchema, { tableId: "attack", state: { case: "mole", value: {} } })), create(BalanceSchema, { balance: amount, confirmed: { amount, version: maxUint64 }, revision: maxUint64 - 2n }));
+    client.enter(moleView(create(TableSnapshotSchema, { tableId: "attack", roomId: "1001", state: { case: "mole", value: {} } })), create(BalanceSchema, { balance: amount, confirmed: { amount, version: maxUint64 }, revision: maxUint64 - 2n }));
     const pending = client.request(MsgId.C2S_LOGIN, new Uint8Array(), MsgId.S2C_LOGIN, LoginResponseSchema);
     const wire = FakeSocket.last;
-    const pushSnapshot = (tableId: string, spawnSeq: bigint) => wire.envelope(MsgId.S2C_SNAPSHOT_PUSH, 0,
+    const pushSnapshot = (tableId: string, roomId: string, spawnSeq: bigint) => wire.envelope(MsgId.S2C_SNAPSHOT_PUSH, 0,
       toBinary(SnapshotPushSchema, create(SnapshotPushSchema, {
         snapshot: {
-          tableId,
+          tableId, roomId,
           players: [{ userId: maxUint64, seat: 0n }],
           state: { case: "mole", value: { targets: [{ spawnSeq }] } },
         },
       })));
-    pushSnapshot("attack", 7n);
-    pushSnapshot("other-table", 8n);
+    pushSnapshot("attack", "1001", 7n);
+    pushSnapshot("other-table", "2002", 8n);
+    assert.equal(client.snapshot?.roomId, "1001");
     assert.equal(client.snapshot?.targets[0]?.spawnSeq, 7n);
     assert.equal(client.snapshot?.members[0]?.userId, maxUint64);
     wire.envelope(MsgId.S2C_BALANCE_PUSH, 0, toBinary(BalancePushSchema, create(BalancePushSchema, { silver: { balance: amount - 100n, revision: maxUint64 } })));

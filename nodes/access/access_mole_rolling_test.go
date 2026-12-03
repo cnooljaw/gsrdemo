@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,7 +148,72 @@ func verifyMoleRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 		report.Rollout["drained_at_ms"] == nil || report.Nodes[0].Status != nil || checkpoint.Pending != nil || checkpoint.Pool.Hits != 1 {
 		t.Fatalf("旧节点退出前未完成唯一入账和排空：%v %+v %v", report, checkpoint, err)
 	}
-	newHit := accessHitTarget(t, restored, view, "in-new-mole-room")
-	*operationIDs = append(*operationIDs, newHit.HitId)
-	accessWaitCommitted(t, ctx, db, newHit.HitId)
+	// 模拟接入骤停，原座留在新地鼠节点，CLI 可带不同房间参数跨接入恢复。
+	if err := processes["access-02"].process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	accessExpectClosed(t, restored)
+	for _, test := range []struct {
+		requested, resumeGame string
+	}{
+		{requested: "2002", resumeGame: "mole"},
+		{requested: room},
+	} {
+		hitID := verifyAccessMoleCLI(t, ctx, gates[0], players[0], test.requested, test.resumeGame, room, view.GetTableId(), operationIDs)
+		accessWaitCommitted(t, ctx, db, hitID)
+		waitAccessMoleClaimReleased(t, ctx, redisAddress, players[0].id)
+	}
+}
+
+func verifyAccessMoleCLI(t *testing.T, ctx context.Context, gate string, player accessDemoPlayer,
+	requestedRoom, resumeGame, actualRoom, tableID string, operationIDs *[]string) string {
+	t.Helper()
+	client := exec.CommandContext(ctx, "node", "../../typeclient/dist/index.js", "--url", "ws://"+gate+"/ws",
+		"--username", player.username, "--game", "mole", "--room", requestedRoom, "--hits", "1")
+	client.Stdin = strings.NewReader(player.password + "\n")
+	output, runErr := client.CombinedOutput()
+	var loggedIn, entered, left bool
+	var hitID string
+	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
+		var event struct {
+			Name  string `json:"event"`
+			Value struct {
+				ResumeGame string `json:"resumeGame"`
+				Snapshot   struct {
+					RoomID  string `json:"roomId"`
+					TableID string `json:"tableId"`
+				} `json:"snapshot"`
+				Hit struct {
+					ID     string `json:"hitId"`
+					Status string `json:"status"`
+				} `json:"hit"`
+			} `json:"value"`
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			if runErr != nil {
+				continue
+			}
+			t.Fatalf("无效地鼠 CLI 事件：%v %s", err, line)
+		}
+		switch event.Name {
+		case "login":
+			loggedIn = event.Value.ResumeGame == resumeGame
+		case "enter":
+			entered = event.Value.Snapshot.RoomID == actualRoom && event.Value.Snapshot.TableID == tableID
+		case "hit":
+			if event.Value.Hit.Status == "accepted" && event.Value.Hit.ID != "" {
+				hitID = event.Value.Hit.ID
+				*operationIDs = append(*operationIDs, hitID)
+			}
+		case "leave":
+			left = true
+		}
+	}
+	if runErr != nil {
+		t.Fatalf("地鼠 CLI 运行失败：%v %s", runErr, output)
+	}
+	if !loggedIn || !entered || hitID == "" || !left {
+		t.Fatalf("CLI 未进入实际房间并完成一锤：%s", output)
+	}
+	return hitID
 }

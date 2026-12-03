@@ -36,7 +36,6 @@ function options() {
     }
   }
   if (!["mole", "landlord", "dhmj"].includes(parsed.game)) throw new Error("--game must be mole, landlord or dhmj");
-  if (parsed.roomId && parsed.game === "mole") throw new Error("--room requires --game landlord or dhmj");
   if (!Number.isSafeInteger(parsed.hits) || parsed.hits < 1 || parsed.hits > 100) throw new Error("--hits must be 1..100");
   if (!Number.isSafeInteger(parsed.timeout) || parsed.timeout < 1) throw new Error("--timeout-ms must be positive");
   if (parsed.tokenFile && parsed.saveTokenFile) throw new Error("choose --token-file or --save-token-file");
@@ -86,7 +85,7 @@ async function run(): Promise<void> {
       await runLandlord(client, print, resumeOnly, config.roomId);
       return;
     }
-    const entry = await enterTable(client, "mole", resumeOnly);
+    const entry = await enterTable(client, "mole", resumeOnly, config.roomId);
     if (entry?.state.case !== "mole" || !entry.state.value.silver) throw new Error("missing entry snapshot/balance");
     const snapshot = moleView(entry);
     const silver = entry.state.value.silver;

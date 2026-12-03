@@ -7,15 +7,15 @@ import { applyLandlordEvent, type LandlordEvent, type LandlordView } from "./lan
 import { decodeDhmjEvent, type DhmjEvent } from "./dhmj_state.js";
 import { authenticatedFrame, completeClientHandshake, createClientHandshake, type ClientAuthenticator } from "./secure_auth.js";
 
-type MoleView = Pick<MoleSnapshot, "serverMs" | "targets" | "hits"> & Pick<TableSnapshot, "tableId" | "seat"> & {
+type MoleView = Pick<MoleSnapshot, "serverMs" | "targets" | "hits"> & Pick<TableSnapshot, "tableId" | "roomId" | "seat"> & {
   members: TablePlayer[];
 };
 
 export function moleView(snapshot: TableSnapshot | undefined): MoleView {
   if (snapshot?.state.case !== "mole") throw new Error("missing mole snapshot");
-  const { tableId, seat, players } = snapshot;
+  const { tableId, roomId, seat, players } = snapshot;
   const { serverMs, targets, hits } = snapshot.state.value;
-  return { tableId, seat, serverMs, targets, hits, members: players };
+  return { tableId, roomId, seat, serverMs, targets, hits, members: players };
 }
 
 interface Pending {
