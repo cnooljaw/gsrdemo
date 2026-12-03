@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/cnooljaw/gsr"
+	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
 	"github.com/cnooljaw/gsrdemo/common/rpc/accessagent"
 	gametable "github.com/cnooljaw/gsrdemo/common/table"
@@ -45,12 +46,16 @@ type attackService struct {
 	nextDirectoryCheck time.Time
 	leaseDeadline      time.Time
 	instance           string
+	node               cluster.NodeID
+	roomID             string
+	directoryID        runtime.ServiceID
+	draining           bool
 }
 
 var _ gsr.Service = (*attackService)(nil)
 
 func newAttackService(id gametable.ID, rules roomRules, journal settlementJournal) *attackService {
-	service := &attackService{tableID: id, rules: rules, journal: journal}
+	service := &attackService{tableID: id, rules: rules, journal: journal, node: directoryName}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		tableJoinGameCommand: service.handleJoinGame,
 		tableReadyCommand:    service.handleReady,
@@ -81,8 +86,10 @@ func (service *attackService) OnStart(ctx context.Context, self gsr.ServiceConte
 func (*attackService) OnStop(context.Context) error { return nil }
 
 func (service *attackService) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
-	if cmd == tableTickCommand && self.Source() != service.pulse {
-		return nil, runtime.ErrUnknownCommand
+	if cmd == tableTickCommand {
+		if source := self.Source(); source == 0 || (source != service.pulse && source != service.directoryID) {
+			return nil, runtime.ErrUnknownCommand
+		}
 	}
 	if cmd != tableTickCommand && !leaseValid(service.leaseDeadline, time.Now()) {
 		return nil, errNodeLeaseExpired
@@ -189,6 +196,7 @@ func (service *attackService) settle(self gsr.ServiceContext) error {
 	}
 	service.settledAt = time.Now()
 	for seat, player := range service.players {
+		service.players[seat].offlineAtSettlement = !player.connected()
 		silver := settlement.receipt[seat]
 		if player.connected() && silver.UserID == player.UserID {
 			service.push(self, player, accessagent.DhmjSettlementPushCommand, map[string]any{
@@ -197,6 +205,22 @@ func (service *attackService) settle(self gsr.ServiceContext) error {
 		}
 	}
 	return nil
+}
+
+func (service *attackService) statusStage(empty bool) tableStage {
+	if empty && (!service.started || (service.settlement != nil && service.settlement.cleared)) {
+		return tableCleared
+	}
+	if !service.started {
+		return tableWaiting
+	}
+	if service.game.end == nil {
+		return tablePlaying
+	}
+	if service.settledAt.IsZero() {
+		return tableSettling
+	}
+	return tableCleaning
 }
 
 func (service *attackService) actionResult(self gsr.ServiceContext, ok bool) (bool, error) {

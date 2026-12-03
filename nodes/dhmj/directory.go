@@ -17,10 +17,12 @@ import (
 
 //rpc:service dhmj public name=directoryName
 const (
-	directoryName                    = "dhmj"
-	resolveCommand runtime.CommandID = 1
-	discardCommand runtime.CommandID = 2
-	resumeCommand  runtime.CommandID = 7
+	directoryName                            = "dhmj"
+	resolveCommand         runtime.CommandID = 1
+	discardCommand         runtime.CommandID = 2
+	resumeCommand          runtime.CommandID = 7
+	checkRoomTargetCommand runtime.CommandID = 12
+	getRoomStatusCommand   runtime.CommandID = 13
 )
 
 const (
@@ -29,6 +31,7 @@ const (
 	releaseCommand               runtime.CommandID = 5
 	reconcileReservationsCommand runtime.CommandID = 6
 	updateNodeLeaseCommand       runtime.CommandID = 8
+	refreshRoomRouteCommand      runtime.CommandID = 10
 )
 
 const (
@@ -48,17 +51,21 @@ var (
 	errOriginalTableGone = runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.original_table_gone", "原麻将桌或座位已不存在")
 	errGameClaimMismatch = runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.game_claim_mismatch", "定海麻将的游戏占用已变更")
 	errNodeLeaseExpired  = runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.lease_expired", "定海麻将节点租约已到期")
+	errRoomUnavailable   = runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.room_unavailable", "定海麻将节点当前不接收新桌")
 )
 
 // directory 负责注册牌桌和核对本地消息来源。预留状态由 tables 管理。
 type directory struct {
-	tables        gametable.Directory[runtime.ServiceID]
-	rules         roomRules
-	journal       settlementJournal
-	dispatcher    *gsr.Dispatcher
-	leaseOwner    runtime.ServiceID
-	leaseDeadline time.Time
-	instance      string
+	tables          gametable.Directory[runtime.ServiceID]
+	rules           roomRules
+	journal         settlementJournal
+	dispatcher      *gsr.Dispatcher
+	leaseOwner      runtime.ServiceID
+	leaseDeadline   time.Time
+	instance        string
+	room            gamenode.Room
+	liveTables      map[gametable.ID]liveTable
+	drainUnverified bool
 }
 
 var _ gsr.Service = (*directory)(nil)
@@ -68,6 +75,7 @@ func newDirectory(rules roomRules, journal settlementJournal) *directory {
 		tables:  gametable.NewDirectory[runtime.ServiceID](seatCount),
 		journal: journal,
 		rules:   rules,
+		room:    gamenode.Room{Game: directoryName, Node: directoryName, Mode: gamenode.Standby},
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		resolveCommand:               service.handleResolve,
@@ -78,12 +86,18 @@ func newDirectory(rules roomRules, journal settlementJournal) *directory {
 		discardCommand:               service.handleDiscard,
 		reconcileReservationsCommand: service.handleReconcileReservations,
 		updateNodeLeaseCommand:       service.handleUpdateLease,
+		refreshRoomRouteCommand:      service.handleRefreshRoomRoute,
+		checkRoomTargetCommand:       service.handleCheckRoomTarget,
+		getRoomStatusCommand:         service.handleGetRoomStatus,
 	})
 	return service
 }
 
-func (service *directory) OnStart(context.Context, gsr.ServiceContext) error {
-	return nil
+func (service *directory) OnStart(_ context.Context, self gsr.ServiceContext) error {
+	if service.room.ID != "" {
+		service.liveTables = make(map[gametable.ID]liveTable)
+	}
+	return service.room.Refresh(self, callTimeout)
 }
 
 func (service *directory) OnStop(context.Context) error {
@@ -93,7 +107,7 @@ func (service *directory) OnStop(context.Context) error {
 func (service *directory) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
 	if self.Source() == 0 {
 		switch cmd {
-		case checkRouteCommand, sealCommand, releaseCommand, reconcileReservationsCommand, updateNodeLeaseCommand:
+		case checkRouteCommand, sealCommand, releaseCommand, reconcileReservationsCommand, updateNodeLeaseCommand, refreshRoomRouteCommand:
 			return nil, runtime.ErrUnknownCommand
 		}
 	}
@@ -147,6 +161,14 @@ func (service *directory) handleResolve(self gsr.CommandContext, uid uint64, log
 	if uid == 0 || !validIdentity(login) {
 		return nil, errStaleLogin
 	}
+	if service.room.Mode == gamenode.Standby {
+		if err := service.room.Refresh(self, callTimeout); err != nil {
+			return nil, err
+		}
+	}
+	if !service.room.AdmitsNewTables() {
+		return nil, errRoomUnavailable
+	}
 	tableID := service.tables.Pick(uid)
 	if tableID == "" {
 		if service.tables.Len() >= maxTables {
@@ -160,12 +182,16 @@ func (service *directory) handleResolve(self gsr.CommandContext, uid uint64, log
 		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 		attack := newAttackService(tableID, service.rules, service.journal)
 		attack.leaseDeadline, attack.instance = service.leaseDeadline, service.instance
+		attack.node, attack.roomID, attack.directoryID = service.room.Node, service.room.ID, self.Self()
 		tableService, err := self.CreateService(ctx, attack)
 		cancel()
 		if err != nil {
 			return nil, err
 		}
 		service.tables.Add(tableID, tableService)
+		if service.room.ID != "" {
+			service.liveTables[tableID] = liveTable{address: tableService}
+		}
 	}
 	return service.reserve(tableID, uid, login)
 }
@@ -175,7 +201,7 @@ func (service *directory) handleResume(self gsr.CommandContext, uid uint64, logi
 	if uid == 0 || !validIdentity(login) || !validIdentity(claimID) {
 		return nil, errStaleLogin
 	}
-	if err := checkGameClaim(self, uid, login, claimID, service.instance); err != nil {
+	if err := checkGameClaim(self, uid, login, claimID, service.room.Node, service.instance, service.room.ID); err != nil {
 		return nil, err
 	}
 	if !leaseValid(service.leaseDeadline, time.Now()) {
@@ -183,7 +209,7 @@ func (service *directory) handleResume(self gsr.CommandContext, uid uint64, logi
 	}
 	tableID := service.tables.TableFor(uid)
 	if _, exists := service.tables.Address(tableID); !exists {
-		if err := releaseGameClaim(self, uid, claimID); err != nil {
+		if err := releaseGameClaim(self, uid, service.room.Node, claimID); err != nil {
 			return nil, err
 		}
 		return nil, errOriginalTableGone
@@ -206,7 +232,7 @@ func (service *directory) reserve(tableID gametable.ID, uid uint64, login string
 	return map[string]any{"table_id": string(tableID), "service_name": string(tableServiceName(tableID)), "membership": membership}, nil
 }
 
-func checkGameClaim(self gsr.ServiceContext, uid uint64, login, claimID, instance string) error {
+func checkGameClaim(self gsr.ServiceContext, uid uint64, login, claimID string, node cluster.NodeID, instance, roomID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, uid, login)
@@ -214,17 +240,17 @@ func checkGameClaim(self gsr.ServiceContext, uid uint64, login, claimID, instanc
 		return err
 	}
 	claim, _ := value.(map[string]any)
-	if claim["game"] != directoryName || claim["game_node"] != directoryName || claim["claim_id"] != claimID ||
-		(instance != "" && claim["instance_id"] != instance) {
+	if claim["game"] != directoryName || claim["game_node"] != string(node) || claim["claim_id"] != claimID ||
+		(instance != "" && claim["instance_id"] != instance) || (roomID != "" && claim["room_id"] != roomID) {
 		return errGameClaimMismatch
 	}
 	return nil
 }
 
-func releaseGameClaim(self gsr.ServiceContext, uid uint64, claimID string) error {
+func releaseGameClaim(self gsr.ServiceContext, uid uint64, node cluster.NodeID, claimID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
-	value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.ReleaseGameCommand, uid, directoryName, directoryName, claimID)
+	value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.ReleaseGameCommand, uid, directoryName, string(node), claimID)
 	if err != nil {
 		return err
 	}
@@ -248,6 +274,15 @@ func (service *directory) handleSeal(self gsr.CommandContext, id string) error {
 	tableID := gametable.ID(id)
 	if address, exists := service.tables.Address(tableID); !exists || self.Source() != address {
 		return runtime.ErrUnknownCommand
+	}
+	if err := service.room.Refresh(self, callTimeout); err != nil {
+		return err
+	}
+	if !leaseValid(service.leaseDeadline, time.Now()) {
+		return errNodeLeaseExpired
+	}
+	if !service.room.AdmitsNewTables() {
+		return errRoomUnavailable
 	}
 	service.tables.SetSealed(tableID, true)
 	return nil
@@ -273,12 +308,20 @@ func (service *directory) handleDiscard(_ gsr.CommandContext, id string) error {
 type reservationReconciliation struct {
 	occupied bool
 	deadline time.Time
+	draining bool
 }
 
-func (service *directory) handleReconcileReservations(self gsr.CommandContext, id string, members [seatCount]gametable.Member) (reservationReconciliation, error) {
+func (service *directory) handleReconcileReservations(self gsr.CommandContext, id string, members [seatCount]gametable.Member, stage tableStage) (reservationReconciliation, error) {
 	tableID := gametable.ID(id)
 	if address, exists := service.tables.Address(tableID); exists && self.Source() != address {
 		return reservationReconciliation{}, runtime.ErrUnknownCommand
+	}
+	live, tracked := service.liveTables[tableID]
+	if tracked && self.Source() != live.address {
+		return reservationReconciliation{}, runtime.ErrUnknownCommand
+	}
+	if stage >= tableStageCount {
+		return reservationReconciliation{}, errStaleLogin
 	}
 	seen := make(map[uint64]bool, seatCount)
 	for _, member := range members {
@@ -290,8 +333,17 @@ func (service *directory) handleReconcileReservations(self gsr.CommandContext, i
 		}
 		seen[member.UserID] = true
 	}
+	occupied := service.tables.Reconcile(tableID, members[:], time.Now())
+	if tracked {
+		if occupied && stage == tableCleared {
+			stage = tableWaiting
+		}
+		live.stage = stage
+		service.liveTables[tableID] = live
+	}
 	return reservationReconciliation{
-		occupied: service.tables.Reconcile(tableID, members[:], time.Now()),
+		occupied: occupied,
 		deadline: service.leaseDeadline,
+		draining: service.room.Mode == gamenode.Draining,
 	}, nil
 }

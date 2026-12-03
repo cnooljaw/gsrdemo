@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 type dhmjConfig struct {
 	Node     model.NodeConfig `yaml:",inline"`
 	Room     roomRules        `yaml:"room"`
+	RoomID   string           `yaml:"room_id"`
 	RedisURL string           `yaml:"redis_url"`
 	RedisKey string           `yaml:"redis_key"`
 }
@@ -39,7 +41,13 @@ func run() (result error) {
 	if err := model.ReadYAMLFile(*path, &config); err != nil {
 		return err
 	}
-	node, err := model.ResolveNodeConfig(config.Node, *path, "dhmj")
+	listen := config.Node.Listen
+	if !validIdentity(listen) || len(listen) > 95 || strings.ContainsAny(listen, "/\\") ||
+		(listen != directoryName && (!strings.HasPrefix(listen, directoryName+"-") || config.RoomID == "")) ||
+		(config.RoomID != "" && !validIdentity(config.RoomID)) {
+		return errors.New("定海麻将多节点配置需要 dhmj-* 监听名和 room_id")
+	}
+	node, err := model.ResolveNodeConfig(config.Node, *path, listen)
 	if err != nil {
 		return err
 	}
@@ -60,7 +68,11 @@ func run() (result error) {
 	defer func() { result = errors.Join(result, client.Close()) }()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	journal := settlementJournal{client: client, key: config.RedisKey}
+	key := config.RedisKey
+	if config.RoomID != "" {
+		key += ":" + node.Listen
+	}
+	journal := settlementJournal{client: client, key: key}
 	process, err := gamenode.Open(node.LogDirectory, node.Listen)
 	if err != nil {
 		return err
@@ -75,7 +87,7 @@ func run() (result error) {
 	err = gsr.Run(runContext, gsr.Config{
 		Logging: logging.Config{Directory: node.LogDirectory},
 		Cluster: gsr.ClusterConfig{Nodes: nodes},
-	}, &mainService{node: cluster.NodeID(node.Listen), rules: config.Room, journal: journal, process: process, stop: stop})
+	}, &mainService{node: cluster.NodeID(node.Listen), roomID: config.RoomID, rules: config.Room, journal: journal, process: process, stop: stop})
 	if cause := context.Cause(runContext); cause != nil && !errors.Is(cause, context.Canceled) {
 		return errors.Join(err, cause)
 	}

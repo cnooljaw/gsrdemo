@@ -1,0 +1,11 @@
+instance: dhmj-02
+listen: dhmj-02
+nodes_file: nodes.yaml
+room_id: "1001"
+log_directory: ../logs/dhmj-02
+redis_url: redis://127.0.0.1:6379/0
+redis_key: gsrdemo:dhmj:pending
+room:
+  tier: 5
+  base: 100
+  fee: 50

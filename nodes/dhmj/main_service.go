@@ -14,6 +14,7 @@ import (
 
 type mainService struct {
 	node          cluster.NodeID
+	roomID        string
 	rules         roomRules
 	journal       settlementJournal
 	pending       []roundSettlement
@@ -28,6 +29,7 @@ type mainService struct {
 const (
 	recoverSettlementCommand runtime.CommandID = 1
 	renewNodeLeaseCommand    runtime.CommandID = 2
+	observeRoomRouteCommand  runtime.CommandID = 3
 )
 
 var _ gsr.Service = (*mainService)(nil)
@@ -46,6 +48,7 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 	}
 	directory := newDirectory(service.rules, service.journal)
 	directory.leaseOwner, directory.leaseDeadline, directory.instance = self.Self(), deadline, service.process.Instance()
+	directory.room.ID, directory.room.Node = service.roomID, service.node
 	id, err := self.CreateService(ctx, directory)
 	if err != nil {
 		return err
@@ -62,6 +65,11 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 	}
 	if err := service.scheduleRecovery(self); err != nil {
 		return err
+	}
+	if service.roomID != "" {
+		if _, err := self.After(tableSweepPeriod, observeRoomRouteCommand); err != nil {
+			return err
+		}
 	}
 	return service.scheduleRenewal(self)
 }
@@ -88,6 +96,8 @@ func (service *mainService) Handle(self gsr.CommandContext, cmd runtime.CommandI
 		}
 	case renewNodeLeaseCommand:
 		err = service.renewLease(self)
+	case observeRoomRouteCommand:
+		err = service.observeRoomRoute(self)
 	default:
 		return nil, runtime.ErrUnknownCommand
 	}
@@ -96,6 +106,38 @@ func (service *mainService) Handle(self gsr.CommandContext, cmd runtime.CommandI
 		self.Exit()
 	}
 	return nil, err
+}
+
+func (service *mainService) observeRoomRoute(self gsr.CommandContext) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*callTimeout)
+	value, err := self.Call(ctx, service.directoryID, refreshRoomRouteCommand)
+	cancel()
+	if err != nil {
+		_ = self.Logger().Error("定海麻将排空进度未确认", "error", err.Error())
+	}
+	if revision, _ := value.(uint64); revision != 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), journalTimeout)
+		pending, err := service.journal.client.HLen(ctx, service.journal.key).Result()
+		cancel()
+		if err != nil {
+			_ = self.Logger().Error("定海麻将待结算数量未确认", "error", err.Error())
+		} else if pending == 0 {
+			if !gamenode.BeforeDeadline(time.Now(), service.leaseDeadline) {
+				return errNodeLeaseExpired
+			}
+			confirmed, err := gamenode.ConfirmRoomDrain(self, callTimeout,
+				directoryName, service.roomID, service.node, service.process.Instance(), revision)
+			if err == nil {
+				_ = self.Logger().Info("定海麻将旧节点清理结束", "room_id", service.roomID, "revision", revision, "drained_at_ms", confirmed)
+				service.stop(nil)
+				self.Exit()
+				return nil
+			}
+			_ = self.Logger().Error("定海麻将排空未确认", "room_id", service.roomID, "error", err.Error())
+		}
+	}
+	_, err = self.After(tableSweepPeriod, observeRoomRouteCommand)
+	return err
 }
 
 func (service *mainService) recoverSettlement(self gsr.ServiceContext) error {
