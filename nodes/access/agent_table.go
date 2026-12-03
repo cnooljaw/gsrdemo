@@ -28,7 +28,7 @@ type gameEntry struct {
 }
 
 func supportsRoomAdmission(game string) bool {
-	return game == "landlord" || game == dhmjGame
+	return game == "landlord" || game == dhmjGame || game == moleGame
 }
 
 func (agent *agent) onEnterTable(self gsr.CommandContext, reply protocol.Context, request *demopb.EnterTableRequest) error {

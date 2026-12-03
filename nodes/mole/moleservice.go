@@ -365,6 +365,7 @@ func (service *moleService) handleSettlementReceipt(self gsr.CommandContext, rec
 		currentTable := service.tables[service.users[userID]]
 		view, err := accounting.balanceSnapshot(userID)
 		if currentTable != nil && err == nil && view["balance"] != before[userID] {
+			view["table_id"] = string(currentTable.game.tableID)
 			service.push(self, currentTable.members[userID], accessagent.MoleBalanceCorrectionPushCommand, view)
 		}
 		service.releaseAccount(userID)

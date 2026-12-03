@@ -23,7 +23,7 @@ func TestGamePushCommands(t *testing.T) {
 		requiredField string
 	}{
 		{name: "mole snapshot", command: accessagent.MoleSnapshotPushCommand, response: demopb.MsgId_S2C_SNAPSHOT_PUSH, payload: map[string]any{"table_id": "mole-room"}},
-		{name: "mole balance correction", command: accessagent.MoleBalanceCorrectionPushCommand, response: demopb.MsgId_S2C_BALANCE_PUSH, payload: map[string]any{"balance": int64(900), "available": int64(900), "revision": uint64(2)}},
+		{name: "mole balance correction", command: accessagent.MoleBalanceCorrectionPushCommand, response: demopb.MsgId_S2C_BALANCE_PUSH, requiredField: "table_id", payload: map[string]any{"table_id": "mole-room", "balance": int64(900), "available": int64(900), "revision": uint64(2)}},
 		{name: "landlord play", command: accessagent.LandlordPlayPushCommand, response: demopb.MsgId_S2C_LANDLORD_PLAY_PUSH, landlord: true, requiredField: "user_id", payload: map[string]any{"table_id": "landlord-room", "revision": uint64(1), "user_id": uint64(7)}},
 		{name: "landlord seat", command: accessagent.LandlordSeatPushCommand, response: demopb.MsgId_S2C_LANDLORD_SEAT_PUSH, landlord: true, requiredField: "user_id", payload: map[string]any{"table_id": "landlord-room", "revision": uint64(1), "user_id": uint64(7)}},
 		{name: "landlord ready", command: accessagent.LandlordReadyPushCommand, response: demopb.MsgId_S2C_LANDLORD_READY_PUSH, landlord: true, requiredField: "user_id", payload: map[string]any{"table_id": "landlord-room", "revision": uint64(1), "user_id": uint64(7)}},
@@ -67,7 +67,9 @@ func TestGamePushCommands(t *testing.T) {
 			}
 			mole.tableID, landlord.tableID, landlord.tableService = "mole-room", "landlord-room", "landlord-service"
 			if _, hasTableID := test.payload["table_id"]; hasTableID {
-				if err := handler(nil, identity.LoginID, map[string]any{"table_id": "previous-room", "revision": uint64(1)}); err != nil {
+				previous := maps.Clone(test.payload)
+				previous["table_id"] = "previous-room"
+				if err := handler(nil, identity.LoginID, previous); err != nil {
 					t.Fatal(err)
 				}
 			}

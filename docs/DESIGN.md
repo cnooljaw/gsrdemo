@@ -152,7 +152,7 @@ Agent 调用 `moleentry.MoleEnterGameCommand`。Entry 核对 Online 的当前登
 
 Enter 在同一回调内完成选桌、入座、缺失账户初始化和快照生成，中途不等待消息、Redis 或 SQL。已有账户始终忽略外部余额种子，不能覆盖待确认扣返。MoleService 按实际人数维护一人桌、两人桌两个可补位集合，入场先补两人桌、再补一人桌，同人数任选；满桌不参与选桌。入座、离开时在同一回调更新这些派生索引，空桌直接回收。每桌最多三人；相同用户重进保留原桌和座位，更新登录与接入位置。用户到桌的索引与桌内成员一起更新，只有实际成员占座。
 
-入桌 Call 超时，结果可能已经生效。重登时，地鼠按原 `ClaimID` 恢复仍在的座位。若确认原座位已经移除，Entry 释放原占用并返回 `mole.original_table_gone`。Access 的命中与快照直接调用固定 `mole`，携带桌 ID，MoleService 核对登录身份。
+入桌 Call 超时，结果可能已经生效。重登时，地鼠按原 `ClaimID` 恢复仍在的座位。若确认原座位已经移除且无待释放占用，Entry 核对原占用后返回 `mole.original_table_gone`。Access 按账号占用中的实际节点调用 Entry 和 MoleService，命中与快照携带桌 ID，MoleService 核对登录身份。
 
 主动离桌和断线清理均通过 `moleentry.MoleLeaveGameCommand`。MoleService 移除身份匹配的成员，空桌立即回收。没有待入账命中时，Entry 在离桌流程内按原 `ClaimID` 条件释放占用。有待入账命中时，玩家已经离桌，MoleService 保留该账号的原占用，避免后续入桌读到结算前的余额。最后一个命中确认后，MoleService 把可释放的原占用分批交给 Entry，收到释放确认才删除本地记录。同步释放失败可用原 `ClaimID` 重试。
 
@@ -196,7 +196,7 @@ sequenceDiagram
 
 [Submission](../nodes/mole/molesubmissionservice.go) 的三个动作是 `restoreCheckpoint`、`submitBatch`、`completeBatch`。保存原批次成功后，Call 结算写池并直接校验返回的完整回执。等待仅占用 Submission，MoleService 继续处理各桌命中。收到有效回执后，先更新 Redis 确认统计、序号并清除待批次，再通知 MoleService；Redis 确认或本地通知失败时保留内存回执，只重试完成与交付，不重复调用结算。恢复批次只交付已确认统计，完成初始化后才开放新记账。
 
-MoleService 的 `handleSettlementReceipt → accounting.applyReceipt` 更新较新确认余额、释放本批待扣并保留后续操作，重算显示余额；不能把已入账扣款再减一次。确认基线降低而后续批次仍待确认时，显示余额最低为 0，后续待操作继续按原 ID 等待回执，不因显示封底而取消。显示有差异时经 `MoleService → 当前 Agent` 推送绝对余额校正，一致时不重复奖励。校正不复活目标、不修改已完成命中、不反向冲账。
+MoleService 的 `handleSettlementReceipt → accounting.applyReceipt` 更新较新确认余额、释放本批待扣并保留后续操作，再重算显示余额。确认基线降低而后续批次仍待确认时，显示余额最低为 0，后续待操作继续按原 ID 等待回执。显示有差异时，MoleService 发送带桌 ID 的绝对余额校正，Agent 核对当前登录和桌号后转发。校正不复活目标、不修改已完成命中、不反向冲账。
 
 ### 5.4 检查点与故障边界
 
@@ -213,7 +213,7 @@ MoleService 的 `handleSettlementReceipt → accounting.applyReceipt` 更新较�
 
 配置 `room_id` 的地鼠实例各用自己的 NodeID 和 Redis 检查点。初始化与重启使用同一份实例配置。目标预检核对房间和实例租约，并等待检查点恢复完成。
 
-Entry 用公共房间分配读取接客节点。旧节点观察到切换后，MoleService 停止入桌、接纳新命中和刷新目标。新占用可以在新节点入桌。旧节点继续用原批次结算已接纳的命中，期间保留原占用。所有批次确认后，剩余在线座位分批移除，Entry 条件释放占用。原批次和占用均确认清理后，MainService 向 Online 确认排空再退出。临时故障沿用原请求重试，待处理业务错误沿用检查点的暂停规则。
+Access 按房间申请新占用，Online 返回当前接客节点。Entry 读取房间分配，旧节点观察到切换后，MoleService 停止入桌、接纳新命中和刷新目标。旧节点继续用原批次结算已接纳的命中，期间保留原占用。所有批次确认后，剩余在线座位分批移除，Entry 条件释放占用。原批次和占用均确认清理后，MainService 向 Online 确认排空再退出。临时故障沿用原请求重试，待处理业务错误沿用检查点的暂停规则。
 
 排空适用于计划内切换。进程崩溃仍沿用[检查点与租约边界](#54-检查点与故障边界)，未持久化的内存命中和离桌状态随进程丢失。
 
@@ -380,6 +380,7 @@ Redis 与 MySQL 之间没有跨库事务。恢复依赖 Redis 中已经保存的
 | 地鼠原子入场、登录隔离与未知结果重试 | [进入协作用例](../nodes/mole/moleentryservice_cluster_test.go)、[失败与超时用例](../nodes/mole/moleentryservice_atomic_test.go) |
 | 地鼠原子入场、内存余额、回执、重试与检查点恢复 | [入场与离开用例](../nodes/mole/moleservice_test.go)、[Accounting 用例](../nodes/mole/moleaccounting_test.go)、[检查点用例](../nodes/mole/molesubmissionservice_redis_test.go)、[余额协作用例](../nodes/mole/moleaccounting_cluster_test.go)、[提交恢复用例](../nodes/mole/molesubmissionservice_cluster_test.go) |
 | 地鼠单 owner 的周期刷新与业务请求混合容量样本 | [显式启用的负载测试](../nodes/mole/moleservice_load_test.go) |
+| 地鼠新玩家走新节点，旧命中入账后原玩家以确认余额换桌 | [双节点进程验收](../nodes/access/access_mole_rolling_test.go) |
 | 斗地主成员回收、重登隔离、Join 核对与慢目录退避 | [成员回收用例](../nodes/landlord/attackservice_test.go)、[牌桌通信及 Pulse 用例](../nodes/landlord/attackservice_cluster_test.go) |
 | 斗地主未入座预留到期、空桌退出及超时已入座保护 | [期限规则用例](../nodes/landlord/landlordreservation_test.go)、[真实 TCP 与 Pulse 用例](../nodes/landlord/landlordreservation_cluster_test.go) |
 | 斗地主同房滚服、新桌分配、原桌重登和待结算排空 | [双节点进程验收](../nodes/access/access_landlord_rolling_test.go) |
@@ -494,7 +495,7 @@ Call 超时、临时故障或回执不完整时，牌桌间隔至少 1 秒重提
 
 | 方向 | 待完成内容与边界 |
 | --- | --- |
-| 公共滚服与控制台 | 地鼠节点支持排空，待接入 Access 的实际节点寻址和控制台。Access 转发余额校正时还需核对桌 ID，避免旧节点的迟到校正更新新桌。 |
+| 公共滚服与控制台 | 地鼠待接入控制台和 CLI 选房。 |
 | 牌局资金预留（草案，暂不实现） | 为牌局预留额度，附属小游戏实时使用剩余可用余额；不再按“游戏期间禁止整个钱包的其他扣款”推进。额度、封顶基准、并发与异常释放规则待确认，见下方草案。 |
 | 第三方认证 | 微信、苹果及渠道尚未接入；接入时再定义身份映射与认证校验，成功后复用平台 Token 登录。不预建空 Provider 或新节点。 |
 | 历史存储 | 短 ID、按日表、冷热归档和清理策略尚未实施；不能在破坏原 ID 幂等约束的情况下直接删除去重记录。 |

@@ -80,13 +80,13 @@ func TestAgentPushFailureIsLocal(t *testing.T) {
 				}
 				for revision := uint64(1); revision <= 2; revision++ {
 					_, err := self.Call(ctx, failedID, accessagent.MoleBalanceCorrectionPushCommand, "current-login",
-						map[string]any{"balance": int64(1), "available": int64(1), "revision": revision})
+						map[string]any{"table_id": "attack", "balance": int64(1), "available": int64(1), "revision": revision})
 					// GSR 将未分类的 Gate 错误归一化，不将底层错误原文暴露给 Call 方。
 					if !errors.Is(err, runtime.ErrHandlerFailed) {
 						return fmt.Errorf("push failure: got %v want %v", err, runtime.ErrHandlerFailed)
 					}
 					if _, err := self.Call(ctx, healthyID, accessagent.MoleBalanceCorrectionPushCommand, "current-login",
-						map[string]any{"balance": int64(1000) - int64(revision)*100, "available": int64(1000) - int64(revision)*100, "revision": revision}); err != nil {
+						map[string]any{"table_id": "attack", "balance": int64(1000) - int64(revision)*100, "available": int64(1000) - int64(revision)*100, "revision": revision}); err != nil {
 						return fmt.Errorf("healthy push: %w", err)
 					}
 				}

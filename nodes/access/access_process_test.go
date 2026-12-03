@@ -292,7 +292,7 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 	}
 	gateAddress, redisAddress := gateAddresses[0], freeAccessAddress(t)
 	var roomAdminAddress string
-	if rolling {
+	if rolling && game != "mole" {
 		roomAdminAddress = freeAccessAddress(t)
 	}
 	nodes := "nodes:\n"
@@ -326,7 +326,7 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 		}
 		if node == "online" {
 			body += "redis_url: redis://" + redisAddress + "/0\nredis_key: " + accessGameClaimKey + "\n"
-			if rolling {
+			if roomAdminAddress != "" {
 				body += fmt.Sprintf("room_admin:\n  address: %s\n  rooms:\n    - game: %s\n      room_id: '1001'\n      nodes: [%s-old, %s-new]\n",
 					roomAdminAddress, game, game, game)
 			}
@@ -363,7 +363,7 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 				}
 			}
 		}
-		if node == "mole" {
+		if role == "mole" {
 			command := exec.CommandContext(ctx, binary, "-config", path, "-init-accounting")
 			if output, err := command.CombinedOutput(); err != nil {
 				t.Fatalf("accounting initialization: %v %s", err, output)
@@ -382,6 +382,10 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 	}
 	if rolling && game == "dhmj" {
 		verifyDhmjRollingRoom(t, ctx, gateAddresses, players, settlementDB, &operationIDs, processes, redisAddress, roomAdminAddress)
+		return
+	}
+	if rolling && game == "mole" {
+		verifyMoleRollingRoom(t, ctx, gateAddresses, players, settlementDB, &operationIDs, processes, redisAddress)
 		return
 	}
 	if outage != dhmjOutageNone {

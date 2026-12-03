@@ -473,7 +473,7 @@ message EnterTableRequest {
   string game = 1;
   // 根据登录提示恢复时设置。原占用不存在时不选新桌。
   bool resume_only = 2;
-  // 斗地主或定海麻将的房间号。恢复时由服务端从原占用取得。
+  // 游戏房间号。恢复时由服务端从原占用取得。
   string room_id = 3;
 }
 

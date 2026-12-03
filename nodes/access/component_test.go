@@ -66,14 +66,14 @@ func TestMoleLeaveRequiresConfirmation(t *testing.T) {
 			mole := newComMole(componentDependencies{
 				Identity: func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} },
 				Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, command runtime.CommandID, args ...any) (any, error) {
-					if node != "mole" || service != moleentry.ServiceName || command != moleentry.MoleLeaveGameCommand ||
+					if node != "mole-old" || service != moleentry.ServiceName || command != moleentry.MoleLeaveGameCommand ||
 						len(args) != 3 || args[0] != uint64(7) || args[1] != "current" || args[2] != "claim" {
 						t.Fatalf("离开请求未使用当前路由和身份: %s/%s/%d %v", node, service, command, args)
 					}
 					return test.value, test.err
 				},
 			})
-			mole.tableID, mole.claimID = "attack", "claim"
+			mole.tableNode, mole.tableID, mole.claimID = "mole-old", "attack", "claim"
 			response, err := componentRequest(t, mole, demopb.MsgId_C2S_LEAVE_TABLE)
 			if !errors.Is(err, test.want) || mole.Entered() != (test.want != nil) {
 				t.Fatalf("离开确认错误: entered=%v err=%v want=%v", mole.Entered(), err, test.want)
@@ -136,7 +136,7 @@ func TestLeaveRetainsRouteUntilConfirmed(t *testing.T) {
 		service cluster.ServiceName
 		command runtime.CommandID
 	}{
-		{"mole", "mole", moleentry.ServiceName, moleentry.MoleLeaveGameCommand},
+		{"mole", "mole-old", moleentry.ServiceName, moleentry.MoleLeaveGameCommand},
 		{"landlord", "landlord-old", "old-table-service", landlordattack.TableLeaveCommand},
 		{"dhmj", "dhmj-old", "old-table-service", dhmjattack.TableLeaveCommand},
 	} {
@@ -157,7 +157,7 @@ func TestLeaveRetainsRouteUntilConfirmed(t *testing.T) {
 				},
 			}
 			mole := newComMole(deps)
-			mole.tableID, mole.claimID = "old-table", "claim"
+			mole.tableNode, mole.tableID, mole.claimID = test.node, "old-table", "claim"
 			landlord := newComLandlord(deps)
 			landlord.tableID, landlord.tableService, landlord.tableNode = "old-table", "old-table-service", test.node
 			dhmj := newComDhmj(deps)
@@ -213,6 +213,7 @@ func TestGameSnapshotRepliesMatchCurrentRoute(t *testing.T) {
 					}
 					mole, landlord := newComMole(deps), newComLandlord(deps)
 					mole.tableID, landlord.tableID, landlord.tableService = "current-room", "current-room", "current-service"
+					mole.tableNode = "mole"
 					landlord.tableNode = "landlord"
 					var game gameComponent = landlord
 					if gameName == "mole" {
@@ -403,7 +404,7 @@ func TestGameDisconnectClearsRouteOnFailure(t *testing.T) {
 	mole, landlord := newComMole(deps), newComLandlord(deps)
 	mole.tableID, landlord.tableID, landlord.tableService = "attack", "room", "room-service"
 	landlord.tableNode = "landlord"
-	mole.claimID = "claim"
+	mole.tableNode, mole.claimID = "mole-old", "claim"
 	for _, game := range []gameComponent{mole, landlord} {
 		if !game.Entered() {
 			t.Fatal("缺少测试路由")
@@ -423,20 +424,28 @@ func TestGameDisconnectClearsRouteOnFailure(t *testing.T) {
 	}
 }
 
-// TestMoleDisconnectWithoutGroup 保护入场回包未知、未取得组标识时仍按当前身份调用固定入口清理。
+// TestMoleDisconnectWithoutGroup 保护入场回执未知时按实际节点和原占用清理。
 func TestMoleDisconnectWithoutGroup(t *testing.T) {
 	calls := 0
 	mole := newComMole(componentDependencies{
 		Identity: func() agentIdentity { return agentIdentity{UserID: 7, LoginID: "current"} },
 		Call: func(_ gsr.ServiceContext, node cluster.NodeID, service cluster.ServiceName, command runtime.CommandID, args ...any) (any, error) {
+			if node != "mole-old" || service != moleentry.ServiceName {
+				t.Fatalf("清理未走原节点: %s/%s", node, service)
+			}
+			if command == moleentry.MoleEnterGameCommand {
+				return nil, runtime.ErrCallTimeout
+			}
 			calls++
-			if node != "mole" || service != moleentry.ServiceName || command != moleentry.MoleLeaveGameCommand || len(args) != 3 || args[0] != uint64(7) || args[1] != "current" || args[2] != "claim" {
+			if command != moleentry.MoleLeaveGameCommand || len(args) != 3 || args[0] != uint64(7) || args[1] != "current" || args[2] != "claim" {
 				t.Fatalf("无组标识清理错误: %s/%s/%d %v", node, service, command, args)
 			}
 			return true, nil
 		},
 	})
-	mole.claimID = "claim"
+	if _, err := mole.EnterTable(nil, gameEntry{node: "mole-old", roomID: "1001", claimID: "claim"}); !errors.Is(err, runtime.ErrCallTimeout) {
+		t.Fatalf("未保留入桌超时: %v", err)
+	}
 	if mole.Entered() {
 		t.Fatal("不应伪造已进入状态")
 	}

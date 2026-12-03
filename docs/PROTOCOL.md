@@ -53,7 +53,7 @@
 
 登录回包有 `resume_game` 时，客户端优先恢复该游戏。普通入桌发现同一游戏仍有占用时，只恢复原桌；占用属于另一游戏时，返回 `resume_game`。旧游戏占用失效后，一次普通 `EnterTable` 即可在同一连接进入新游戏。若恢复时游戏节点报告占用已变更，Access 向 Online 核对当前占用后再返回业务结果。超时和通信故障仍走通用错误处理。
 
-`room_id` 用于斗地主和定海麻将新入桌选房。固定节点演示可省略。恢复时沿用原占用的房间与节点，传入另一个房间号也先恢复原桌。入桌和快照回包中的 `TableSnapshot.room_id` 是实际所在房间，固定节点演示未选房时为空。
+`room_id` 用于新入桌选房。固定节点演示可省略。恢复时沿用原占用的房间与节点，传入另一个房间号也先恢复原桌。入桌和快照回包中的 `TableSnapshot.room_id` 是实际所在房间，固定节点演示未选房时为空。
 
 地鼠确认成员已移除且占用已释放后回应离桌成功。斗地主和麻将的局中离桌只撤销当前连接的操作权，牌局继续托管；原占用按游戏本身的回收规则释放。Leave 未确认时可按原路由重试。
 
@@ -255,7 +255,7 @@ Bind 超时可能已经生效，access 不自动重发，只尝试清理候选 L
 
 ### 2.4 mole：进入与桌内操作
 
-Access 当前调用固定节点 `mole` 的 [Entry](../nodes/mole/moleentryservice.go) 和 [MoleService](../nodes/mole/moleservice.go)。配置房间的实例沿用相同服务名和命令，在各自实际 NodeID 下提供 RPC。共享常量见 [Entry 契约](../common/rpc/moleentry/commands.gen.go)与 [Mole 契约](../common/rpc/mole/commands.gen.go)。表中的 `tableID string` 对应快照字段 `table_id`，随业务参数传给 MoleService。
+Access 按 Online 占用返回的实际 NodeID 调用 [Entry](../nodes/mole/moleentryservice.go) 和 [MoleService](../nodes/mole/moleservice.go)。固定节点演示的 NodeID 是 `mole`。共享常量见 [Entry 契约](../common/rpc/moleentry/commands.gen.go)与 [Mole 契约](../common/rpc/mole/commands.gen.go)。表中的 `tableID string` 对应快照字段 `table_id`，随业务参数传给 MoleService。
 
 | Service | Command 常量 | CommandID | 顺序参数 | 成功结果 |
 | --- | --- | ---: | --- | --- |
@@ -391,7 +391,7 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 | 来源 | Command 常量 | CommandID | 顺序参数 | 接收行为 | C/S MsgID |
 | --- | --- | ---: | --- | --- | --- |
 | mole | `MoleSnapshotPushCommand` | 100 | `L, snapshot map` | 核对当前桌，推送本人快照 | 1061 |
-| mole | `MoleBalanceCorrectionPushCommand` | 102 | `L, balance map` | 当前登录且仍在地鼠中才推送绝对余额 | 1062 |
+| mole | `MoleBalanceCorrectionPushCommand` | 102 | `L, balance map`，含 `table_id string` | 核对当前登录和桌号，推送绝对余额 | 1062 |
 | landlord | `LandlordSeatPushCommand` | 111 | `L, event map` | 核对当前桌，转发坐下、准备取消或离座 | 1191 |
 | landlord | `LandlordReadyPushCommand` | 112 | `L, event map` | 转发准备事件 | 1192 |
 | landlord | `LandlordDealPushCommand` | 113 | `L, event map` | 转发本人的发牌 | 1193 |

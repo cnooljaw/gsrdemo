@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/cnooljaw/gsr"
+	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/protocol"
 	"github.com/cnooljaw/gsr/runtime"
 	molerpc "github.com/cnooljaw/gsrdemo/common/rpc/mole"
@@ -12,11 +13,15 @@ import (
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 )
 
-// comMole 保存桌标识，所有游戏 RPC 均调用固定 MoleService，由所属 Agent 串行调用。
+const moleGame = "mole"
+
+// comMole 保存当前地鼠节点和桌标识，由所属 Agent 串行调用。
 type comMole struct {
-	deps    componentDependencies
-	tableID table.ID
-	claimID string // 未确认入桌时也保留，断线清理不依赖桌号。
+	deps      componentDependencies
+	tableNode cluster.NodeID
+	tableID   table.ID
+	roomID    string
+	claimID   string // 未确认入桌时也保留，断线清理不依赖桌号。
 }
 
 var _ gameComponent = (*comMole)(nil)
@@ -28,22 +33,21 @@ func newComMole(deps componentDependencies) *comMole {
 
 // Name 返回用于接入互斥与日志的游戏名称。
 func (mole *comMole) Name() string {
-	return "mole"
+	return moleGame
 }
 
 var errMoleTargetUnavailable = runtime.NewStatusError(runtime.ErrorClassDomain, "mole.target_unavailable", "target is unavailable")
 
 func (mole *comMole) EnterTable(self gsr.CommandContext, entry gameEntry) (*demopb.TableSnapshot, error) {
 	identity := mole.deps.Identity()
-	value, err := mole.deps.Call(self, "mole", moleentry.ServiceName, moleentry.MoleEnterGameCommand,
+	value, err := mole.deps.Call(self, entry.node, moleentry.ServiceName, moleentry.MoleEnterGameCommand,
 		identity.UserID, identity.LoginID, string(identity.AccessNode), string(identity.AgentName), entry.claimID, entry.resumeOnly)
+	if err == nil || enterOutcomeUnknown(err) {
+		mole.tableNode, mole.roomID, mole.claimID = entry.node, entry.roomID, entry.claimID
+	}
 	if err != nil {
-		if enterOutcomeUnknown(err) {
-			mole.claimID = entry.claimID
-		}
 		return nil, enterFailure(err)
 	}
-	mole.claimID = entry.claimID
 	fields, ok := value.(map[string]any)
 	if !ok {
 		return nil, errInvalidBackendReply
@@ -63,6 +67,7 @@ func (mole *comMole) EnterTable(self gsr.CommandContext, entry gameEntry) (*demo
 		return nil, err
 	}
 	snapshot.GetMole().Silver = silver
+	snapshot.RoomId = mole.roomID
 	return snapshot, nil
 }
 
@@ -82,7 +87,7 @@ func (mole *comMole) Entered() bool {
 }
 
 func (mole *comMole) ClearTableRoute() {
-	mole.tableID, mole.claimID = "", ""
+	mole.tableNode, mole.tableID, mole.roomID, mole.claimID = "", "", "", ""
 }
 
 func (mole *comMole) onHit(self gsr.CommandContext, reply protocol.Context, request *demopb.HitRequest) error {
@@ -91,7 +96,7 @@ func (mole *comMole) onHit(self gsr.CommandContext, reply protocol.Context, requ
 		return err
 	}
 	// 不换 ActionID、不自动重试；未知结果停止操作，重入刷新余额，原操作留给受控工具核查。
-	value, err := mole.deps.Call(self, "mole", molerpc.ServiceName, molerpc.MoleHitCommand, identity.UserID, identity.LoginID, string(mole.tableID),
+	value, err := mole.deps.Call(self, mole.tableNode, molerpc.ServiceName, molerpc.MoleHitCommand, identity.UserID, identity.LoginID, string(mole.tableID),
 		request.GetActionId(), request.GetSpawnSeq(), request.GetHole())
 	if errors.Is(err, errMoleTargetUnavailable) {
 		// 该拒绝发生在 comMole 接纳记账之前；不伪造 HitID、奖励或余额。
@@ -119,7 +124,7 @@ func (mole *comMole) TableSnapshot(self gsr.CommandContext) (*demopb.TableSnapsh
 	if err := mole.requireGame(identity); err != nil {
 		return nil, err
 	}
-	value, err := mole.deps.Call(self, "mole", molerpc.ServiceName, molerpc.MoleSnapshotCommand, identity.UserID, identity.LoginID, string(mole.tableID))
+	value, err := mole.deps.Call(self, mole.tableNode, molerpc.ServiceName, molerpc.MoleSnapshotCommand, identity.UserID, identity.LoginID, string(mole.tableID))
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +135,7 @@ func (mole *comMole) TableSnapshot(self gsr.CommandContext) (*demopb.TableSnapsh
 	if table.ID(snapshot.TableId) != mole.tableID {
 		return nil, errInvalidBackendReply
 	}
+	snapshot.RoomId = mole.roomID
 	return snapshot, nil
 }
 
@@ -138,7 +144,7 @@ func (mole *comMole) LeaveTable(self gsr.CommandContext) error {
 	if err := mole.requireGame(identity); err != nil {
 		return err
 	}
-	value, err := mole.deps.Call(self, "mole", moleentry.ServiceName, moleentry.MoleLeaveGameCommand, identity.UserID, identity.LoginID, mole.claimID)
+	value, err := mole.deps.Call(self, mole.tableNode, moleentry.ServiceName, moleentry.MoleLeaveGameCommand, identity.UserID, identity.LoginID, mole.claimID)
 	if err := actionResult(value, err); err != nil {
 		return err
 	}
@@ -147,31 +153,38 @@ func (mole *comMole) LeaveTable(self gsr.CommandContext) error {
 }
 
 func (mole *comMole) handleSnapshotPush(_ gsr.CommandContext, loginID string, payload map[string]any) error {
-	identity := mole.deps.Identity()
-	if identity.UserID == 0 || loginID != identity.LoginID || mole.tableID == "" {
-		return nil
+	if matches, err := mole.matchesEvent(loginID, payload); !matches {
+		return err
 	}
 	snapshot, err := clientMoleSnapshot(payload)
 	if err != nil {
 		return err
 	}
-	// 离开或重进后的旧桌快照不能替换当前桌。
-	if table.ID(snapshot.TableId) != mole.tableID {
-		return nil
-	}
+	snapshot.RoomId = mole.roomID
 	return mole.deps.Push(uint32(demopb.MsgId_S2C_SNAPSHOT_PUSH), &demopb.SnapshotPush{Snapshot: snapshot})
 }
 
 func (mole *comMole) handleBalanceCorrectionPush(_ gsr.CommandContext, loginID string, payload map[string]any) error {
-	identity := mole.deps.Identity()
-	if identity.UserID == 0 || loginID != identity.LoginID || mole.tableID == "" {
-		return nil
+	if matches, err := mole.matchesEvent(loginID, payload); !matches {
+		return err
 	}
 	silver, err := clientBalance(payload)
 	if err != nil {
 		return err
 	}
 	return mole.deps.Push(uint32(demopb.MsgId_S2C_BALANCE_PUSH), &demopb.BalancePush{Silver: silver})
+}
+
+func (mole *comMole) matchesEvent(loginID string, payload map[string]any) (bool, error) {
+	identity := mole.deps.Identity()
+	if identity.UserID == 0 || loginID != identity.LoginID || !mole.Entered() {
+		return false, nil
+	}
+	id, ok := payload["table_id"].(string)
+	if !ok || id == "" {
+		return false, errInvalidBackendReply
+	}
+	return table.ID(id) == mole.tableID, nil
 }
 
 // ProtocolHandlers 返回本游戏的客户端协议入口。
@@ -196,6 +209,6 @@ func (mole *comMole) Disconnect(self gsr.ServiceContext) error {
 	if identity.UserID == 0 || identity.LoginID == "" || mole.claimID == "" {
 		return nil
 	}
-	_, err := mole.deps.Call(self, "mole", moleentry.ServiceName, moleentry.MoleLeaveGameCommand, identity.UserID, identity.LoginID, mole.claimID)
+	_, err := mole.deps.Call(self, mole.tableNode, moleentry.ServiceName, moleentry.MoleLeaveGameCommand, identity.UserID, identity.LoginID, mole.claimID)
 	return err
 }

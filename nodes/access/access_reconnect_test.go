@@ -47,6 +47,15 @@ func accessOnlineRPC(t *testing.T, address string, command runtime.CommandID, ar
 
 func accessProcessRPC(t *testing.T, node cluster.NodeID, address string, service cluster.ServiceName, command runtime.CommandID, args ...any) any {
 	t.Helper()
+	result, err := tryAccessProcessRPC(t, node, address, service, command, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func tryAccessProcessRPC(t *testing.T, node cluster.NodeID, address string, service cluster.ServiceName, command runtime.CommandID, args ...any) (any, error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	var result any
@@ -59,10 +68,7 @@ func accessProcessRPC(t *testing.T, node cluster.NodeID, address string, service
 		Logging: logging.Config{Directory: t.TempDir()},
 		Cluster: gsr.ClusterConfig{Nodes: map[cluster.NodeID]string{node: address}},
 	}, main)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return result
+	return result, err
 }
 
 func accessLoginAndEnter(t *testing.T, address string, player *accessDemoPlayer) (*accessClient, *demopb.TableSnapshot) {
