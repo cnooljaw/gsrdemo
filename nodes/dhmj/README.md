@@ -9,3 +9,7 @@ Access 先 Call 目录取得牌桌地址，再直接 Call 本桌入座、准备�
 - [room_lifecycle.go](room_lifecycle.go) 核对 Online 的房间分配并跟踪旧桌排空。[dhmj-02](../../configs/dhmj-02.yaml) 和 [dhmj-03](../../configs/dhmj-03.yaml) 共用示例房间 1001，各自维护待结算日志。固定节点演示可省略入桌请求的 `room_id`。
 
 [麻将设计](../../docs/DESIGN.md#10-定海麻将随机房与局末结算) · [运行方式](../../README.md#定海麻将四人演示)
+
+## 同房滚服
+
+构建麻将节点后，在各自终端用 `bin/dhmj -config configs/dhmj-02.yaml` 和 `bin/dhmj -config configs/dhmj-03.yaml` 启动两个实例。在 [Online 滚服控制台](../online/README.md#滚服控制台)选择「定海麻将 1001」，预检目标节点后确认切换。

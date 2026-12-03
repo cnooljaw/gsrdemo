@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -20,6 +21,60 @@ import (
 // TestAccessLandlordRollingRoomLiveMySQL 保护同房切换、旧桌重登、运行状态及待结算排空。
 func TestAccessLandlordRollingRoomLiveMySQL(t *testing.T) {
 	runAccessProcessFixture(t, 5, 2, "landlord", dhmjOutageNone, true)
+}
+
+type accessRoomAdminReport struct {
+	Rollout map[string]any `json:"rollout"`
+	Nodes   []struct {
+		Node   string         `json:"node"`
+		Status map[string]any `json:"status"`
+	} `json:"nodes"`
+}
+
+func accessRoomAdminRequest(t *testing.T, ctx context.Context, address, path string, body map[string]string) []byte {
+	t.Helper()
+	method := http.MethodGet
+	var reader io.Reader
+	if body != nil {
+		method = http.MethodPost
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+address+path, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	response, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	data, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("控制台请求 %s 失败: %s %v %s", path, response.Status, err, data)
+	}
+	return data
+}
+
+func switchAccessRoomOnConsole(t *testing.T, ctx context.Context, address, path, target string, revision uint64) {
+	t.Helper()
+	var preflight map[string]string
+	body := accessRoomAdminRequest(t, ctx, address, path+"/precheck", map[string]string{"target": target})
+	if err := json.Unmarshal(body, &preflight); err != nil || preflight["revision"] != strconv.FormatUint(revision, 10) ||
+		preflight["target"] != target || preflight["instance_id"] == "" {
+		t.Fatalf("控制台未预检对应节点实例和修订号: %v %v", preflight, err)
+	}
+	preflight["operator"] = "rolling-test"
+	result := accessRoomAdminRequest(t, ctx, address, path+"/switch", preflight)
+	if strings.TrimSpace(string(result)) != strconv.FormatUint(revision+1, 10) {
+		t.Fatalf("切换后未返回对应修订号: %s", result)
+	}
 }
 
 func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string, players []accessDemoPlayer, db *sql.DB,
@@ -98,47 +153,11 @@ func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string
 		t.Fatal("未建成独立等待桌")
 	}
 
-	adminURL := "http://" + roomAdminAddress
-	request := func(path, body string) []byte {
-		t.Helper()
-		method := http.MethodGet
-		if body != "" {
-			method = http.MethodPost
-		}
-		req, err := http.NewRequestWithContext(ctx, method, adminURL+path, strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if body != "" {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		response, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-		data, err := io.ReadAll(response.Body)
-		if err != nil || response.StatusCode != http.StatusOK {
-			t.Fatalf("控制台请求 %s 失败: %s %v %s", path, response.Status, err, data)
-		}
-		return data
-	}
-	if page := request("/", ""); !strings.Contains(string(page), "节点进度") || !strings.Contains(string(page), "确认切换") {
+	if page := accessRoomAdminRequest(t, ctx, roomAdminAddress, "/", nil); !strings.Contains(string(page), "节点进度") || !strings.Contains(string(page), "确认切换") {
 		t.Fatal("控制台页面缺少切换和进度入口")
 	}
 	const roomPath = "/api/rooms/landlord/1001"
-	preflight := make(map[string]string)
-	if err := json.Unmarshal(request(roomPath+"/precheck", `{"target":"landlord-new"}`), &preflight); err != nil || preflight["revision"] != "1" {
-		t.Fatalf("控制台预检预期看到修订号 1: %v %v", preflight, err)
-	}
-	preflight["operator"] = "rolling-test"
-	data, err := json.Marshal(preflight)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result := request(roomPath+"/switch", string(data)); strings.TrimSpace(string(result)) != "2" {
-		t.Fatalf("切换后未返回对应修订号: %s", result)
-	}
+	switchAccessRoomOnConsole(t, ctx, roomAdminAddress, roomPath, "landlord-new", 1)
 	oldInstance, newInstance := readStatus(old).Instance, readStatus(next).Instance
 	record, _ := accessOnlineRPC(t, processes["online"].address, onlinerpc.GetRoomRolloutCommand, "landlord", room).(map[string]any)
 	if record["operator"] != "rolling-test" || record["previous_instance_id"] != oldInstance || record["instance_id"] != newInstance {
@@ -188,10 +207,8 @@ func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string
 		t.Fatal("旧节点未保存原结算请求")
 	}
 	waitStatus(old, "draining", 0, 1)
-	var awaiting struct {
-		Rollout map[string]any `json:"rollout"`
-	}
-	if err := json.Unmarshal(request(roomPath, ""), &awaiting); err != nil || awaiting.Rollout["drained_at_ms"] != nil {
+	var awaiting accessRoomAdminReport
+	if err := json.Unmarshal(accessRoomAdminRequest(t, ctx, roomAdminAddress, roomPath, nil), &awaiting); err != nil || awaiting.Rollout["drained_at_ms"] != nil {
 		t.Fatalf("待结算时提前确认了排空: %v %v", awaiting, err)
 	}
 	conn, err := net.DialTimeout("tcp", old.address, time.Second)
@@ -202,14 +219,8 @@ func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string
 	startAccessProcess(t, settlement.binary, []string{"-config", settlement.config}, settlement.address)
 	accessWaitCommitted(t, ctx, db, operation)
 	waitAccessProcessListenerClosed(t, old.address)
-	var report struct {
-		Rollout map[string]any `json:"rollout"`
-		Nodes   []struct {
-			Node   string         `json:"node"`
-			Status map[string]any `json:"status"`
-		} `json:"nodes"`
-	}
-	err = json.Unmarshal(request(roomPath, ""), &report)
+	var report accessRoomAdminReport
+	err = json.Unmarshal(accessRoomAdminRequest(t, ctx, roomAdminAddress, roomPath, nil), &report)
 	drainedAt, _ := report.Rollout["drained_at_ms"].(float64)
 	switchedAt, _ := report.Rollout["switched_at_ms"].(float64)
 	if err != nil || len(report.Nodes) != 2 || report.Nodes[0].Node != "landlord-old" || report.Nodes[0].Status != nil ||

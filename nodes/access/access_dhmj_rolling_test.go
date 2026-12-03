@@ -3,29 +3,33 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strconv"
 	"testing"
 	"time"
 
-	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 )
 
-// TestAccessDhmjRollingRoomLiveMySQL 保护麻将同房切换后按原占用恢复，以及旧局结算和回看后才排空。
+// TestAccessDhmjRollingRoomLiveMySQL 保护麻将经控制台滚服、原桌恢复及结算回看后才排空。
 func TestAccessDhmjRollingRoomLiveMySQL(t *testing.T) {
 	runAccessProcessFixture(t, 5, 2, "dhmj", dhmjOutageNone, true)
 }
 
 func verifyDhmjRollingRoom(t *testing.T, ctx context.Context, gates []string, players []accessDemoPlayer, db *sql.DB,
-	operationIDs *[]string, processes map[string]accessNodeProcess, redisAddress string) {
+	operationIDs *[]string, processes map[string]accessNodeProcess, redisAddress, roomAdminAddress string) {
 	t.Helper()
 	const room, oldNode, newNode = "1001", "dhmj-old", "dhmj-new"
-	online, old, settlement := processes["online"], processes[oldNode], processes["settlement"]
-	switchRoom := func(node string, revision uint64) {
+	const roomPath = "/api/rooms/dhmj/" + room
+	old, settlement := processes[oldNode], processes["settlement"]
+	readStatus := func() accessRoomAdminReport {
 		t.Helper()
-		if got := accessOnlineRPC(t, online.address, onlinerpc.SwitchRoomNodeCommand, "dhmj", room, node, revision); got != revision+1 {
-			t.Fatalf("切房回执与修订号不符：%v", got)
+		var status accessRoomAdminReport
+		if err := json.Unmarshal(accessRoomAdminRequest(t, ctx, roomAdminAddress, roomPath, nil), &status); err != nil ||
+			len(status.Nodes) != 2 || status.Nodes[0].Node != oldNode || status.Nodes[1].Node != newNode {
+			t.Fatalf("控制台未返回麻将房间和两个节点：%+v %v", status, err)
 		}
+		return status
 	}
 	enter := func(index, gate int, resume bool) (*accessClient, *demopb.TableSnapshot) {
 		t.Helper()
@@ -49,7 +53,7 @@ func verifyDhmjRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 		return client, view
 	}
 
-	switchRoom(oldNode, 0)
+	switchAccessRoomOnConsole(t, ctx, roomAdminAddress, roomPath, oldNode, 0)
 	var seats [4]*accessClient
 	var tableID string
 	for index := range seats {
@@ -63,7 +67,7 @@ func verifyDhmjRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 		seats[index] = client
 		dhmjProcessAction(t, client, demopb.MsgId_C2S_READY_TABLE, &demopb.ReadyTableRequest{})
 	}
-	switchRoom(newNode, 1)
+	switchAccessRoomOnConsole(t, ctx, roomAdminAddress, roomPath, newNode, 1)
 	if _, view := enter(4, 1, false); view.GetTableId() == tableID || view.GetPhase() != "waiting" {
 		t.Fatalf("新玩家未进入新节点的等待桌：%v", view)
 	}
@@ -96,12 +100,20 @@ func verifyDhmjRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 		time.Sleep(25 * time.Millisecond)
 	}
 	*operationIDs = append(*operationIDs, operation)
-	rollout := func() map[string]any {
-		t.Helper()
-		return accessOnlineRPC(t, online.address, onlinerpc.GetRoomRolloutCommand, "dhmj", room).(map[string]any)
-	}
-	if record := rollout(); record["drained_at_ms"] != nil {
-		t.Fatalf("原局结算前提前确认排空：%v", record)
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		report := readStatus()
+		from := report.Nodes[0].Status
+		if report.Rollout["drained_at_ms"] != nil {
+			t.Fatalf("原局结算前提前确认排空：%v", report.Rollout)
+		}
+		if from["mode"] == "draining" && from["settling_tables"] == float64(1) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("旧局待结算时控制台未显示排空进度：%v", from)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 	startAccessProcess(t, settlement.binary, []string{"-config", settlement.config}, settlement.address)
 	accessWaitCommitted(t, ctx, db, operation)
@@ -120,9 +132,10 @@ func verifyDhmjRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 	}
 	dhmjProcessAction(t, review, demopb.MsgId_C2S_LEAVE_TABLE, &demopb.LeaveTableRequest{})
 	waitAccessProcessListenerClosed(t, old.address)
-	if record := rollout(); record["revision"] != uint64(2) || record["drained_at_ms"] == nil ||
+	report := readStatus()
+	if report.Rollout["revision"] != float64(2) || report.Rollout["drained_at_ms"] == nil || report.Nodes[0].Status != nil ||
 		string(accessProcessRedis(t, ctx, redisAddress, "HLEN", key)) != "0" {
-		t.Fatalf("旧节点退出前未确认排空和清理：%v", record)
+		t.Fatalf("旧节点退出前未确认排空和清理：%+v", report)
 	}
 	for _, player := range players[:4] {
 		if claim := accessProcessRedis(t, ctx, redisAddress, "GET", accessGameClaimKey+":"+strconv.FormatUint(player.id, 10)); len(claim) != 0 {

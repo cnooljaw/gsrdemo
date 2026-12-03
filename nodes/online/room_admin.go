@@ -11,6 +11,7 @@ import (
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
+	dhmjrpc "github.com/cnooljaw/gsrdemo/common/rpc/dhmj"
 	landlordrpc "github.com/cnooljaw/gsrdemo/common/rpc/landlord"
 )
 
@@ -23,6 +24,21 @@ type roomAdminRoom struct {
 	Game  string   `yaml:"game" json:"game"`
 	ID    string   `yaml:"room_id" json:"room_id"`
 	Nodes []string `yaml:"nodes" json:"nodes"`
+}
+
+type roomAdminRPC struct {
+	service     cluster.ServiceName
+	checkTarget runtime.CommandID
+	getStatus   runtime.CommandID
+}
+
+var roomAdminRPCByGame = map[string]roomAdminRPC{
+	landlordrpc.ServiceName: {
+		service: landlordrpc.ServiceName, checkTarget: landlordrpc.CheckRoomTargetCommand, getStatus: landlordrpc.GetRoomStatusCommand,
+	},
+	dhmjrpc.ServiceName: {
+		service: dhmjrpc.ServiceName, checkTarget: dhmjrpc.CheckRoomTargetCommand, getStatus: dhmjrpc.GetRoomStatusCommand,
+	},
 }
 
 func (config roomAdminConfig) validate(nodes map[string]string) error {
@@ -39,12 +55,13 @@ func (config roomAdminConfig) validate(nodes map[string]string) error {
 	if len(config.Rooms) == 0 {
 		return errors.New("滚服控制台至少需要配置一个房间")
 	}
-	seen := make(map[string]bool, len(config.Rooms))
+	seen := make(map[[2]string]bool, len(config.Rooms))
 	for _, room := range config.Rooms {
-		if room.Game != landlordrpc.ServiceName || !validOnlineIdentifier(room.ID) || seen[room.ID] || len(room.Nodes) == 0 {
+		key := [2]string{room.Game, room.ID}
+		if _, supported := roomAdminRPCByGame[room.Game]; !supported || !validOnlineIdentifier(room.ID) || seen[key] || len(room.Nodes) == 0 {
 			return fmt.Errorf("无效或重复的控制台房间配置: %s/%s", room.Game, room.ID)
 		}
-		seen[room.ID] = true
+		seen[key] = true
 		for index, node := range room.Nodes {
 			if nodes[node] == "" || slices.Contains(room.Nodes[:index], node) {
 				return fmt.Errorf("控制台房间 %s 的节点未配置或重复: %s", room.ID, node)
@@ -129,9 +146,10 @@ func (service *roomAdminService) status(self gsr.CommandContext, game, roomID st
 		route, _ = value.(map[string]any)
 	}
 	status := roomAdminStatus{Route: route, Rollout: rollout, Nodes: make([]roomAdminNode, 0, len(room.Nodes))}
+	rpc := roomAdminRPCByGame[room.Game]
 	for _, node := range room.Nodes {
 		probe, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
-		value, err := self.Cluster().Call(probe, cluster.NodeID(node), landlordrpc.ServiceName, landlordrpc.GetRoomStatusCommand, roomID)
+		value, err := self.Cluster().Call(probe, cluster.NodeID(node), rpc.service, rpc.getStatus, roomID)
 		cancel()
 		report, _ := value.(map[string]any)
 		if err != nil || report["game_node"] != node || report["room_id"] != roomID || report["game"] != game {
@@ -194,7 +212,8 @@ func checkRoomAdminTarget(ctx context.Context, self gsr.ServiceContext, room roo
 	}
 	probe, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
 	defer cancel()
-	value, err := self.Cluster().Call(probe, cluster.NodeID(target), landlordrpc.ServiceName, landlordrpc.CheckRoomTargetCommand, room.ID)
+	rpc := roomAdminRPCByGame[room.Game]
+	value, err := self.Cluster().Call(probe, cluster.NodeID(target), rpc.service, rpc.checkTarget, room.ID)
 	if err != nil {
 		return "", fmt.Errorf("目标节点未就绪: %w", err)
 	}
