@@ -268,7 +268,7 @@ Access 核对 Snapshot 的 `table_id` 与当前桌一致，确认 Leave 后清�
 
 Entry 核对原占用、实际节点、当前进程 `instance_id` 及配置的房间。占用不匹配返回 `mole.game_claim_mismatch`，本地租约失效返回 `mole.lease_expired`。原座已离开但本人结算或占用释放待确认时，恢复返回 `mole.settlement_pending`。`mole.original_table_gone` 表示确认没有原成员且原占用已释放或已不存在。排空时新入桌和新命中可返回 `mole.room_unavailable`。
 
-配置房间的实例在 `mole-entry` 提供 `CheckRoomTargetCommand`（12）和 `GetRoomStatusCommand`（13），均接受 `roomID string`。预检返回可切入的实例 ID，状态回包沿用[房间运维字段](#25-landlord凑桌与牌桌操作)，并提供 `pending_hits` 与 `held_claims` 两个 `uint64` 计数。
+配置房间的地鼠实例通过 `room` 提供[房间运维 RPC](#25-landlord凑桌与牌桌操作)，状态回包另带 `pending_hits` 与 `held_claims` 两个 `uint64` 计数。`room` 和 `mole-entry` 指向同一个 Entry Service，Online 控制台当前通过 `mole-entry` 调用。
 
 内部余额视图字段为 `balance/confirmed_balance/available int64`、`version/revision uint64`；access 在 C/S 边界把 confirmed_balance/version 转成 ConfirmedSilver。只有 MoleService 明确返回 `mole.balance_required`，Entry 才调用 `settlementread.GetBalanceCommand`；已有内存账不接受查询结果覆盖。
 

@@ -62,7 +62,12 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 		if err := self.Node().RegisterService(child.name, id); err != nil {
 			return err
 		}
-		if child.name == moleServiceName || child.name == moleSubmissionName {
+		switch child.name {
+		case moleEntryName:
+			if err := self.Node().RegisterService(gamenode.RoomServiceName, id); err != nil {
+				return err
+			}
+		case moleServiceName, moleSubmissionName:
 			service.leaseTargets = append(service.leaseTargets, id)
 		}
 	}

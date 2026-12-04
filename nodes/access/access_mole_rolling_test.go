@@ -11,7 +11,7 @@ import (
 
 	"github.com/cnooljaw/gsr/cluster"
 	commonv1 "github.com/cnooljaw/gsr/protocol/gen/go/gsr/common/v1"
-	"github.com/cnooljaw/gsrdemo/common/rpc/moleentry"
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 )
 
@@ -40,8 +40,11 @@ func verifyMoleRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			_, err := tryAccessProcessRPC(t, cluster.NodeID(node), processes[node].address, moleentry.ServiceName, moleentry.CheckRoomTargetCommand, room)
+			value, err := tryAccessProcessRPC(t, cluster.NodeID(node), processes[node].address, gamenode.RoomServiceName, gamenode.CheckRoomTargetCommand, room)
 			if err == nil {
+				if instance, _ := value.(string); instance == "" {
+					t.Fatalf("地鼠公共运维入口未返回目标实例：%v", value)
+				}
 				switchAccessRoomOnConsole(t, ctx, roomAdminAddress, roomPath, currentNode, node, revision)
 				return
 			}
@@ -118,8 +121,10 @@ func verifyMoleRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 		t.Fatal("新玩家进了旧桌")
 	}
 	accessProcessResponse(t, first, demopb.MsgId_C2S_LEAVE_TABLE, demopb.MsgId_S2C_ACTION_ACK, &demopb.LeaveTableRequest{}, &demopb.ActionAck{})
-	if status := readStatus().Nodes[0].Status; status["pending_hits"] != float64(1) || status["held_claims"] != float64(1) {
-		t.Fatalf("离桌后控制台待确认命中或保留占用计数不符：%v", status)
+	status, _ := accessProcessRPC(t, oldNode, old.address, gamenode.RoomServiceName, gamenode.GetRoomStatusCommand, room).(map[string]any)
+	if status["room_id"] != room || status["game_node"] != oldNode || status["mode"] != "draining" ||
+		status["pending_hits"] != uint64(1) || status["held_claims"] != uint64(1) {
+		t.Fatalf("离桌后公共运维入口的排空进度不符：%v", status)
 	}
 	restored, response := login(0, 1)
 	if response.GetResumeGame() != "mole" {

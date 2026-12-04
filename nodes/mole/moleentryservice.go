@@ -16,9 +16,10 @@ import (
 //
 //rpc:service moleentry public name=moleEntryName
 const (
-	moleEntryName                            = "mole-entry"
-	moleEnterGameCommand   runtime.CommandID = 2
-	moleLeaveGameCommand   runtime.CommandID = 3
+	moleEntryName                          = "mole-entry"
+	moleEnterGameCommand runtime.CommandID = 2
+	moleLeaveGameCommand runtime.CommandID = 3
+	// 旧入口契约在控制台改用 room 之前仍供 Online 调用。
 	checkRoomTargetCommand runtime.CommandID = 12
 	getRoomStatusCommand   runtime.CommandID = 13
 )
@@ -40,9 +41,10 @@ func newMoleEntryService(settlementNode cluster.NodeID) *moleEntryService {
 		moleEnterGameCommand:            service.handleEnterGame,
 		moleLeaveGameCommand:            service.handleLeaveGame,
 		moleReleaseSettledClaimsCommand: service.handleReleaseSettledClaims,
-		checkRoomTargetCommand:          service.handleCheckRoomTarget,
-		getRoomStatusCommand:            service.handleGetRoomStatus,
 		moleRefreshRoomCommand:          service.handleRefreshRoom,
+
+		gamenode.CheckRoomTargetCommand: service.handleCheckRoomTarget,
+		gamenode.GetRoomStatusCommand:   service.handleGetRoomStatus,
 	})
 	return service
 }
