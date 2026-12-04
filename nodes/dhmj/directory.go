@@ -17,10 +17,11 @@ import (
 
 //rpc:service dhmj public name=directoryName
 const (
-	directoryName                            = "dhmj"
-	resolveCommand         runtime.CommandID = 1
-	discardCommand         runtime.CommandID = 2
-	resumeCommand          runtime.CommandID = 7
+	directoryName                    = "dhmj"
+	resolveCommand runtime.CommandID = 1
+	discardCommand runtime.CommandID = 2
+	resumeCommand  runtime.CommandID = 7
+	// 旧目录契约在控制台改用 room 之前仍供 Online 调用。
 	checkRoomTargetCommand runtime.CommandID = 12
 	getRoomStatusCommand   runtime.CommandID = 13
 )
@@ -86,8 +87,9 @@ func newDirectory(rules roomRules, journal settlementJournal) *directory {
 		reconcileReservationsCommand: service.handleReconcileReservations,
 		updateNodeLeaseCommand:       service.handleUpdateLease,
 		refreshRoomRouteCommand:      service.handleRefreshRoomRoute,
-		checkRoomTargetCommand:       service.handleCheckRoomTarget,
-		getRoomStatusCommand:         service.handleGetRoomStatus,
+
+		gamenode.CheckRoomTargetCommand: service.handleCheckRoomTarget,
+		gamenode.GetRoomStatusCommand:   service.handleGetRoomStatus,
 	})
 	return service
 }

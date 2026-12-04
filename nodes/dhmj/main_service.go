@@ -56,6 +56,9 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 	if err := self.Node().RegisterService(directoryName, id); err != nil {
 		return err
 	}
+	if err := self.Node().RegisterService(gamenode.RoomServiceName, id); err != nil {
+		return err
+	}
 	service.directoryID = id
 	if err := self.Node().OpenCluster(service.node); err != nil {
 		return err

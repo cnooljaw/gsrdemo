@@ -495,12 +495,7 @@ Respond 动作编号为 1 右吃、2 中吃、3 左吃、4 直杠、5 碰、6 �
 
 `dhmj.game_claim_mismatch` 表示原占用与当前请求的 ID、节点、房间或进程实例不符。本地租约到期返回 `dhmj.lease_expired`。节点未分配为接客目标时，新 Resolve 或开局返回 `dhmj.room_unavailable`。仅恢复时如原桌确认已不存在、没有实际座位或座位回看窗口已过期，且原占用已释放或已不存在，返回 `dhmj.original_table_gone`。该结果不会自动转入新桌；Call 超时或节点不可达也不能当作原桌消失。
 
-配置房间的麻将实例在目录 `dhmj` 提供运维 RPC，参数与结果沿用[斗地主房间运维契约](#25-landlord凑桌与牌桌操作)。
-
-| Command 常量 | CommandID | 顺序参数 | 用途 |
-| --- | ---: | --- | --- |
-| `CheckRoomTargetCommand` | 12 | `roomID string` | 核对房间、节点租约及排空状态，返回可切入实例的 `instanceID string` |
-| `GetRoomStatusCommand` | 13 | `roomID string` | 返回实例、状态、租约与四类牌桌计数 |
+配置房间的麻将实例通过 `room` 提供[房间运维 RPC](#25-landlord凑桌与牌桌操作)。`room` 和 `dhmj` 指向同一个目录 Service，Online 控制台当前通过 `dhmj` 调用。
 
 牌桌通过本地 Call 核对预留、封桌和释放座位。目录按本地来源 ServiceID 核对牌桌。牌桌 Pulse 通过 `tableTickCommand` 唤醒本桌，推进截止时间、结算与回收。事件和个人资金回执由牌桌直接 Send 到各在线 Agent。重登期限见[麻将设计](DESIGN.md#10-定海麻将随机房与局末结算)。
 

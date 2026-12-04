@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 )
 
@@ -53,6 +54,12 @@ func verifyDhmjRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 			t.Fatalf("入桌未返回实际麻将房间：%v", &response)
 		}
 		return client, view
+	}
+
+	instance, _ := accessProcessRPC(t, oldNode, old.address, gamenode.RoomServiceName, gamenode.CheckRoomTargetCommand, room).(string)
+	status, _ := accessProcessRPC(t, oldNode, old.address, gamenode.RoomServiceName, gamenode.GetRoomStatusCommand, room).(map[string]any)
+	if instance == "" || status["instance_id"] != instance || status["room_id"] != room || status["game_node"] != oldNode || status["mode"] != "standby" {
+		t.Fatalf("麻将公共运维入口未返回待命节点的房间和实例：%q %v", instance, status)
 	}
 
 	switchAccessRoomOnConsole(t, ctx, roomAdminAddress, roomPath, "", oldNode, 0)
