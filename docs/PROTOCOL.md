@@ -294,7 +294,7 @@ Entry 核对原占用、实际节点、当前进程 `instance_id` 及配置的�
 | `ServiceName` | `TableSnapshotCommand` | 4 | `U, L` | 本人桌快照 |
 | `ServiceName` | `TableLeaveCommand` | 5 | `U, L` | 本桌接纳离开或已无该用户时返回 true。局中离开会开启托管并保留座位。同一用户在桌但 LoginID 不匹配时返回 stale_login。客户端切换规则见[公共桌协议](#13-公共桌协议)，服务端回收边界见[设计](DESIGN.md#63-重试清理与恢复) |
 
-旧节点进入排空后，新的 Resolve 或开局返回 `landlord.room_unavailable`。本地租约失效返回 `landlord.lease_expired`。运维接口见下表，具体行为见[同房间滚服](DESIGN.md#64-同房间滚服)。
+旧节点进入排空后，新的 Resolve 或开局返回 `landlord.room_unavailable`。本地租约失效返回 `landlord.lease_expired`。斗地主 CLI 的目标预检和节点状态统一向 `room` 发起 Call，使用 [gamenode 房间命令](../common/gamenode/room.go)。`room` 和 `landlord` 指向同一个目录 Service，Online 控制台当前仍通过 `landlord` 调用下表的两个命令。具体行为见[同房间滚服](DESIGN.md#64-同房间滚服)。
 
 | Command 常量 | CommandID | 顺序参数 | 成功结果 |
 | --- | ---: | --- | --- |

@@ -11,7 +11,7 @@ import (
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/logging"
 	"github.com/cnooljaw/gsr/runtime"
-	landlordrpc "github.com/cnooljaw/gsrdemo/common/rpc/landlord"
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 )
 
@@ -67,7 +67,7 @@ func (admin *roomAdmin) OnStart(_ context.Context, self gsr.ServiceContext) erro
 			fmt.Printf("room_id=%s game_node=%s revision=%d\n", admin.roomID, node, revision)
 		}
 	case admin.nodeStatus:
-		value, err := remote(self, admin.target, landlordrpc.ServiceName, landlordrpc.GetRoomStatusCommand, admin.roomID)
+		value, err := remote(self, admin.target, gamenode.RoomServiceName, gamenode.GetRoomStatusCommand, admin.roomID)
 		if err != nil {
 			return err
 		}
@@ -75,7 +75,7 @@ func (admin *roomAdmin) OnStart(_ context.Context, self gsr.ServiceContext) erro
 			return err
 		}
 	default:
-		value, err := remote(self, admin.target, landlordrpc.ServiceName, landlordrpc.CheckRoomTargetCommand, admin.roomID)
+		value, err := remote(self, admin.target, gamenode.RoomServiceName, gamenode.CheckRoomTargetCommand, admin.roomID)
 		if err != nil {
 			return fmt.Errorf("目标节点未就绪: %w", err)
 		}

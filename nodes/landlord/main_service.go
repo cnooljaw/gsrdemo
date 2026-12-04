@@ -53,6 +53,9 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 	if err := self.Node().RegisterService(landlordName, id); err != nil {
 		return err
 	}
+	if err := self.Node().RegisterService(gamenode.RoomServiceName, id); err != nil {
+		return err
+	}
 	service.directoryID = id
 	for _, result := range pending {
 		job := newAttackService("", service.journal, result, service.settlementNode)

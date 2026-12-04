@@ -16,10 +16,11 @@ import (
 
 //rpc:service landlord public name=landlordName
 const (
-	landlordName                             = "landlord"
-	resolveCommand         runtime.CommandID = 1
-	discardCommand         runtime.CommandID = 5
-	resumeCommand          runtime.CommandID = 7
+	landlordName                     = "landlord"
+	resolveCommand runtime.CommandID = 1
+	discardCommand runtime.CommandID = 5
+	resumeCommand  runtime.CommandID = 7
+	// 旧目录契约在控制台改用 room 之前仍供 Online 调用。
 	checkRoomTargetCommand runtime.CommandID = 12
 	getRoomStatusCommand   runtime.CommandID = 13
 )
@@ -86,8 +87,9 @@ func newLandlordService(journal landlordJournal, settlementNode cluster.NodeID) 
 		readNodeLeaseCommand:         service.handleReadLease,
 		refreshRoomRouteCommand:      service.handleRefreshRoomRoute,
 		checkRoundStartCommand:       service.handleCheckRoundStart,
-		checkRoomTargetCommand:       service.handleCheckRoomTarget,
-		getRoomStatusCommand:         service.handleGetRoomStatus,
+
+		gamenode.CheckRoomTargetCommand: service.handleCheckRoomTarget,
+		gamenode.GetRoomStatusCommand:   service.handleGetRoomStatus,
 	})
 	return service
 }

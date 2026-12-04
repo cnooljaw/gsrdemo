@@ -11,6 +11,13 @@ import (
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 )
 
+// 房间运维命令由游戏节点现有的目录或 Entry 处理。
+const (
+	RoomServiceName                          = "room"
+	CheckRoomTargetCommand runtime.CommandID = 12
+	GetRoomStatusCommand   runtime.CommandID = 13
+)
+
 type RoomMode string
 
 const (
