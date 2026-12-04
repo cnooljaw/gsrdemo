@@ -207,20 +207,20 @@ func (service *attackService) settle(self gsr.ServiceContext) error {
 	return nil
 }
 
-func (service *attackService) statusStage(empty bool) tableStage {
+func (service *attackService) statusStage(empty bool) gametable.Stage {
 	if empty && (!service.started || (service.settlement != nil && service.settlement.cleared)) {
-		return tableCleared
+		return gametable.Cleared
 	}
 	if !service.started {
-		return tableWaiting
+		return gametable.Waiting
 	}
 	if service.game.end == nil {
-		return tablePlaying
+		return gametable.Playing
 	}
 	if service.settledAt.IsZero() {
-		return tableSettling
+		return gametable.Settling
 	}
-	return tableCleaning
+	return gametable.Cleaning
 }
 
 func (service *attackService) actionResult(self gsr.ServiceContext, ok bool) (bool, error) {

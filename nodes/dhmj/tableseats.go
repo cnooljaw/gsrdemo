@@ -331,7 +331,7 @@ func (service *attackService) reconcileSeats(self gsr.ServiceContext) error {
 		service.leaseDeadline = result.deadline
 	}
 	service.draining = result.draining
-	if !result.occupied && stage == tableCleared {
+	if !result.occupied && stage == gametable.Cleared {
 		self.Exit()
 	}
 	return nil

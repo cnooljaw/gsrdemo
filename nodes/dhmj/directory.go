@@ -56,16 +56,15 @@ var (
 
 // directory 负责注册牌桌和核对本地消息来源。预留状态由 tables 管理。
 type directory struct {
-	tables          gametable.Directory[runtime.ServiceID]
-	rules           roomRules
-	journal         settlementJournal
-	dispatcher      *gsr.Dispatcher
-	leaseOwner      runtime.ServiceID
-	leaseDeadline   time.Time
-	instance        string
-	room            gamenode.Room
-	liveTables      map[gametable.ID]liveTable
-	drainUnverified bool
+	tables        gametable.Directory[runtime.ServiceID]
+	rules         roomRules
+	journal       settlementJournal
+	dispatcher    *gsr.Dispatcher
+	leaseOwner    runtime.ServiceID
+	leaseDeadline time.Time
+	instance      string
+	room          gamenode.Room
+	liveTables    gametable.LiveTables
 }
 
 var _ gsr.Service = (*directory)(nil)
@@ -94,9 +93,6 @@ func newDirectory(rules roomRules, journal settlementJournal) *directory {
 }
 
 func (service *directory) OnStart(_ context.Context, self gsr.ServiceContext) error {
-	if service.room.ID != "" {
-		service.liveTables = make(map[gametable.ID]liveTable)
-	}
 	return service.room.Refresh(self, callTimeout)
 }
 
@@ -190,7 +186,7 @@ func (service *directory) handleResolve(self gsr.CommandContext, uid uint64, log
 		}
 		service.tables.Add(tableID, tableService)
 		if service.room.ID != "" {
-			service.liveTables[tableID] = liveTable{address: tableService}
+			service.liveTables.Track(tableID, tableService)
 		}
 	}
 	return service.reserve(tableID, uid, login)
@@ -311,16 +307,15 @@ type reservationReconciliation struct {
 	draining bool
 }
 
-func (service *directory) handleReconcileReservations(self gsr.CommandContext, id string, members [seatCount]gametable.Member, stage tableStage) (reservationReconciliation, error) {
+func (service *directory) handleReconcileReservations(self gsr.CommandContext, id string, members [seatCount]gametable.Member, stage gametable.Stage) (reservationReconciliation, error) {
 	tableID := gametable.ID(id)
 	if address, exists := service.tables.Address(tableID); exists && self.Source() != address {
 		return reservationReconciliation{}, runtime.ErrUnknownCommand
 	}
-	live, tracked := service.liveTables[tableID]
-	if tracked && self.Source() != live.address {
+	if address, tracked := service.liveTables.Address(tableID); tracked && self.Source() != address {
 		return reservationReconciliation{}, runtime.ErrUnknownCommand
 	}
-	if stage >= tableStageCount {
+	if !stage.Valid() {
 		return reservationReconciliation{}, errStaleLogin
 	}
 	seen := make(map[uint64]bool, seatCount)
@@ -334,13 +329,7 @@ func (service *directory) handleReconcileReservations(self gsr.CommandContext, i
 		seen[member.UserID] = true
 	}
 	occupied := service.tables.Reconcile(tableID, members[:], time.Now())
-	if tracked {
-		if occupied && stage == tableCleared {
-			stage = tableWaiting
-		}
-		live.stage = stage
-		service.liveTables[tableID] = live
-	}
+	service.liveTables.Report(tableID, stage, occupied)
 	return reservationReconciliation{
 		occupied: occupied,
 		deadline: service.leaseDeadline,
