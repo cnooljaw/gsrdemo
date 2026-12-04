@@ -61,10 +61,7 @@ type landlordService struct {
 	leaseOwner      runtime.ServiceID
 	leaseDeadline   time.Time
 	instance        string
-	node            cluster.NodeID
-	roomID          string
-	roomMode        landlordRoomMode
-	drainRevision   uint64
+	room            gamenode.Room
 	drainUnverified bool
 	liveTables      map[gametable.ID]liveLandlordTable
 }
@@ -76,7 +73,7 @@ func newLandlordService(journal landlordJournal, settlementNode cluster.NodeID) 
 		tables:         gametable.NewDirectory[runtime.ServiceID](3),
 		journal:        journal,
 		settlementNode: settlementNode,
-		node:           landlordName,
+		room:           gamenode.Room{Game: landlordName, Node: landlordName, Mode: gamenode.Standby},
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		resolveCommand:               service.handleResolve,
@@ -97,10 +94,10 @@ func newLandlordService(journal landlordJournal, settlementNode cluster.NodeID) 
 }
 
 func (service *landlordService) OnStart(_ context.Context, self gsr.ServiceContext) error {
-	if service.roomID != "" {
+	if service.room.ID != "" {
 		service.liveTables = make(map[gametable.ID]liveLandlordTable)
 	}
-	return service.refreshRoomRoute(self)
+	return service.room.Refresh(self, callTimeout)
 }
 
 func (service *landlordService) OnStop(context.Context) error {
@@ -168,12 +165,12 @@ func (service *landlordService) handleResolve(self gsr.CommandContext, uid uint6
 	if uid == 0 || !validIdentity(login) {
 		return nil, errLandlordInput
 	}
-	if service.roomMode == roomStandby {
-		if err := service.refreshRoomRoute(self); err != nil {
+	if service.room.Mode == gamenode.Standby {
+		if err := service.room.Refresh(self, callTimeout); err != nil {
 			return nil, err
 		}
 	}
-	if !service.admitsNewTables() {
+	if !service.room.AdmitsNewTables() {
 		return nil, errLandlordRoomUnavailable
 	}
 	tableID := service.tables.Pick(uid)
@@ -189,14 +186,14 @@ func (service *landlordService) handleResolve(self gsr.CommandContext, uid uint6
 		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 		attack := newAttackService(tableID, service.journal, nil, service.settlementNode)
 		attack.leaseDeadline, attack.instance = service.leaseDeadline, service.instance
-		attack.node, attack.roomID = service.node, service.roomID
+		attack.node, attack.roomID = service.room.Node, service.room.ID
 		tableService, err := self.CreateService(ctx, attack)
 		cancel()
 		if err != nil {
 			return nil, err
 		}
 		service.tables.Add(tableID, tableService)
-		if service.roomID != "" {
+		if service.room.ID != "" {
 			service.liveTables[tableID] = liveLandlordTable{address: tableService, stage: tableWaiting}
 		}
 	}
@@ -208,13 +205,13 @@ func (service *landlordService) handleResume(self gsr.CommandContext, uid uint64
 	if uid == 0 || !validIdentity(login) || !validIdentity(claimID) {
 		return nil, errLandlordInput
 	}
-	if err := checkLandlordClaim(self, uid, login, claimID, service.node, service.instance, service.roomID); err != nil {
+	if err := checkLandlordClaim(self, uid, login, claimID, service.room.Node, service.instance, service.room.ID); err != nil {
 		return nil, err
 	}
 	tableID := service.tables.TableFor(uid)
 	if _, exists := service.tables.Address(tableID); !exists {
 		// 没有原桌可接纳该占用；确认释放成功或记录已变更后才能返回原桌消失。
-		if err := releaseLandlordClaim(self, uid, service.node, claimID); err != nil {
+		if err := releaseLandlordClaim(self, uid, service.room.Node, claimID); err != nil {
 			return nil, err
 		}
 		return nil, errLandlordOriginalTableGone
@@ -354,7 +351,7 @@ func (service *landlordService) handleReconcileReservations(self gsr.CommandCont
 	return reservationReconciliation{
 		occupied: occupied,
 		deadline: service.leaseDeadline,
-		draining: service.roomMode == roomDraining,
+		draining: service.room.Mode == gamenode.Draining,
 	}, nil
 }
 

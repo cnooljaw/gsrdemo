@@ -8,6 +8,7 @@ import (
 
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/runtime"
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
 	"github.com/cnooljaw/gsrdemo/common/table"
 )
 
@@ -35,7 +36,8 @@ func TestRoomDrainRequiresTableCleanupBeforeExit(t *testing.T) {
 		{tableSettling, 0, "unavailable"},
 	} {
 		directory := newLandlordService(landlordJournal{}, "settlement")
-		directory.roomID, directory.roomMode, directory.drainRevision, directory.leaseOwner = "1001", roomDraining, 7, self.Source()
+		directory.room.ID, directory.room.Mode, directory.room.DrainRevision = "1001", gamenode.Draining, 7
+		directory.leaseOwner = self.Source()
 		directory.liveTables = map[table.ID]liveLandlordTable{"table": {address: 2, stage: test.stage}}
 		revision, err := directory.handleRefreshRoomRoute(self)
 		if err != nil || revision != test.revision {
@@ -69,7 +71,7 @@ func TestReservationReconcileRejectsInvalidSourceOrRoster(t *testing.T) {
 func TestRoomStatusCountsTableAfterRouteRemoval(t *testing.T) {
 	attack := newAttackService("draining-table", landlordJournal{}, nil, "settlement")
 	directory := newLandlordService(landlordJournal{}, "settlement")
-	directory.roomID, directory.roomMode = "1001", roomDraining
+	directory.room.ID, directory.room.Mode = "1001", gamenode.Draining
 	directory.liveTables = map[table.ID]liveLandlordTable{attack.game.tableID: {address: 1}}
 	self := &tableCleanupContext{directory: directory}
 

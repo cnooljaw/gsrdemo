@@ -10,7 +10,6 @@ import (
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
 	"github.com/cnooljaw/gsrdemo/common/gamenode"
-	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 )
 
 const (
@@ -46,7 +45,7 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 	}
 	directory := newLandlordService(service.journal, service.settlementNode)
 	directory.leaseOwner, directory.leaseDeadline, directory.instance = self.Self(), deadline, service.process.Instance()
-	directory.node, directory.roomID = service.node, service.roomID
+	directory.room.Node, directory.room.ID = service.node, service.roomID
 	id, err := self.CreateService(ctx, directory)
 	if err != nil {
 		return err
@@ -127,19 +126,14 @@ func (service *mainService) finishRoomDrain(self gsr.ServiceContext, revision ui
 	if !gamenode.BeforeDeadline(time.Now(), service.leaseDeadline) {
 		return false, errLandlordLeaseExpired
 	}
-	value, err := remote(self, "online", onlinerpc.ServiceName, onlinerpc.ConfirmRoomDrainCommand,
-		landlordName, service.roomID, string(service.node), service.process.Instance(), revision)
+	confirmed, err := gamenode.ConfirmRoomDrain(self, callTimeout,
+		landlordName, service.roomID, service.node, service.process.Instance(), revision)
 	if err != nil {
-		var status *runtime.StatusError
-		if errors.As(err, &status) && (status.Code == "online.room_route_changed" || status.Code == "online.room_drain_source_changed") {
-			_ = self.Logger().Info("旧节点清理结束，房间切换记录已更新", "room_id", service.roomID, "revision", revision)
-			return true, nil
-		}
 		return false, err
 	}
-	confirmed, _ := value.(int64)
-	if confirmed <= 0 {
-		return false, errLandlordInput
+	if confirmed == 0 {
+		_ = self.Logger().Info("旧节点清理结束，房间切换记录已更新", "room_id", service.roomID, "revision", revision)
+		return true, nil
 	}
 	_ = self.Logger().Info("斗地主房间已确认排空", "room_id", service.roomID, "revision", revision, "drained_at_ms", confirmed)
 	return true, nil
