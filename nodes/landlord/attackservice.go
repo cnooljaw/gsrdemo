@@ -194,20 +194,20 @@ func (service *attackService) reconcileReservations(self gsr.ServiceContext) (bo
 	return result.occupied, nil
 }
 
-func (service *attackService) drainStage() tableDrainStage {
+func (service *attackService) drainStage() table.Stage {
 	if service.readyToExit() {
-		return tableCleared
+		return table.Cleared
 	}
 	switch service.game.Phase {
 	case "waiting":
-		return tableWaiting
+		return table.Waiting
 	case "finished":
 		if service.settlement.pending() {
-			return tableSettling
+			return table.Settling
 		}
-		return tableCleaning
+		return table.Cleaning
 	default:
-		return tablePlaying
+		return table.Playing
 	}
 }
 

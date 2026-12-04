@@ -18,30 +18,36 @@ var _ gsr.CommandContext = (*remoteReservationContext)(nil)
 
 func (*remoteReservationContext) Source() runtime.ServiceID { return 0 }
 
-type closedTableContext struct{ tableCleanupContext }
-
-func (*closedTableContext) Send(runtime.ServiceID, runtime.CommandID, ...any) error {
-	return runtime.ErrServiceClosed
+type tableSweepContext struct {
+	tableCleanupContext
+	sendErr error
 }
 
-// TestRoomDrainRequiresTableCleanupBeforeExit 保护只有明确清理完成的桌退出后才可确认排空，异常退出显示状态未确认。
+func (self *tableSweepContext) Send(runtime.ServiceID, runtime.CommandID, ...any) error {
+	return self.sendErr
+}
+
+// TestRoomDrainRequiresTableCleanupBeforeExit 保护清理完成且服务已退出才可确认排空，邮箱满时继续跟踪。
 func TestRoomDrainRequiresTableCleanupBeforeExit(t *testing.T) {
-	self := &closedTableContext{}
 	for _, test := range []struct {
-		stage    tableDrainStage
+		stage    table.Stage
+		sendErr  error
 		revision uint64
 		mode     string
 	}{
-		{tableCleared, 7, "draining"},
-		{tableSettling, 0, "unavailable"},
+		{table.Cleared, runtime.ErrServiceClosed, 7, "draining"},
+		{table.Settling, runtime.ErrServiceClosed, 0, "unavailable"},
+		{table.Cleared, runtime.ErrMailboxFull, 0, "draining"},
 	} {
+		self := &tableSweepContext{sendErr: test.sendErr}
 		directory := newLandlordService(landlordJournal{}, "settlement")
 		directory.room.ID, directory.room.Mode, directory.room.DrainRevision = "1001", gamenode.Draining, 7
 		directory.leaseOwner = self.Source()
-		directory.liveTables = map[table.ID]liveLandlordTable{"table": {address: 2, stage: test.stage}}
+		directory.liveTables.Track("table", 2)
+		directory.liveTables.Report("table", test.stage, false)
 		revision, err := directory.handleRefreshRoomRoute(self)
 		if err != nil || revision != test.revision {
-			t.Fatalf("牌桌退出状态 %d 得到错误修订号: %d %v", test.stage, revision, err)
+			t.Fatalf("牌桌阶段 %d，Tick 返回 %v，得到错误修订号: %d %v", test.stage, test.sendErr, revision, err)
 		}
 		status, err := directory.handleGetRoomStatus(self, "1001")
 		if err != nil || status["mode"] != test.mode {
@@ -55,11 +61,11 @@ func TestReservationReconcileRejectsInvalidSourceOrRoster(t *testing.T) {
 	service := newLandlordService(landlordJournal{}, "settlement")
 	service.tables.Add("table", 1)
 	service.tables.Reserve("table", table.Member{UserID: 1, LoginID: "login", Membership: "member"}, time.Now().Add(-time.Second))
-	if _, err := service.handleReconcileReservations(&remoteReservationContext{}, "table", [3]table.Member{}, tableWaiting); err != runtime.ErrUnknownCommand {
+	if _, err := service.handleReconcileReservations(&remoteReservationContext{}, "table", [3]table.Member{}, table.Waiting); err != runtime.ErrUnknownCommand {
 		t.Fatalf("零来源未被拒绝: %v", err)
 	}
 	duplicate := table.Member{UserID: 1, LoginID: "login", Membership: "member"}
-	if _, err := service.handleReconcileReservations(&tableCleanupContext{}, "table", [3]table.Member{duplicate, duplicate}, tableWaiting); err != errLandlordInput {
+	if _, err := service.handleReconcileReservations(&tableCleanupContext{}, "table", [3]table.Member{duplicate, duplicate}, table.Waiting); err != errLandlordInput {
 		t.Fatalf("重复成员未被拒绝: %v", err)
 	}
 	if service.tables.TableFor(1) != "table" {
@@ -72,7 +78,7 @@ func TestRoomStatusCountsTableAfterRouteRemoval(t *testing.T) {
 	attack := newAttackService("draining-table", landlordJournal{}, nil, "settlement")
 	directory := newLandlordService(landlordJournal{}, "settlement")
 	directory.room.ID, directory.room.Mode = "1001", gamenode.Draining
-	directory.liveTables = map[table.ID]liveLandlordTable{attack.game.tableID: {address: 1}}
+	directory.liveTables.Track(attack.game.tableID, 1)
 	self := &tableCleanupContext{directory: directory}
 
 	attack.game.Phase = "finished"
