@@ -166,9 +166,10 @@ func (service *roomAdminService) status(self gsr.CommandContext, game, roomID st
 }
 
 type roomAdminPreflight struct {
-	Target   string `json:"target"`
-	Instance string `json:"instance_id"`
-	Revision uint64 `json:"revision,string"`
+	CurrentNode string `json:"current_node"`
+	Target      string `json:"target"`
+	Instance    string `json:"instance_id"`
+	Revision    uint64 `json:"revision,string"`
 }
 
 func (service *roomAdminService) precheck(self gsr.CommandContext, game, roomID, target string) (roomAdminPreflight, error) {
@@ -183,12 +184,13 @@ func (service *roomAdminService) precheck(self gsr.CommandContext, game, roomID,
 		return roomAdminPreflight{}, err
 	}
 	fields, _ := value.(map[string]any)
+	currentNode, _ := fields["game_node"].(string)
 	revision, _ := fields["revision"].(uint64)
 	instance, err := checkRoomAdminTarget(ctx, self, room, target)
 	if err != nil {
 		return roomAdminPreflight{}, err
 	}
-	return roomAdminPreflight{Target: target, Instance: instance, Revision: revision}, nil
+	return roomAdminPreflight{CurrentNode: currentNode, Target: target, Instance: instance, Revision: revision}, nil
 }
 
 func (service *roomAdminService) switchRoom(self gsr.CommandContext, game, roomID, target, instance, operator string, revision uint64) (any, error) {

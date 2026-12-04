@@ -351,7 +351,7 @@ input {
 const byID = id => document.getElementById(id);
 const gameNames = {landlord:"斗地主", dhmj:"定海麻将", mole:"打地鼠"};
 const modes = {standby:"待命", serving:"接客中", draining:"排空中", unavailable:"状态未确认", completed:"排空完成"};
-let selected, checked, snapshot, loading = false;
+let selected, checked, loading = false;
 const path = room => "/api/rooms/" + encodeURIComponent(room.game) + "/" + encodeURIComponent(room.room_id);
 const formatTime = ms => ms ? new Intl.DateTimeFormat("zh-CN", {dateStyle:"short",timeStyle:"medium"}).format(ms) : "—";
 
@@ -411,10 +411,7 @@ async function refresh() {
   loading = true;
   try {
     const view = await request(path(room));
-    if (room === selected) {
-      snapshot = view;
-      render(view);
-    }
+    if (room === selected) render(view);
   } catch (error) {
     if (room === selected) feedback("无法刷新状态：" + error.message, true);
   } finally {
@@ -430,7 +427,6 @@ function clearCheck() {
 
 function openRoom(room, button) {
   selected = room;
-  snapshot = undefined;
   clearCheck();
   feedback("");
   for (const other of byID("rooms").children) other.removeAttribute("aria-current");
@@ -452,7 +448,7 @@ byID("switch-form").addEventListener("submit", async event => {
     const result = await request(path(room)+"/precheck", {target});
     if (room !== selected || target !== byID("target").value) return;
     checked = result;
-    byID("preview").textContent = (snapshot?.route?.game_node || "尚未指定") + " → " + target +
+    byID("preview").textContent = (result.current_node || "尚未指定") + " → " + result.target +
       " · 修订号 " + result.revision + " · 实例 " + result.instance_id;
     byID("confirmation").hidden = false;
     feedback("目标已就绪。请确认房间和节点。");
@@ -465,7 +461,8 @@ byID("switch-form").addEventListener("submit", async event => {
 
 byID("confirm").addEventListener("click", async () => {
   if (!checked || !byID("switch-form").reportValidity()) return;
-  const room = selected, operation = {...checked,operator:byID("operator").value};
+  const room = selected;
+  const operation = {target:checked.target, instance_id:checked.instance_id, revision:checked.revision, operator:byID("operator").value};
   clearCheck();
   byID("precheck").disabled = true;
   try {

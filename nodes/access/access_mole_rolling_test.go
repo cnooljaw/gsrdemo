@@ -36,13 +36,13 @@ func verifyMoleRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 		}
 		return report
 	}
-	switchRoom := func(node string, revision uint64) {
+	switchRoom := func(currentNode, node string, revision uint64) {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for {
 			_, err := tryAccessProcessRPC(t, cluster.NodeID(node), processes[node].address, moleentry.ServiceName, moleentry.CheckRoomTargetCommand, room)
 			if err == nil {
-				switchAccessRoomOnConsole(t, ctx, roomAdminAddress, roomPath, node, revision)
+				switchAccessRoomOnConsole(t, ctx, roomAdminAddress, roomPath, currentNode, node, revision)
 				return
 			}
 			if time.Now().After(deadline) {
@@ -74,7 +74,7 @@ func verifyMoleRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 		return view
 	}
 
-	switchRoom(oldNode, 0)
+	switchRoom("", oldNode, 0)
 	first, _ := login(0, 0)
 	original := enter(first)
 	// 只锁原玩家的钱包，结算写入等待期间仍能读取其他玩家的新入桌余额。
@@ -90,7 +90,7 @@ func verifyMoleRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 	hit := accessHitTarget(t, first, original, "before-mole-cutover")
 	*operationIDs = append(*operationIDs, hit.HitId)
 
-	switchRoom(newNode, 1)
+	switchRoom(oldNode, newNode, 1)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		report := readStatus()

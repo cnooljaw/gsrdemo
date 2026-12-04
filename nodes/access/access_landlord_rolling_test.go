@@ -62,7 +62,7 @@ func accessRoomAdminRequest(t *testing.T, ctx context.Context, address, path str
 	return data
 }
 
-func switchAccessRoomOnConsole(t *testing.T, ctx context.Context, address, path, target string, revision uint64) {
+func switchAccessRoomOnConsole(t *testing.T, ctx context.Context, address, path, currentNode, target string, revision uint64) {
 	t.Helper()
 	var preflight map[string]string
 	body := accessRoomAdminRequest(t, ctx, address, path+"/precheck", map[string]string{"target": target})
@@ -70,6 +70,10 @@ func switchAccessRoomOnConsole(t *testing.T, ctx context.Context, address, path,
 		preflight["target"] != target || preflight["instance_id"] == "" {
 		t.Fatalf("控制台未预检对应节点实例和修订号: %v %v", preflight, err)
 	}
+	if source, ok := preflight["current_node"]; !ok || source != currentNode {
+		t.Fatalf("控制台预检应返回修订号 %d 对应的接客节点 %q，实际为 %v", revision, currentNode, preflight)
+	}
+	delete(preflight, "current_node")
 	preflight["operator"] = "rolling-test"
 	result := accessRoomAdminRequest(t, ctx, address, path+"/switch", preflight)
 	if strings.TrimSpace(string(result)) != strconv.FormatUint(revision+1, 10) {
@@ -157,7 +161,7 @@ func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string
 		t.Fatal("控制台页面缺少切换和进度入口")
 	}
 	const roomPath = "/api/rooms/landlord/1001"
-	switchAccessRoomOnConsole(t, ctx, roomAdminAddress, roomPath, "landlord-new", 1)
+	switchAccessRoomOnConsole(t, ctx, roomAdminAddress, roomPath, "landlord-old", "landlord-new", 1)
 	oldInstance, newInstance := readStatus(old).Instance, readStatus(next).Instance
 	record, _ := accessOnlineRPC(t, processes["online"].address, onlinerpc.GetRoomRolloutCommand, "landlord", room).(map[string]any)
 	if record["operator"] != "rolling-test" || record["previous_instance_id"] != oldInstance || record["instance_id"] != newInstance {

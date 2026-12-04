@@ -37,7 +37,9 @@ func roomAdminHTTP(ingress *gsr.HTTPIngress, rooms []roomAdminRoom) http.Handler
 			return
 		}
 		var request struct {
-			roomAdminPreflight
+			Target   string `json:"target"`
+			Instance string `json:"instance_id"`
+			Revision uint64 `json:"revision,string"`
 			Operator string `json:"operator"`
 		}
 		reader := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))

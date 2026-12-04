@@ -55,7 +55,7 @@ func verifyDhmjRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 		return client, view
 	}
 
-	switchAccessRoomOnConsole(t, ctx, roomAdminAddress, roomPath, oldNode, 0)
+	switchAccessRoomOnConsole(t, ctx, roomAdminAddress, roomPath, "", oldNode, 0)
 	var seats [4]*accessClient
 	var tableID string
 	for index := range seats {
@@ -69,7 +69,7 @@ func verifyDhmjRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 		seats[index] = client
 		dhmjProcessAction(t, client, demopb.MsgId_C2S_READY_TABLE, &demopb.ReadyTableRequest{})
 	}
-	switchAccessRoomOnConsole(t, ctx, roomAdminAddress, roomPath, newNode, 1)
+	switchAccessRoomOnConsole(t, ctx, roomAdminAddress, roomPath, oldNode, newNode, 1)
 	if _, view := enter(4, 1, false); view.GetTableId() == tableID || view.GetPhase() != "waiting" {
 		t.Fatalf("新玩家未进入新节点的等待桌：%v", view)
 	}
