@@ -4,6 +4,10 @@ nodes_file: nodes.yaml
 log_directory: ../logs/online-01
 redis_url: redis://127.0.0.1:6379/0
 redis_key: gsrdemo:online:game
+default_rooms:
+  landlord: "1001"
+  dhmj: "1001"
+  mole: "1001"
 room_admin:
   address: 127.0.0.1:7890
   rooms:

@@ -104,6 +104,7 @@ local node = ARGV[4]
 local room = nil
 if KEYS[2] then
     room = node
+    if room == '' then return false end
     node = redis.call('HGET', KEYS[2], 'node')
     if not node then return false end
 end

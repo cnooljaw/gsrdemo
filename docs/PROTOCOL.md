@@ -233,7 +233,7 @@ Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice
 | `StartGameNodeCommand` | 7 | 游戏节点启动方，Call | `gameNode, instanceID, stoppedInstanceID string` | 返回 `int64` 剩余租约毫秒，`0` 表示未取得。正常申请传空旧实例 ID，现有租约到期后可取得。确认旧进程已退出时传其实例 ID，匹配当前实例后立即替换。重复提交仍有效的同一实例只返回剩余时间 |
 | `RenewGameNodeCommand` | 8 | 当前游戏实例，Call | `gameNode, instanceID string` | 有效实例续期后返回 `int64` 租期毫秒，`0` 表示该实例已无法续约 |
 | `GetRoomNodeCommand` | 9 | 可信运维调用方，Call | `game, roomID string` | 当前接客节点 `game_node string` 和 `revision uint64`，房间未配置返回 nil |
-| `ClaimRoomGameCommand` | 11 | 房间入桌调用方，Call | `U, L, game, roomID, claimID string` | 先返回仍有效的原占用；无原占用时，按房间的当前接客节点创建占用。房间未配置或当前节点租约已失效时返回 `online.room_unavailable` |
+| `ClaimRoomGameCommand` | 11 | 房间入桌调用方，Call | `U, L, game, roomID, claimID string` | 优先返回仍有效的原占用。新占用按房间的当前接客节点创建，空 `roomID` 使用 Online 的默认房间。未找到房间分配或接客节点租约已失效时返回 `online.room_unavailable` |
 | `SwitchReadyRoomNodeCommand` | 12 | 可信运维调用方，Call | `game, roomID, gameNode, instanceID string, expectedRevision uint64, operator string` | 核对房间修订号与预检实例，原子写入新分配和最近一次切换记录。返回 `revision uint64` |
 | `GetRoomRolloutCommand` | 13 | 可信运维调用方，Call | `game, roomID string` | 最近一次切换记录。含 `game_node/instance_id/previous_node/previous_instance_id/operator string`、`revision uint64`、`switched_at_ms int64`。排空已确认时另含 `drained_at_ms int64`。没有记录返回 nil |
 | `ConfirmRoomDrainCommand` | 14 | 排空中的原游戏节点，Call | `game, roomID, previousNode, previousInstanceID string, revision uint64` | 核对本次切换、原节点和原实例的租约，保存首次确认的 Unix 毫秒并返回。已记录的同实例重试返回原时间 |

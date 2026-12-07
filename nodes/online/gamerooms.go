@@ -169,11 +169,14 @@ func (service *onlineService) handleSwitchReadyRoomNode(_ gsr.CommandContext, ga
 }
 
 func (service *onlineService) handleClaimRoomGame(_ gsr.CommandContext, userID uint64, loginID, game, room, id string) (any, error) {
-	if !validOnlineIdentifier(game) || !validOnlineIdentifier(room) || !validOnlineIdentifier(id) {
+	if !validOnlineIdentifier(game) || (room != "" && !validOnlineIdentifier(room)) || !validOnlineIdentifier(id) {
 		return nil, errInvalidOnlineInput
 	}
 	if err := service.checkGameLogin(userID, loginID); err != nil {
 		return nil, err
+	}
+	if room == "" {
+		room = service.defaultRooms[game]
 	}
 	store := service.claims
 	ctx, cancel := context.WithTimeout(context.Background(), gameStoreTimeout)

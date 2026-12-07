@@ -31,7 +31,7 @@ const (
 	renewGameNodeCommand runtime.CommandID = 8
 	// getRoomNodeCommand 读取房间当前接客节点和修订号。
 	getRoomNodeCommand runtime.CommandID = 9
-	// claimRoomGameCommand 按房间当前节点申请占用，有原占用时返回原占用。
+	// claimRoomGameCommand 按房间当前节点申请占用，空房号使用默认房间，有原占用时返回原占用。
 	claimRoomGameCommand runtime.CommandID = 11
 	// switchReadyRoomNodeCommand 按房间修订号与预检实例切换。
 	switchReadyRoomNodeCommand runtime.CommandID = 12
@@ -64,9 +64,10 @@ func (location onlineLocation) snapshot() map[string]any {
 
 // onlineService 独占登录位置和游戏占用的消息入口，不拥有连接或牌桌。
 type onlineService struct {
-	locations  map[uint64]onlineLocation
-	claims     gameClaimStore
-	dispatcher *gsr.Dispatcher
+	locations    map[uint64]onlineLocation
+	claims       gameClaimStore
+	defaultRooms map[string]string // 启动时配置，运行期间只读。
+	dispatcher   *gsr.Dispatcher
 }
 
 var _ gsr.Service = (*onlineService)(nil)

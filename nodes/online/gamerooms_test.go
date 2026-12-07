@@ -11,14 +11,14 @@ import (
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 )
 
-// TestOnlineRoomSwitchKeepsExistingClaims 保护同一房间滚服时旧玩家留在原节点，新占用分给新节点。
+// TestOnlineRoomSwitchKeepsExistingClaims 保护默认房间和显式选房共用分配，滚服后原占用仍留在旧节点。
 func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
+	const game, room, oldNode, newNode = "landlord", "1001", "landlord-01", "landlord-02"
 	store := gameClaimStore{client: startClaimRedis(t), prefix: "test:rooms"}
-	address, _ := startOnline(t, store)
+	address, _ := startClusterFixture(t, "online", NewMain("online", store, map[string]string{game: room}, roomAdminConfig{}))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	const getRoom, switchRoom, claimRoom = onlinerpc.GetRoomNodeCommand, onlinerpc.SwitchReadyRoomNodeCommand, onlinerpc.ClaimRoomGameCommand
-	const game, room, oldNode, newNode = "landlord", "1001", "landlord-01", "landlord-02"
 	oldClaim := map[string]any{"game": game, "room_id": room, "game_node": oldNode, "instance_id": "old", "claim_id": "claim-1"}
 	newClaim := map[string]any{"game": game, "room_id": room, "game_node": newNode, "instance_id": "new", "claim_id": "claim-2"}
 	if err := runOnlineAccess(ctx, address, "access-01", t.TempDir(), func(self gsr.ServiceContext) error {
@@ -35,7 +35,7 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 		if err := check(self, onlinerpc.BindCommand, nil, uint64(1), "login-1", "access-01", "agent-1"); err != nil {
 			return err
 		}
-		if err := check(self, claimRoom, oldClaim, uint64(1), "login-1", game, room, "claim-1"); err != nil {
+		if err := check(self, claimRoom, oldClaim, uint64(1), "login-1", game, "", "claim-1"); err != nil {
 			return err
 		}
 		if _, err := callOnline(self, switchRoom, game, room, newNode, "new", uint64(1), "test"); !errors.Is(err, errGameNodeUnavailable) {
@@ -60,8 +60,14 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 		if err := check(self, claimRoom, oldClaim, uint64(1), "login-3", game, room, "retry"); err != nil {
 			return err
 		}
+		if err := check(self, claimRoom, oldClaim, uint64(1), "login-3", "other-game", "", "retry"); err != nil {
+			return err
+		}
 		if err := check(self, onlinerpc.BindCommand, nil, uint64(2), "login-2", "access-01", "agent-2"); err != nil {
 			return err
+		}
+		if _, err := callOnline(self, claimRoom, uint64(2), "login-2", "other-game", "", "unavailable"); !errors.Is(err, errRoomUnavailable) {
+			return fmt.Errorf("没有默认房间仍创建了占用: %v", err)
 		}
 		if err := check(self, claimRoom, newClaim, uint64(2), "login-2", game, room, "claim-2"); err != nil {
 			return err
@@ -87,6 +93,7 @@ func TestRoomClaimRequiresActiveRoute(t *testing.T) {
 	service := newOnlineService(store)
 	const game, room, node = "landlord", "1001", "landlord-01"
 	const userID = uint64(7)
+	service.defaultRooms = map[string]string{game: room}
 	if _, err := service.handleBind(nil, userID, "login", "access-01", "agent"); err != nil {
 		t.Fatal(err)
 	}
@@ -104,8 +111,8 @@ func TestRoomClaimRequiresActiveRoute(t *testing.T) {
 	if expired, err := store.client.PExpireAt(ctx, store.prefix+":lease:"+node, time.Unix(1, 0)).Result(); !expired || err != nil {
 		t.Fatalf("模拟租约到期失败: %v %v", expired, err)
 	}
-	if _, err := service.handleClaimRoomGame(nil, userID, "login", game, room, "claim"); !errors.Is(err, errRoomUnavailable) {
-		t.Fatalf("租约到期后未拒绝申请: %v", err)
+	if _, err := service.handleClaimRoomGame(nil, userID, "login", game, "", "claim"); !errors.Is(err, errRoomUnavailable) {
+		t.Fatalf("默认房间的接客节点租约到期后未拒绝申请: %v", err)
 	}
 	if claim, err := service.handleGetGame(nil, userID, "login"); claim != nil || err != nil {
 		t.Fatalf("拒绝申请却留下占用: %v %v", claim, err)

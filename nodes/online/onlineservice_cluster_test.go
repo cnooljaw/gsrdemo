@@ -47,7 +47,7 @@ func (service *onlineObservedMain) OnStop(ctx context.Context) error {
 
 func startOnline(t *testing.T, claims gameClaimStore) (string, func()) {
 	t.Helper()
-	return startClusterFixture(t, "online", NewMain("online", claims, roomAdminConfig{}))
+	return startClusterFixture(t, "online", NewMain("online", claims, nil, roomAdminConfig{}))
 }
 
 func startClusterFixture(t *testing.T, node cluster.NodeID, service gsr.Service) (string, func()) {

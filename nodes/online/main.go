@@ -17,10 +17,11 @@ import (
 )
 
 type onlineConfig struct {
-	Node      model.NodeConfig `yaml:",inline"`
-	RedisURL  string           `yaml:"redis_url"`
-	RedisKey  string           `yaml:"redis_key"`
-	RoomAdmin roomAdminConfig  `yaml:"room_admin"`
+	Node         model.NodeConfig  `yaml:",inline"`
+	RedisURL     string            `yaml:"redis_url"`
+	RedisKey     string            `yaml:"redis_key"`
+	DefaultRooms map[string]string `yaml:"default_rooms"`
+	RoomAdmin    roomAdminConfig   `yaml:"room_admin"`
 }
 
 func main() {
@@ -46,6 +47,11 @@ func run() (result error) {
 	}
 	if err := config.RoomAdmin.validate(node.Nodes); err != nil {
 		return err
+	}
+	for game, room := range config.DefaultRooms {
+		if !validOnlineIdentifier(game) || !validOnlineIdentifier(room) {
+			return fmt.Errorf("无效的默认房间配置: %q → %q", game, room)
+		}
 	}
 	if config.RedisURL == "" {
 		config.RedisURL = "redis://127.0.0.1:6379/0"
@@ -77,5 +83,5 @@ func run() (result error) {
 	return gsr.Run(ctx, gsr.Config{
 		Logging: logging.Config{Directory: node.LogDirectory},
 		Cluster: gsr.ClusterConfig{Nodes: nodes},
-	}, NewMain(cluster.NodeID(node.Listen), claims, config.RoomAdmin))
+	}, NewMain(cluster.NodeID(node.Listen), claims, config.DefaultRooms, config.RoomAdmin))
 }

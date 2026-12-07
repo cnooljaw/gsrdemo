@@ -11,20 +11,23 @@ import (
 )
 
 type mainService struct {
-	node      cluster.NodeID
-	claims    gameClaimStore
-	roomAdmin roomAdminConfig
+	node         cluster.NodeID
+	claims       gameClaimStore
+	defaultRooms map[string]string
+	roomAdmin    roomAdminConfig
 }
 
 var _ gsr.Service = (*mainService)(nil)
 
 // NewMain 创建只负责节点启动的 MainService。
-func NewMain(node cluster.NodeID, claims gameClaimStore, roomAdmin roomAdminConfig) gsr.Service {
-	return &mainService{node: node, claims: claims, roomAdmin: roomAdmin}
+func NewMain(node cluster.NodeID, claims gameClaimStore, defaultRooms map[string]string, roomAdmin roomAdminConfig) gsr.Service {
+	return &mainService{node: node, claims: claims, defaultRooms: defaultRooms, roomAdmin: roomAdmin}
 }
 
 func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext) error {
-	id, err := self.CreateService(ctx, newOnlineService(service.claims))
+	online := newOnlineService(service.claims)
+	online.defaultRooms = service.defaultRooms
+	id, err := self.CreateService(ctx, online)
 	if err != nil {
 		return err
 	}
