@@ -228,7 +228,6 @@ Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice
 | `LookupCommand` | 2 | 游戏进入协调，Call | `U` | 当前位置 map，无记录时返回 nil |
 | `UnbindCommand` | 3 | Agent 通常用 Call，清理未确认登录时用 Send | `U, L` | 仅在 LoginID 匹配时删除当前位置并返回 true |
 | `GetGameCommand` | 4 | Agent 获取登录提示或恢复原桌，游戏节点校验占用。均用 Call | `U, L` | 按当前登录读取账号占用，无占用返回 nil |
-| `ClaimGameCommand` | 5 | 固定节点直连占用接口，当前 Online 测试使用 | `U, L, game string, gameNode string, claimID string` | 当前登录按指定节点原子取得占用，已有占用时原样返回 |
 | `ReleaseGameCommand` | 6 | 游戏确认回收后调用。Agent 在本次占用申请结果未知或首次入桌被明确拒绝时也可调用 | `U, game string, gameNode string, claimID string` | 只删除完整匹配的占用并返回 true，无记录或不匹配返回 false。无需连接仍在线 |
 | `StartGameNodeCommand` | 7 | 游戏节点启动方，Call | `gameNode, instanceID, stoppedInstanceID string` | 返回 `int64` 剩余租约毫秒，`0` 表示未取得。正常申请传空旧实例 ID，现有租约到期后可取得。确认旧进程已退出时传其实例 ID，匹配当前实例后立即替换。重复提交仍有效的同一实例只返回剩余时间 |
 | `RenewGameNodeCommand` | 8 | 当前游戏实例，Call | `gameNode, instanceID string` | 有效实例续期后返回 `int64` 租期毫秒，`0` 表示该实例已无法续约 |

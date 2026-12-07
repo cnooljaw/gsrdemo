@@ -212,13 +212,13 @@ var _ gsr.Service = (*onlineFixture)(nil)
 func newOnlineFixture() *onlineFixture {
 	service := &onlineFixture{locations: make(map[uint64]map[string]any), claims: make(map[uint64]map[string]any)}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
-		onlinerpc.BindCommand:        service.handleBind,
-		onlinerpc.LookupCommand:      service.handleLookup,
-		onlinerpc.ClaimGameCommand:   service.handleClaimGame,
-		onlinerpc.GetGameCommand:     service.handleGetGame,
-		onlinerpc.ReleaseGameCommand: service.handleReleaseGame,
-		98:                           service.handleFailRelease,
-		99:                           service.handleHalt,
+		onlinerpc.BindCommand:          service.handleBind,
+		onlinerpc.LookupCommand:        service.handleLookup,
+		onlinerpc.ClaimRoomGameCommand: service.handleClaimRoomGame,
+		onlinerpc.GetGameCommand:       service.handleGetGame,
+		onlinerpc.ReleaseGameCommand:   service.handleReleaseGame,
+		98:                             service.handleFailRelease,
+		99:                             service.handleHalt,
 	})
 	return service
 }
@@ -247,11 +247,11 @@ func (service *onlineFixture) handleLookup(_ gsr.CommandContext, userID uint64) 
 	return nil, nil
 }
 
-func (service *onlineFixture) handleClaimGame(self gsr.CommandContext, userID uint64, loginID, game, node, claimID string) (any, error) {
+func (service *onlineFixture) handleClaimRoomGame(self gsr.CommandContext, userID uint64, loginID, game, room, claimID string) (any, error) {
 	if current, err := service.handleGetGame(self, userID, loginID); err != nil || current != nil {
 		return current, err
 	}
-	claim := map[string]any{"game": game, "game_node": node, "claim_id": claimID}
+	claim := map[string]any{"game": game, "game_node": game, "claim_id": claimID, "room_id": room, "instance_id": "fixture"}
 	service.claims[userID] = claim
 	return claim, nil
 }
@@ -463,7 +463,7 @@ func claimMoleTestGame(t *testing.T, routes map[cluster.NodeID]string, uid uint6
 	if err != nil {
 		t.Fatal(err)
 	}
-	value, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, login, "mole", "mole", candidate)
+	value, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, login, "mole", "3001", candidate)
 	if err != nil {
 		t.Fatal(err)
 	}

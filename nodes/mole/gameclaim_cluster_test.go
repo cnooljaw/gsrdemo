@@ -29,7 +29,7 @@ func TestMoleClaimedLeaveDoesNotHoldTableOrSettlement(t *testing.T) {
 		return moleRPC(t, routes, "mole", moleentry.ServiceName, moleentry.MoleLeaveGameCommand, uid, login, claim)
 	}
 	call("online", onlinerpc.ServiceName, onlinerpc.BindCommand, uid, "old", "access-01", "agent")
-	call("online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, "old", "mole", "mole", claim)
+	call("online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, "old", "mole", "3001", claim)
 	// 两个下线编号分属 Entry 和桌内 Service。
 	const removedEnterCommand, removedLeaveCommand runtime.CommandID = 1, 4
 	call("online", onlinerpc.ServiceName, onlinerpc.BindCommand, uint64(2), "unclaimed", "access-01", "agent")
@@ -95,7 +95,7 @@ func TestMoleLeaveHoldsClaimUntilReceipt(t *testing.T) {
 		return value
 	}
 	call("online", onlinerpc.ServiceName, onlinerpc.BindCommand, uid, "login", "access-01", "agent")
-	call("online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, "login", "mole", "mole", claim)
+	call("online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, "login", "mole", "3001", claim)
 	view, err := callMoleEnter(t, routes, uid, "login", "access-01", claim, false)
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +110,7 @@ func TestMoleLeaveHoldsClaimUntilReceipt(t *testing.T) {
 	if _, err := moleRPC(t, routes, "mole", moleServiceName, moleSnapshotCommand, uid, "login", scene["table_id"]); !errors.Is(err, errMoleStaleLogin) {
 		t.Fatalf("离桌后仍可读取原桌：%v", err)
 	}
-	competing := call("online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, "login", "landlord", "landlord", "new")
+	competing := call("online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, "login", "landlord", "1001", "new")
 	if competing.(map[string]any)["claim_id"] != claim {
 		t.Fatalf("原命中未确认时获得了另一款游戏的占用：%v", competing)
 	}

@@ -25,15 +25,15 @@ type claimDirectoryBackend struct {
 func (backend *claimDirectoryBackend) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
 	uid := args[0].(uint64)
 	switch cmd {
-	case onlinerpc.GetGameCommand, onlinerpc.ClaimGameCommand:
+	case onlinerpc.GetGameCommand, onlinerpc.ClaimRoomGameCommand:
 		if backend.logins[uid] != args[1] {
 			return nil, errStaleLogin
 		}
-		if cmd == onlinerpc.ClaimGameCommand && backend.claims[uid] == "" {
+		if cmd == onlinerpc.ClaimRoomGameCommand && backend.claims[uid] == "" {
 			backend.claims[uid] = args[4].(string)
 		}
 		if id := backend.claims[uid]; id != "" {
-			return map[string]any{"game": "dhmj", "game_node": "dhmj", "claim_id": id}, nil
+			return map[string]any{"game": "dhmj", "game_node": "dhmj", "claim_id": id, "room_id": "2001", "instance_id": "fixture"}, nil
 		}
 		return nil, nil
 	case onlinerpc.ReleaseGameCommand:
@@ -86,7 +86,7 @@ func TestDhmjJoinRequiresGameClaim(t *testing.T) {
 		if err := join(claimID); !errors.Is(err, errGameClaimMismatch) {
 			return fmt.Errorf("账号没有占用却能入座：%v", err)
 		}
-		if _, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, "login", "dhmj", "dhmj", claimID); err != nil {
+		if _, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, "login", "dhmj", "2001", claimID); err != nil {
 			return err
 		}
 		if err := join(claimID); err != nil {

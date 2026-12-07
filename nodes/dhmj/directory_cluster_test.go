@@ -162,7 +162,7 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, login, "dhmj", "dhmj", candidate)
+			value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, login, "dhmj", "2001", candidate)
 			if err != nil {
 				return nil, err
 			}

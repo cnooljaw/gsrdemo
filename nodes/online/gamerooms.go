@@ -191,11 +191,9 @@ func (service *onlineService) handleClaimRoomGame(_ gsr.CommandContext, userID u
 	if room == "" {
 		room = service.defaultRooms[game]
 	}
-	store := service.claims
 	ctx, cancel := context.WithTimeout(context.Background(), gameStoreTimeout)
 	defer cancel()
-	keys := []string{store.key(userID), store.roomKey(room)}
-	claim, err := store.claimAt(ctx, keys, game, id, room, errRoomUnavailable)
+	claim, err := service.claims.claimRoom(ctx, userID, game, room, id)
 	if err != nil {
 		return nil, err
 	}

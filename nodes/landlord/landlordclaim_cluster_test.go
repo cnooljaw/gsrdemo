@@ -22,15 +22,15 @@ type claimTestOnline struct {
 func (backend *claimTestOnline) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
 	uid := args[0].(uint64)
 	switch cmd {
-	case onlinerpc.GetGameCommand, onlinerpc.ClaimGameCommand:
+	case onlinerpc.GetGameCommand, onlinerpc.ClaimRoomGameCommand:
 		if backend.currentLogin(uid) != args[1] {
 			return nil, errLandlordStale
 		}
-		if cmd == onlinerpc.ClaimGameCommand && backend.claims[uid] == "" {
+		if cmd == onlinerpc.ClaimRoomGameCommand && backend.claims[uid] == "" {
 			backend.claims[uid] = args[4].(string)
 		}
 		if id := backend.claims[uid]; id != "" {
-			return map[string]any{"game": "landlord", "game_node": "landlord", "claim_id": id}, nil
+			return map[string]any{"game": "landlord", "game_node": "landlord", "claim_id": id, "room_id": "1001", "instance_id": "fixture"}, nil
 		}
 		return nil, nil
 	case onlinerpc.ReleaseGameCommand:
@@ -117,7 +117,7 @@ func TestLandlordJoinRequiresAccountClaim(t *testing.T) {
 	if _, err := landlordTestRPC(t, routes, "landlord", name, landlordattack.TableJoinGameCommand, append(args, claimID, false)...); !errors.Is(err, errLandlordClaimMismatch) {
 		t.Fatalf("账号没有占用却能入座：%v", err)
 	}
-	landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, "login", "landlord", "landlord", claimID)
+	landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, "login", "landlord", "1001", claimID)
 	if _, err := landlordTestRPC(t, routes, "landlord", name, landlordattack.TableJoinGameCommand, append(args, claimID, false)...); err != nil {
 		t.Fatalf("正确的占用不能入座：%v", err)
 	}
@@ -193,7 +193,7 @@ func TestLandlordResumeDoesNotCreateSeat(t *testing.T) {
 		return landlordTestRPC(t, routes, "landlord", route["service_name"].(string), landlordattack.TableJoinGameCommand,
 			uid, "login", "access-01", "agent", route["membership"], id, resume)
 	}
-	landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, "login", "landlord", "landlord", "seat-pending")
+	landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, "login", "landlord", "1001", "seat-pending")
 	route := resolve()
 	if _, err := join(route, "wrong-claim", true); !errors.Is(err, errLandlordClaimMismatch) {
 		t.Fatalf("不匹配的占用没有拒绝：%v", err)
@@ -204,7 +204,7 @@ func TestLandlordResumeDoesNotCreateSeat(t *testing.T) {
 	if got := landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, uid, "login"); got != nil {
 		t.Fatalf("未完成的预留仍然占用：%v", got)
 	}
-	landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, "login", "landlord", "landlord", "new-join")
+	landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, "login", "landlord", "1001", "new-join")
 	if _, err := join(resolve(), "new-join", false); err != nil {
 		t.Fatalf("核对原占用后的首次入座失败：%v", err)
 	}

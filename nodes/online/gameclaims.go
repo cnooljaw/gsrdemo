@@ -27,48 +27,24 @@ type gameClaim struct {
 	room     string
 }
 
-func (claim gameClaim) valid() bool {
-	return validOnlineIdentifier(claim.game) && validOnlineIdentifier(claim.node) && validOnlineIdentifier(claim.id) &&
-		(claim.instance == "" || validOnlineIdentifier(claim.instance)) &&
-		(claim.room == "" || (claim.instance != "" && validOnlineIdentifier(claim.room)))
-}
-
 func (claim gameClaim) snapshot() map[string]any {
-	fields := map[string]any{"game": claim.game, "game_node": claim.node, "claim_id": claim.id}
-	if claim.instance != "" {
-		fields["instance_id"] = claim.instance
+	return map[string]any{
+		"game": claim.game, "game_node": claim.node, "claim_id": claim.id,
+		"instance_id": claim.instance, "room_id": claim.room,
 	}
-	if claim.room != "" {
-		fields["room_id"] = claim.room
-	}
-	return fields
-}
-
-func (claim gameClaim) releaseIdentity() string {
-	return claim.game + " " + claim.node + " " + claim.id
 }
 
 func decodeGameClaim(raw string) (gameClaim, error) {
 	parts := strings.Split(raw, " ")
-	if len(parts) >= 3 && len(parts) <= 5 {
-		claim := gameClaim{game: parts[0], node: parts[1], id: parts[2]}
-		if len(parts) >= 4 {
-			if parts[3] == "" {
-				return gameClaim{}, errGameClaimUnavailable
-			}
-			claim.instance = parts[3]
-		}
-		if len(parts) == 5 {
-			if parts[4] == "" {
-				return gameClaim{}, errGameClaimUnavailable
-			}
-			claim.room = parts[4]
-		}
-		if claim.valid() {
-			return claim, nil
+	if len(parts) != 5 {
+		return gameClaim{}, errGameClaimUnavailable
+	}
+	for _, part := range parts {
+		if !validOnlineIdentifier(part) {
+			return gameClaim{}, errGameClaimUnavailable
 		}
 	}
-	return gameClaim{}, errGameClaimUnavailable
+	return gameClaim{game: parts[0], node: parts[1], id: parts[2], instance: parts[3], room: parts[4]}, nil
 }
 
 // gameClaimStore 每个账号最多保存一条占用，节点宿主负责 Redis 客户端生命周期。
@@ -82,13 +58,12 @@ const liveGameClaim = `
 local function activeClaim()
     local raw = redis.call('GET', KEYS[1])
     if not raw then return false end
-    local node, instance = string.match(raw, '^%S+ (%S+) %S+ (%S+)$')
-    if not node then node, instance = string.match(raw, '^%S+ (%S+) %S+ (%S+) %S+$') end
+    local node, instance = string.match(raw, '^%S+ (%S+) %S+ (%S+) %S+$')
     if node then
         if redis.call('GET', ARGV[1] .. ':lease:' .. node) == instance then return raw end
-    else
-        node = string.match(raw, '^%S+ (%S+) %S+$')
-        if not node or redis.call('EXISTS', ARGV[1] .. ':node:' .. node) == 0 then return raw end
+    elseif not string.match(raw, '^%S+ %S+ %S+$') and not string.match(raw, '^%S+ %S+ %S+ %S+$') then
+        -- 未识别的格式由调用方返回存储错误。
+        return raw
     end
     redis.call('DEL', KEYS[1])
     return false
@@ -97,25 +72,16 @@ end
 
 var getGame = redis.NewScript(liveGameClaim + `return activeClaim()`)
 
-var claimGame = redis.NewScript(liveGameClaim + `
+var claimRoomGame = redis.NewScript(liveGameClaim + `
 local existing = activeClaim()
 if existing then return existing end
-local node = ARGV[4]
-local room = nil
-if KEYS[2] then
-    room = node
-    if room == '' or redis.call('HGET', KEYS[2], 'game') ~= ARGV[2] then return false end
-    node = redis.call('HGET', KEYS[2], 'node')
-    if not node then return false end
-end
-local wanted = ARGV[2] .. ' ' .. node .. ' ' .. ARGV[3]
+local game, room, id = ARGV[2], ARGV[3], ARGV[4]
+if room == '' or redis.call('HGET', KEYS[2], 'game') ~= game then return false end
+local node = redis.call('HGET', KEYS[2], 'node')
+if not node then return false end
 local instance = redis.call('GET', ARGV[1] .. ':lease:' .. node)
-if instance then
-    wanted = wanted .. ' ' .. instance
-    if room then wanted = wanted .. ' ' .. room end
-elseif room or redis.call('EXISTS', ARGV[1] .. ':node:' .. node) ~= 0 then
-    return false
-end
+if not instance then return false end
+local wanted = game .. ' ' .. node .. ' ' .. id .. ' ' .. instance .. ' ' .. room
 redis.call('SET', KEYS[1], wanted)
 return wanted
 `)
@@ -123,8 +89,7 @@ return wanted
 var releaseGame = redis.NewScript(`
 local raw = redis.call('GET', KEYS[1])
 if not raw then return 0 end
-if raw ~= ARGV[1] and string.match(raw, '^(%S+ %S+ %S+) %S+$') ~= ARGV[1]
-    and string.match(raw, '^(%S+ %S+ %S+) %S+ %S+$') ~= ARGV[1] then return 0 end
+if string.match(raw, '^(%S+ %S+ %S+) %S+ %S+$') ~= ARGV[1] then return 0 end
 return redis.call('DEL', KEYS[1])
 `)
 
@@ -146,17 +111,14 @@ func (store gameClaimStore) get(ctx context.Context, userID uint64) (gameClaim, 
 	return decodeGameClaim(raw)
 }
 
-func (store gameClaimStore) claim(ctx context.Context, userID uint64, want gameClaim) (gameClaim, error) {
-	return store.claimAt(ctx, []string{store.key(userID)}, want.game, want.id, want.node, errGameNodeUnavailable)
-}
-
-func (store gameClaimStore) claimAt(ctx context.Context, keys []string, game, id, target string, unavailable error) (gameClaim, error) {
+func (store gameClaimStore) claimRoom(ctx context.Context, userID uint64, game, room, id string) (gameClaim, error) {
 	if store.client == nil {
 		return gameClaim{}, errGameClaimUnavailable
 	}
-	raw, err := claimGame.Run(ctx, store.client, keys, store.prefix, game, id, target).Text()
+	keys := []string{store.key(userID), store.roomKey(room)}
+	raw, err := claimRoomGame.Run(ctx, store.client, keys, store.prefix, game, room, id).Text()
 	if errors.Is(err, redis.Nil) {
-		return gameClaim{}, unavailable
+		return gameClaim{}, errRoomUnavailable
 	}
 	if err != nil {
 		return gameClaim{}, errGameClaimUnavailable
@@ -164,11 +126,11 @@ func (store gameClaimStore) claimAt(ctx context.Context, keys []string, game, id
 	return decodeGameClaim(raw)
 }
 
-func (store gameClaimStore) release(ctx context.Context, userID uint64, claim gameClaim) (bool, error) {
+func (store gameClaimStore) release(ctx context.Context, userID uint64, game, node, id string) (bool, error) {
 	if store.client == nil {
 		return false, errGameClaimUnavailable
 	}
-	removed, err := releaseGame.Run(ctx, store.client, []string{store.key(userID)}, claim.releaseIdentity()).Int()
+	removed, err := releaseGame.Run(ctx, store.client, []string{store.key(userID)}, game+" "+node+" "+id).Int()
 	if err != nil {
 		return false, errGameClaimUnavailable
 	}

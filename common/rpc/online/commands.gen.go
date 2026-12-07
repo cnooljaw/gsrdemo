@@ -10,7 +10,6 @@ const (
 	LookupCommand              = 2
 	UnbindCommand              = 3
 	GetGameCommand             = 4
-	ClaimGameCommand           = 5
 	ReleaseGameCommand         = 6
 	StartGameNodeCommand       = 7
 	RenewGameNodeCommand       = 8

@@ -21,8 +21,6 @@ const (
 	unbindCommand runtime.CommandID = 3
 	// getGameCommand 接收 UserID、当前 LoginID，返回账号的游戏占用或 nil。
 	getGameCommand runtime.CommandID = 4
-	// claimGameCommand 接收 UserID、当前 LoginID、游戏名、游戏节点、候选占用 ID，返回唯一占用。
-	claimGameCommand runtime.CommandID = 5
 	// releaseGameCommand 接收 UserID、游戏名、游戏节点、占用 ID，仅删除完全匹配的占用。
 	releaseGameCommand runtime.CommandID = 6
 	// startGameNodeCommand 接收节点、实例 ID 和已确认退出的旧实例 ID。
@@ -79,7 +77,6 @@ func newOnlineService(claims gameClaimStore) *onlineService {
 		lookupCommand:              service.handleLookup,
 		unbindCommand:              service.handleUnbind,
 		getGameCommand:             service.handleGetGame,
-		claimGameCommand:           service.handleClaimGame,
 		releaseGameCommand:         service.handleReleaseGame,
 		startGameNodeCommand:       service.handleStartGameNode,
 		renewGameNodeCommand:       service.handleRenewGameNode,
@@ -156,31 +153,13 @@ func (service *onlineService) handleGetGame(_ gsr.CommandContext, userID uint64,
 	return claim.snapshot(), nil
 }
 
-func (service *onlineService) handleClaimGame(_ gsr.CommandContext, userID uint64, loginID, game, node, id string) (any, error) {
-	want := gameClaim{game: game, node: node, id: id}
-	if !want.valid() {
-		return nil, errInvalidOnlineInput
-	}
-	if err := service.checkGameLogin(userID, loginID); err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), gameStoreTimeout)
-	defer cancel()
-	claim, err := service.claims.claim(ctx, userID, want)
-	if err != nil {
-		return nil, err
-	}
-	return claim.snapshot(), nil
-}
-
 func (service *onlineService) handleReleaseGame(_ gsr.CommandContext, userID uint64, game, node, id string) (bool, error) {
-	claim := gameClaim{game: game, node: node, id: id}
-	if userID == 0 || !claim.valid() {
+	if userID == 0 || !validOnlineIdentifier(game) || !validOnlineIdentifier(node) || !validOnlineIdentifier(id) {
 		return false, errInvalidOnlineInput
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), gameStoreTimeout)
 	defer cancel()
-	return service.claims.release(ctx, userID, claim)
+	return service.claims.release(ctx, userID, game, node, id)
 }
 
 func (service *onlineService) checkGameLogin(userID uint64, loginID string) error {

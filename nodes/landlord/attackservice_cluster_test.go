@@ -248,7 +248,7 @@ func joinLandlordTest(t *testing.T, routes map[cluster.NodeID]string, uid uint64
 	if err != nil {
 		t.Fatal(err)
 	}
-	claim := landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimGameCommand, uid, login, "landlord", "landlord", candidate).(map[string]any)
+	claim := landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, login, "landlord", "1001", candidate).(map[string]any)
 	resume := claim["claim_id"] != candidate
 	command, args := runtime.CommandID(landlordrpc.ResolveCommand), []any{uid, login}
 	if resume {
