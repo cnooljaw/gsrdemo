@@ -14,6 +14,7 @@ import (
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/logging"
 	"github.com/cnooljaw/gsr/runtime"
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
 	"github.com/cnooljaw/gsrdemo/common/rpc/accessagent"
 	"github.com/cnooljaw/gsrdemo/common/rpc/moleentry"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
@@ -21,7 +22,10 @@ import (
 	"github.com/cnooljaw/gsrdemo/common/rpc/settlementwrite"
 )
 
-const moleTestWait = 8 * time.Second
+const (
+	moleTestWait = 8 * time.Second
+	moleTestRoom = "3001"
+)
 
 // settlementFixture 仅实现 mole 用到的单用户测试契约，不是 settlement 业务实现。
 type settlementFixture struct {
@@ -203,6 +207,7 @@ func (service *settlementFixture) handleChangeBalance(_ gsr.CommandContext, user
 type onlineFixture struct {
 	locations   map[uint64]map[string]any
 	claims      map[uint64]map[string]any
+	instance    string
 	failRelease bool
 	dispatcher  *gsr.Dispatcher
 }
@@ -217,6 +222,9 @@ func newOnlineFixture() *onlineFixture {
 		onlinerpc.ClaimRoomGameCommand: service.handleClaimRoomGame,
 		onlinerpc.GetGameCommand:       service.handleGetGame,
 		onlinerpc.ReleaseGameCommand:   service.handleReleaseGame,
+		onlinerpc.StartGameNodeCommand: service.handleStartNode,
+		onlinerpc.RenewGameNodeCommand: service.handleRenewNode,
+		onlinerpc.GetRoomNodeCommand:   service.handleGetRoom,
 		98:                             service.handleFailRelease,
 		99:                             service.handleHalt,
 	})
@@ -247,11 +255,33 @@ func (service *onlineFixture) handleLookup(_ gsr.CommandContext, userID uint64) 
 	return nil, nil
 }
 
+func (service *onlineFixture) handleStartNode(_ gsr.CommandContext, node, instance, _ string) (int64, error) {
+	if node != moleServiceName || instance == "" {
+		return 0, nil
+	}
+	service.instance = instance
+	return 30000, nil
+}
+
+func (service *onlineFixture) handleRenewNode(_ gsr.CommandContext, node, instance string) (int64, error) {
+	if node != moleServiceName || instance != service.instance {
+		return 0, nil
+	}
+	return 30000, nil
+}
+
+func (service *onlineFixture) handleGetRoom(_ gsr.CommandContext, game, room string) (any, error) {
+	if game != moleServiceName || room != moleTestRoom || service.instance == "" {
+		return nil, nil
+	}
+	return map[string]any{"game_node": moleServiceName, "revision": uint64(1)}, nil
+}
+
 func (service *onlineFixture) handleClaimRoomGame(self gsr.CommandContext, userID uint64, loginID, game, room, claimID string) (any, error) {
 	if current, err := service.handleGetGame(self, userID, loginID); err != nil || current != nil {
 		return current, err
 	}
-	claim := map[string]any{"game": game, "game_node": game, "claim_id": claimID, "room_id": room, "instance_id": "fixture"}
+	claim := map[string]any{"game": game, "game_node": game, "claim_id": claimID, "room_id": room, "instance_id": service.instance}
 	service.claims[userID] = claim
 	return claim, nil
 }
@@ -261,6 +291,10 @@ func (service *onlineFixture) handleGetGame(_ gsr.CommandContext, userID uint64,
 		return nil, errMoleStaleLogin
 	}
 	if claim := service.claims[userID]; claim != nil {
+		if claim["game"] == moleServiceName && claim["instance_id"] != service.instance {
+			delete(service.claims, userID)
+			return nil, nil
+		}
 		return claim, nil
 	}
 	return nil, nil
@@ -434,12 +468,17 @@ func moleRPC(t *testing.T, routes map[cluster.NodeID]string, node, name string, 
 	return result, callErr
 }
 
-func newMoleTestMain(t *testing.T, fixture *settlementFixture) gsr.Service {
+func newMoleTestMain(t *testing.T, fixture *settlementFixture, settlementNode cluster.NodeID) gsr.Service {
 	t.Helper()
 	if fixture.checkpoint.client == nil {
 		fixture.checkpoint = testMoleCheckpoint(t)
 	}
-	return NewMain("mole", "settlement", "", fixture.checkpoint, nil, nil)
+	process, err := gamenode.Open(t.TempDir(), moleServiceName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = process.Close() })
+	return NewMain(moleServiceName, settlementNode, moleTestRoom, fixture.checkpoint, nil, process)
 }
 
 func prepareMoleCluster(t *testing.T, fixture *settlementFixture) (map[cluster.NodeID]string, func()) {
@@ -447,7 +486,7 @@ func prepareMoleCluster(t *testing.T, fixture *settlementFixture) (map[cluster.N
 	settlement, _ := startMoleTestNode(t, "settlement", nil, &moleTestPeer{node: "settlement", name: "settlement", service: fixture})
 	online, _ := startMoleTestNode(t, "online", nil, &moleTestPeer{node: "online", name: onlinerpc.ServiceName, service: newOnlineFixture()})
 	routes := map[cluster.NodeID]string{"online": online, "settlement": settlement}
-	mole, stop := startMoleTestNode(t, "mole", routes, newMoleTestMain(t, fixture))
+	mole, stop := startMoleTestNode(t, "mole", routes, newMoleTestMain(t, fixture, "settlement"))
 	routes["mole"] = mole
 	return routes, stop
 }
@@ -463,7 +502,7 @@ func claimMoleTestGame(t *testing.T, routes map[cluster.NodeID]string, uid uint6
 	if err != nil {
 		t.Fatal(err)
 	}
-	value, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, login, "mole", "3001", candidate)
+	value, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, login, moleServiceName, moleTestRoom, candidate)
 	if err != nil {
 		t.Fatal(err)
 	}

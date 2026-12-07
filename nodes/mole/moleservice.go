@@ -66,7 +66,6 @@ type moleService struct {
 	lease           moleLease
 	heldClaims      map[uint64]string
 	nextClaimSweep  time.Time
-	roomManaged     bool
 	draining        bool
 }
 
@@ -306,9 +305,7 @@ func (service *moleService) leave(userID uint64, loginID, claimID string) (*mole
 	if len(currentTable.members) == 0 {
 		service.removeTable(currentTable)
 	}
-	if service.roomManaged || service.accounting.hasPending(userID) {
-		service.heldClaims[userID] = claimID
-	}
+	service.heldClaims[userID] = claimID
 	service.releaseAccount(userID)
 	return currentTable, nil
 }

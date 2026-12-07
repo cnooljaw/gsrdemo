@@ -31,22 +31,18 @@ func NewMain(node, settlementNode cluster.NodeID, roomID string, checkpoint mole
 }
 
 func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext) error {
+	deadline, err := service.process.Register(self, service.node, moleCallTimeout)
+	if err != nil {
+		return fmt.Errorf("登记地鼠实例: %w", err)
+	}
+	service.leaseDeadline = deadline
+	lease := moleLease{owner: self.Self(), deadline: deadline}
+
 	game := newMoleService()
 	game.onStopped = service.onStopped
-	game.roomManaged = service.roomID != ""
-	entry := newMoleEntryService(service.settlementNode)
-	entry.room.ID, entry.room.Node = service.roomID, service.node
+	entry := newMoleEntryService(service.node, service.settlementNode, service.roomID, service.process.Instance())
 	submission := newMoleSubmissionService(service.checkpoint, service.settlementNode)
-	if service.process != nil {
-		deadline, err := service.process.Register(self, service.node, moleCallTimeout)
-		if err != nil {
-			return fmt.Errorf("登记地鼠实例: %w", err)
-		}
-		service.leaseDeadline = deadline
-		lease := moleLease{owner: self.Self(), deadline: service.leaseDeadline}
-		game.lease, submission.lease = lease, lease
-		entry.instance = service.process.Instance()
-	}
+	game.lease, submission.lease = lease, lease
 	for _, child := range []struct {
 		name    cluster.ServiceName
 		service gsr.Service
@@ -77,20 +73,14 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 	if _, err := fmt.Printf("%s 监听就绪：%s（结算初始化完成后接纳进入）\n", service.node, self.Node().ClusterListenAddress()); err != nil {
 		return err
 	}
-	if service.process == nil {
-		self.Exit()
-		return nil
-	}
-	if service.roomID != "" {
-		if _, err := self.After(moleRoomPollPeriod, moleObserveRoomCommand); err != nil {
-			return err
-		}
+	if _, err := self.After(moleRoomPollPeriod, moleObserveRoomCommand); err != nil {
+		return err
 	}
 	return service.scheduleRenewal(self)
 }
 
 func (service *mainService) Handle(self gsr.CommandContext, command runtime.CommandID, _ ...any) (any, error) {
-	if self.Source() != 0 || service.process == nil {
+	if self.Source() != 0 {
 		return nil, runtime.ErrUnknownCommand
 	}
 	var err error

@@ -17,7 +17,7 @@ func TestMoleMatchingSettlementDoesNotRepeatReward(t *testing.T) {
 	agent := newMoleAgentFixture()
 	access, _ := startMoleTestNode(t, "access-01", nil, &moleTestPeer{node: "access-01", name: "agent", service: agent})
 	routes := map[cluster.NodeID]string{"settlement": settlement, "online": online, "access-01": access}
-	address, _ := startMoleTestNode(t, "mole", routes, newMoleTestMain(t, fixture))
+	address, _ := startMoleTestNode(t, "mole", routes, newMoleTestMain(t, fixture, "settlement"))
 	routes["mole"] = address
 	snapshot := enterMoleTestUser(t, routes, 1, "login", "access-01")
 	hit := testHitTarget(t, routes, snapshot, 1, "login", "action")
@@ -56,7 +56,7 @@ func TestMoleCorrectionUsesCurrentLogin(t *testing.T) {
 	agent := newMoleAgentFixture()
 	access, _ := startMoleTestNode(t, "access-02", nil, &moleTestPeer{node: "access-02", name: "agent", service: agent})
 	routes := map[cluster.NodeID]string{"settlement": settlement, "online": online, "access-02": access}
-	address, _ := startMoleTestNode(t, "mole", routes, newMoleTestMain(t, fixture))
+	address, _ := startMoleTestNode(t, "mole", routes, newMoleTestMain(t, fixture, "settlement"))
 	routes["mole"] = address
 	snapshot := enterMoleTestUser(t, routes, 1, "old-login", "access-01")
 	if _, err := moleRPC(t, routes, "settlement", "settlement", 998, uint64(1), int64(0)); err != nil {

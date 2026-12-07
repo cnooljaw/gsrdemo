@@ -109,7 +109,7 @@ MySQL、Redis 可用后，在 mole 尚未启动时执行检查点初始化。
 ./bin/mole -config configs/mole-01.local.yaml -init-accounting
 ```
 
-该命令为当前 NodeID 创建版本 3 的零统计检查点。房间模式会在配置的 `redis_key` 后追加 NodeID，同一实例用同一份配置初始化和启动。重复执行沿用已有检查点。斗地主和麻将可跳过此步骤。
+地鼠配置必填 `room_id`。该命令在 `redis_key:NodeID` 创建版本 3 的零统计检查点，同一实例用同一份配置初始化和启动。重复执行沿用已有检查点。斗地主和麻将可跳过此步骤。
 
 ### 5. 按顺序启动服务节点
 

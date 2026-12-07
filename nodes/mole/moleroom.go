@@ -52,7 +52,7 @@ func (service *mainService) observeRoom(self gsr.CommandContext) error {
 }
 
 func (service *moleEntryService) handleRefreshRoom(self gsr.CommandContext) (uint64, error) {
-	if self.Source() == 0 || service.room.ID == "" {
+	if self.Source() == 0 {
 		return 0, runtime.ErrUnknownCommand
 	}
 	if err := service.room.Refresh(self, moleCallTimeout); err != nil {
@@ -72,7 +72,7 @@ func (service *moleEntryService) handleRefreshRoom(self gsr.CommandContext) (uin
 }
 
 func (service *moleEntryService) handleCheckRoomTarget(self gsr.CommandContext, roomID string) (string, error) {
-	if service.room.ID == "" || service.room.ID != roomID {
+	if service.room.ID != roomID {
 		return "", errMoleRoomUnavailable
 	}
 	if err := service.room.Refresh(self, moleCallTimeout); err != nil {
@@ -92,7 +92,7 @@ func (service *moleEntryService) handleCheckRoomTarget(self gsr.CommandContext, 
 }
 
 func (service *moleEntryService) handleGetRoomStatus(self gsr.CommandContext, roomID string) (map[string]any, error) {
-	if service.room.ID == "" || service.room.ID != roomID {
+	if service.room.ID != roomID {
 		return nil, errMoleRoomUnavailable
 	}
 	draining := service.room.Mode == gamenode.Draining
@@ -133,7 +133,7 @@ func (service *moleEntryService) roomProgress(self gsr.CommandContext, beginDrai
 }
 
 func (service *moleService) handleRoomProgress(self gsr.CommandContext, beginDrain bool) (moleRoomProgress, error) {
-	if self.Source() == 0 || !service.roomManaged {
+	if self.Source() == 0 {
 		return moleRoomProgress{}, runtime.ErrUnknownCommand
 	}
 	service.draining = service.draining || beginDrain

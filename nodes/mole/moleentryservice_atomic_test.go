@@ -92,7 +92,7 @@ func TestMoleEnterTimeoutKeepsCompleteMembership(t *testing.T) {
 	online, _ := startMoleTestNode(t, "online", nil, &moleTestPeer{node: "online", name: onlinerpc.ServiceName, service: newOnlineFixture()})
 	routes := map[cluster.NodeID]string{"settlement": settlement, "online": online}
 	committed := make(chan map[string]any, 1)
-	address, _ := startMoleTestNode(t, "mole", routes, &atomicMoleMain{newMoleTestMain(t, fixture), committed})
+	address, _ := startMoleTestNode(t, "mole", routes, &atomicMoleMain{newMoleTestMain(t, fixture, "settlement"), committed})
 	routes["mole"] = address
 	waitMoleReady(t, routes)
 	if _, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, onlinerpc.BindCommand, uint64(1), "login", "access-01", "agent"); err != nil {

@@ -42,7 +42,7 @@ func TestMoleStopsAfterLosingLease(t *testing.T) {
 	t.Cleanup(func() { _ = process.Close() })
 	stopped := make(chan error, 1)
 	checkpoint := testMoleCheckpoint(t)
-	entry := NewMain("mole", "settlement", "", checkpoint, func(err error) { stopped <- err }, process)
+	entry := NewMain("mole", "settlement", moleTestRoom, checkpoint, func(err error) { stopped <- err }, process)
 	startMoleTestNode(t, "mole", routes, &moleLeaseTestMain{Service: entry})
 	select {
 	case err := <-stopped:
@@ -61,8 +61,6 @@ type moleLeaseTestOnline struct {
 
 func (service *moleLeaseTestOnline) Handle(self gsr.CommandContext, command runtime.CommandID, args ...any) (any, error) {
 	switch command {
-	case onlinerpc.StartGameNodeCommand:
-		return int64(30000), nil
 	case onlinerpc.RenewGameNodeCommand:
 		if service.renewed {
 			return int64(0), nil

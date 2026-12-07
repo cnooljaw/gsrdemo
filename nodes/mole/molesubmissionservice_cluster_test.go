@@ -81,7 +81,7 @@ func TestMolePoisonBatchPausesSubmission(t *testing.T) {
 			if scenario.firstError != nil {
 				// 一次性接线错误已由替身清除；重启后必须从 Redis 恢复原请求。
 				stop()
-				address, _ := startMoleTestNode(t, "mole", routes, newMoleTestMain(t, fixture))
+				address, _ := startMoleTestNode(t, "mole", routes, newMoleTestMain(t, fixture, "settlement"))
 				routes["mole"] = address
 				reconnected := enterMoleAfterRestart(t, routes, 1, "recovered-login", "access-02")
 				want := int64(10000) - bad["debit"].(int64) + bad["credit"].(int64)
@@ -296,7 +296,7 @@ func TestMoleRestartReloadsSettlementState(t *testing.T) {
 	if _, err := moleRPC(t, routes, "settlement", "settlement", 997, false); err != nil {
 		t.Fatal(err)
 	}
-	address, _ := startMoleTestNode(t, "mole", routes, newMoleTestMain(t, fixture))
+	address, _ := startMoleTestNode(t, "mole", routes, newMoleTestMain(t, fixture, "settlement"))
 	routes["mole"] = address
 	reconnected := enterMoleAfterRestart(t, routes, 1, "new-login", "access-02")
 	want := int64(10000) - hit["debit"].(int64) + hit["credit"].(int64)
@@ -318,9 +318,8 @@ func enterMoleAfterRestart(t *testing.T, routes map[cluster.NodeID]string, userI
 	if _, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, onlinerpc.BindCommand, userID, login, access, "agent"); err != nil {
 		t.Fatal(err)
 	}
-	claimID := moleTestClaimID(t, routes, userID, login)
-	if _, err := callMoleEnter(t, routes, userID, login, access, claimID, true); !errors.Is(err, errMoleOriginalTableGone) {
-		t.Fatalf("地鼠重启后应确认原座不存在：%v", err)
+	if claim, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, userID, login); err != nil || claim != nil {
+		t.Fatalf("地鼠换代后原占用仍有效：%v %v", claim, err)
 	}
 	return enterMoleTestUser(t, routes, userID, login, access)
 }

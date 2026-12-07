@@ -40,6 +40,8 @@ func BenchmarkMoleEnterFullTables(b *testing.B) {
 				if _, err := service.leave(uid, "login", "claim"); err != nil {
 					b.Fatal(err)
 				}
+				// 模拟 Entry 已确认释放，下一轮重新入桌。
+				delete(service.heldClaims, uid)
 			}
 			b.StopTimer()
 			if len(service.tables) != count || len(service.users) != count*attackSeats || service.accounting.accounts[uid] != nil {

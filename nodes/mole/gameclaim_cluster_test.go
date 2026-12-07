@@ -29,7 +29,14 @@ func TestMoleClaimedLeaveDoesNotHoldTableOrSettlement(t *testing.T) {
 		return moleRPC(t, routes, "mole", moleentry.ServiceName, moleentry.MoleLeaveGameCommand, uid, login, claim)
 	}
 	call("online", onlinerpc.ServiceName, onlinerpc.BindCommand, uid, "old", "access-01", "agent")
-	call("online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, "old", "mole", "3001", claim)
+	call("online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, "old", "mole", "other-room", "wrong-room-claim")
+	if _, err := enter("old", "wrong-room-claim", false); !errors.Is(err, errMoleClaimMismatch) {
+		t.Fatalf("未拒绝房号不符的占用：%v", err)
+	}
+	if call("online", onlinerpc.ServiceName, onlinerpc.ReleaseGameCommand, uid, "mole", "mole", "wrong-room-claim") != true {
+		t.Fatal("测试占用未释放")
+	}
+	call("online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, "old", "mole", moleTestRoom, claim)
 	// 两个下线编号分属 Entry 和桌内 Service。
 	const removedEnterCommand, removedLeaveCommand runtime.CommandID = 1, 4
 	call("online", onlinerpc.ServiceName, onlinerpc.BindCommand, uint64(2), "unclaimed", "access-01", "agent")
@@ -70,12 +77,14 @@ func TestMoleClaimedLeaveDoesNotHoldTableOrSettlement(t *testing.T) {
 	if call("online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, uid, "current") == nil {
 		t.Fatal("释放超时却丢失占用")
 	}
-	call("online", onlinerpc.ServiceName, 98, false)
-	if _, err := enter("current", claim, true); !errors.Is(err, errMoleOriginalTableGone) {
-		t.Fatalf("已离桌的地鼠被当作恢复进了新桌：%v", err)
+	if _, err := enter("current", claim, true); !errors.Is(err, errMoleSettlementPending) {
+		t.Fatalf("占用未确认释放时恢复请求应继续等待：%v", err)
 	}
-	if call("online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, uid, "current") != nil {
-		t.Fatal("已确认离桌，原占用未释放")
+	call("online", onlinerpc.ServiceName, 98, false)
+	waitMoleClaimReleased(t, routes, uid, "current")
+	reentered := enterMoleTestUser(t, routes, uid, "current", "access-01")
+	if reentered["table_id"] == view["table_id"] {
+		t.Fatal("重新入桌恢复了已释放的空桌")
 	}
 }
 
@@ -95,7 +104,7 @@ func TestMoleLeaveHoldsClaimUntilReceipt(t *testing.T) {
 		return value
 	}
 	call("online", onlinerpc.ServiceName, onlinerpc.BindCommand, uid, "login", "access-01", "agent")
-	call("online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, "login", "mole", "3001", claim)
+	call("online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, "login", "mole", moleTestRoom, claim)
 	view, err := callMoleEnter(t, routes, uid, "login", "access-01", claim, false)
 	if err != nil {
 		t.Fatal(err)
