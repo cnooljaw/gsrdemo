@@ -23,7 +23,7 @@ local revision = redis.call('HGET', KEYS[1], 'revision') or '0'
 if revision ~= ARGV[1] then return 0 end
 local instance = redis.call('GET', KEYS[2])
 if not instance then return -1 end
-if ARGV[3] ~= '' and instance ~= ARGV[3] then return -2 end
+if instance ~= ARGV[3] then return -2 end
 local previousNode = redis.call('HGET', KEYS[1], 'node') or ''
 if previousNode == ARGV[2] then return revision end
 local previousInstance = ''
@@ -138,22 +138,12 @@ func (store gameClaimStore) loadRoom(game, room string) (map[string]string, uint
 	return fields, revision, nil
 }
 
-// 旧入口仅检查目标租约。运维切换携带预检取得的 InstanceID。
-func (service *onlineService) handleSwitchRoomNode(_ gsr.CommandContext, game, room, node string, expectedRevision uint64) (uint64, error) {
-	return service.claims.switchRoom(game, room, node, "", expectedRevision, "legacy-switch")
-}
-
 func (service *onlineService) handleSwitchReadyRoomNode(_ gsr.CommandContext, game, room, node, instance string, expectedRevision uint64, operator string) (uint64, error) {
-	if !validOnlineIdentifier(instance) || !validOnlineIdentifier(operator) {
+	if !validOnlineIdentifier(game) || !validOnlineIdentifier(room) || !validOnlineIdentifier(node) ||
+		!validOnlineIdentifier(instance) || !validOnlineIdentifier(operator) {
 		return 0, errInvalidOnlineInput
 	}
-	return service.claims.switchRoom(game, room, node, instance, expectedRevision, operator)
-}
-
-func (store gameClaimStore) switchRoom(game, room, node, instance string, expectedRevision uint64, operator string) (uint64, error) {
-	if !validOnlineIdentifier(game) || !validOnlineIdentifier(room) || !validOnlineIdentifier(node) {
-		return 0, errInvalidOnlineInput
-	}
+	store := service.claims
 	if store.client == nil {
 		return 0, errGameClaimUnavailable
 	}

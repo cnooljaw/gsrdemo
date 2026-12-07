@@ -19,9 +19,6 @@ const (
 	moleEntryName                          = "mole-entry"
 	moleEnterGameCommand runtime.CommandID = 2
 	moleLeaveGameCommand runtime.CommandID = 3
-	// 旧入口契约在控制台改用 room 之前仍供 Online 调用。
-	checkRoomTargetCommand runtime.CommandID = 12
-	getRoomStatusCommand   runtime.CommandID = 13
 )
 
 type moleEntryService struct {

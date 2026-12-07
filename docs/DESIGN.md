@@ -122,7 +122,7 @@ Online 重启沿用 Redis 中的占用、租约和房间分配。Redis 访问有
 
 Online 不保存座位、牌局状态或占用历史。命令的参数和返回值见 [Online RPC](PROTOCOL.md#23-online登录位置与游戏占用)。
 
-Online 的[滚服控制台](../nodes/online/README.md#滚服控制台)通过 GSR HTTPIngress 调用独立运维 Service。运维 Service 按游戏和房间号查询房间分配，调用对应游戏入口的状态和目标预检命令。斗地主、定海麻将和地鼠共用切换流程，地鼠另外显示待确认命中与保留占用。节点失联且欠缺排空确认时标记为状态未确认。
+Online 的[滚服控制台](../nodes/online/README.md#滚服控制台)通过 GSR HTTPIngress 调用独立运维 Service。运维 Service 按游戏和房间号查询房间分配，通过候选节点的[公共 `room` 入口](PROTOCOL.md#游戏节点房间运维)查询进度和预检目标。地鼠另外显示待确认命中与保留占用。节点失联且欠缺排空确认时标记为状态未确认。
 
 ## 5. 地鼠：即时玩法与后台入账
 

@@ -17,7 +17,7 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 	address, _ := startOnline(t, store)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	const getRoom, switchRoom, claimRoom = onlinerpc.GetRoomNodeCommand, onlinerpc.SwitchRoomNodeCommand, onlinerpc.ClaimRoomGameCommand
+	const getRoom, switchRoom, claimRoom = onlinerpc.GetRoomNodeCommand, onlinerpc.SwitchReadyRoomNodeCommand, onlinerpc.ClaimRoomGameCommand
 	const game, room, oldNode, newNode = "landlord", "1001", "landlord-01", "landlord-02"
 	oldClaim := map[string]any{"game": game, "room_id": room, "game_node": oldNode, "instance_id": "old", "claim_id": "claim-1"}
 	newClaim := map[string]any{"game": game, "room_id": room, "game_node": newNode, "instance_id": "new", "claim_id": "claim-2"}
@@ -29,7 +29,7 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), oldNode, "old", ""); err != nil {
 			return err
 		}
-		if err := check(self, switchRoom, uint64(1), game, room, oldNode, uint64(0)); err != nil {
+		if err := check(self, switchRoom, uint64(1), game, room, oldNode, "old", uint64(0), "test"); err != nil {
 			return err
 		}
 		if err := check(self, onlinerpc.BindCommand, nil, uint64(1), "login-1", "access-01", "agent-1"); err != nil {
@@ -38,13 +38,13 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 		if err := check(self, claimRoom, oldClaim, uint64(1), "login-1", game, room, "claim-1"); err != nil {
 			return err
 		}
-		if _, err := callOnline(self, switchRoom, game, room, newNode, uint64(1)); !errors.Is(err, errGameNodeUnavailable) {
+		if _, err := callOnline(self, switchRoom, game, room, newNode, "new", uint64(1), "test"); !errors.Is(err, errGameNodeUnavailable) {
 			return fmt.Errorf("未就绪节点接管了房间: %v", err)
 		}
 		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), newNode, "new", ""); err != nil {
 			return err
 		}
-		if err := check(self, switchRoom, uint64(2), game, room, newNode, uint64(1)); err != nil {
+		if err := check(self, switchRoom, uint64(2), game, room, newNode, "new", uint64(1), "test"); err != nil {
 			return err
 		}
 		wantRoom := map[string]any{"game_node": newNode, "revision": uint64(2)}
@@ -66,10 +66,10 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 		if err := check(self, claimRoom, newClaim, uint64(2), "login-2", game, room, "claim-2"); err != nil {
 			return err
 		}
-		if err := check(self, switchRoom, uint64(3), game, room, oldNode, uint64(2)); err != nil {
+		if err := check(self, switchRoom, uint64(3), game, room, oldNode, "old", uint64(2), "test"); err != nil {
 			return err
 		}
-		if _, err := callOnline(self, switchRoom, game, room, newNode, uint64(1)); !errors.Is(err, errRoomRouteChanged) {
+		if _, err := callOnline(self, switchRoom, game, room, newNode, "new", uint64(1), "test"); !errors.Is(err, errRoomRouteChanged) {
 			return fmt.Errorf("迟到的滚服请求覆盖了当前路由: %v", err)
 		}
 		if err := check(self, onlinerpc.ReleaseGameCommand, false, uint64(2), game, oldNode, "claim-2"); err != nil {
@@ -96,7 +96,7 @@ func TestRoomClaimRequiresActiveRoute(t *testing.T) {
 	if _, err := service.handleStartGameNode(nil, node, "instance", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.handleSwitchRoomNode(nil, game, room, node, 0); err != nil {
+	if _, err := service.handleSwitchReadyRoomNode(nil, game, room, node, "instance", 0, "test"); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -128,7 +128,7 @@ func TestRoomRolloutRequiresPrecheckedInstance(t *testing.T) {
 		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), oldNode, "old-instance", ""); err != nil {
 			return err
 		}
-		if err := check(self, onlinerpc.SwitchRoomNodeCommand, uint64(1), game, room, oldNode, uint64(0)); err != nil {
+		if err := check(self, onlinerpc.SwitchReadyRoomNodeCommand, uint64(1), game, room, oldNode, "old-instance", uint64(0), "test"); err != nil {
 			return err
 		}
 		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), newNode, "candidate-1", ""); err != nil {

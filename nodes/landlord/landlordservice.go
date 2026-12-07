@@ -20,9 +20,6 @@ const (
 	resolveCommand runtime.CommandID = 1
 	discardCommand runtime.CommandID = 5
 	resumeCommand  runtime.CommandID = 7
-	// 旧目录契约在控制台改用 room 之前仍供 Online 调用。
-	checkRoomTargetCommand runtime.CommandID = 12
-	getRoomStatusCommand   runtime.CommandID = 13
 )
 
 const (

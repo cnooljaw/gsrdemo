@@ -233,7 +233,6 @@ Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice
 | `StartGameNodeCommand` | 7 | 游戏节点启动方，Call | `gameNode, instanceID, stoppedInstanceID string` | 返回 `int64` 剩余租约毫秒，`0` 表示未取得。正常申请传空旧实例 ID，现有租约到期后可取得。确认旧进程已退出时传其实例 ID，匹配当前实例后立即替换。重复提交仍有效的同一实例只返回剩余时间 |
 | `RenewGameNodeCommand` | 8 | 当前游戏实例，Call | `gameNode, instanceID string` | 有效实例续期后返回 `int64` 租期毫秒，`0` 表示该实例已无法续约 |
 | `GetRoomNodeCommand` | 9 | 可信运维调用方，Call | `game, roomID string` | 当前接客节点 `game_node string` 和 `revision uint64`，房间未配置返回 nil |
-| `SwitchRoomNodeCommand` | 10 | 旧运维入口，Call | `game, roomID, gameNode string, expectedRevision uint64` | 核对房间修订号和目标租约后切换，返回 `revision uint64` |
 | `ClaimRoomGameCommand` | 11 | 房间入桌调用方，Call | `U, L, game, roomID, claimID string` | 先返回仍有效的原占用；无原占用时，按房间的当前接客节点创建占用。房间未配置或当前节点租约已失效时返回 `online.room_unavailable` |
 | `SwitchReadyRoomNodeCommand` | 12 | 可信运维调用方，Call | `game, roomID, gameNode, instanceID string, expectedRevision uint64, operator string` | 核对房间修订号与预检实例，原子写入新分配和最近一次切换记录。返回 `revision uint64` |
 | `GetRoomRolloutCommand` | 13 | 可信运维调用方，Call | `game, roomID string` | 最近一次切换记录。含 `game_node/instance_id/previous_node/previous_instance_id/operator string`、`revision uint64`、`switched_at_ms int64`。排空已确认时另含 `drained_at_ms int64`。没有记录返回 nil |
@@ -248,6 +247,15 @@ Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice
 Bind 超时可能已经生效，access 不自动重发，只尝试清理候选 LoginID 并关闭连接；Lookup 只给当时快照，不证明远端从未执行。位置命中不保证连接仍然存活；旧连接清理不会删除新绑定，Online 重启后需要显式登录重建。
 
 占用 map 含 `game/game_node/claim_id string`。绑定进程实例时另有 `instance_id string`，按房间申请时还有 `room_id string`。滚服只改变后续房间分配，现有占用保留申请时的实际 `game_node` 和 `instance_id`。Access 收到选房请求时使用 `ClaimRoomGameCommand`，固定节点演示入口使用 `ClaimGameCommand`。
+
+#### 游戏节点房间运维
+
+Online 控制台按配置的目标 NodeID Call `room`，各节点的目录或 Entry 直接处理 [公共房间命令](../common/gamenode/room.go)。控制台切换前核对状态里的游戏、房间、节点和预检实例，再调用 Online 的 `SwitchReadyRoomNodeCommand`。斗地主 CLI 也通过 `room` 预检目标和查询状态。
+
+| Command 常量 | CommandID | 顺序参数 | 成功结果 |
+| --- | ---: | --- | --- |
+| `CheckRoomTargetCommand` | 12 | `roomID string` | 房间相符且目标可接客时返回 `instanceID string` |
+| `GetRoomStatusCommand` | 13 | `roomID string` | `game/room_id/game_node/instance_id/mode string`、`lease_deadline_ms int64`、`waiting_tables/playing_tables/settling_tables/cleaning_tables uint64`。地鼠另带 `pending_hits/held_claims uint64` |
 
 读取或申请时会回收已失效实例的旧占用。普通申请目标已登记但暂无有效租约时，返回 `online.game_node_unavailable`。Access 为每次新占用生成新的 ID。`online.stale_login` 表示登录已失效。占用申请超时或回包异常时，Access 尚未转发入桌，只用本次生成的 ID 尝试一次条件释放，再返回原错误。按房间申请时，Access 先确认候选占用及其实际节点，再释放。
 
@@ -268,7 +276,7 @@ Access 核对 Snapshot 的 `table_id` 与当前桌一致，确认 Leave 后清�
 
 Entry 核对原占用、实际节点、当前进程 `instance_id` 及配置的房间。占用不匹配返回 `mole.game_claim_mismatch`，本地租约失效返回 `mole.lease_expired`。原座已离开但本人结算或占用释放待确认时，恢复返回 `mole.settlement_pending`。`mole.original_table_gone` 表示确认没有原成员且原占用已释放或已不存在。排空时新入桌和新命中可返回 `mole.room_unavailable`。
 
-配置房间的地鼠实例通过 `room` 提供[房间运维 RPC](#25-landlord凑桌与牌桌操作)，状态回包另带 `pending_hits` 与 `held_claims` 两个 `uint64` 计数。`room` 和 `mole-entry` 指向同一个 Entry Service，Online 控制台当前通过 `mole-entry` 调用。
+`room` 和 `mole-entry` 指向同一个 Entry Service。预检和状态查询见[游戏节点房间运维](#游戏节点房间运维)。
 
 内部余额视图字段为 `balance/confirmed_balance/available int64`、`version/revision uint64`；access 在 C/S 边界把 confirmed_balance/version 转成 ConfirmedSilver。只有 MoleService 明确返回 `mole.balance_required`，Entry 才调用 `settlementread.GetBalanceCommand`；已有内存账不接受查询结果覆盖。
 
@@ -294,12 +302,7 @@ Entry 核对原占用、实际节点、当前进程 `instance_id` 及配置的�
 | `ServiceName` | `TableSnapshotCommand` | 4 | `U, L` | 本人桌快照 |
 | `ServiceName` | `TableLeaveCommand` | 5 | `U, L` | 本桌接纳离开或已无该用户时返回 true。局中离开会开启托管并保留座位。同一用户在桌但 LoginID 不匹配时返回 stale_login。客户端切换规则见[公共桌协议](#13-公共桌协议)，服务端回收边界见[设计](DESIGN.md#63-重试清理与恢复) |
 
-旧节点进入排空后，新的 Resolve 或开局返回 `landlord.room_unavailable`。本地租约失效返回 `landlord.lease_expired`。斗地主 CLI 的目标预检和节点状态统一向 `room` 发起 Call，使用 [gamenode 房间命令](../common/gamenode/room.go)。`room` 和 `landlord` 指向同一个目录 Service，Online 控制台当前仍通过 `landlord` 调用下表的两个命令。具体行为见[同房间滚服](DESIGN.md#64-同房间滚服)。
-
-| Command 常量 | CommandID | 顺序参数 | 成功结果 |
-| --- | ---: | --- | --- |
-| `CheckRoomTargetCommand` | 12 | `roomID string` | 目标房间相符、租约有效且节点可接客时，返回 `instanceID string`，供 Online 的 `SwitchReadyRoomNodeCommand` 使用 |
-| `GetRoomStatusCommand` | 13 | `roomID string` | `game/room_id/game_node/instance_id/mode string`、`lease_deadline_ms int64`、`waiting_tables/playing_tables/settling_tables/cleaning_tables uint64`。桌数来自目录最近收到的本地核对，适用于运行中的节点 |
+旧节点进入排空后，新的 Resolve 或开局返回 `landlord.room_unavailable`。本地租约失效返回 `landlord.lease_expired`。`room` 和 `landlord` 指向同一个目录 Service。预检和状态查询见[游戏节点房间运维](#游戏节点房间运维)，具体行为见[同房间滚服](DESIGN.md#64-同房间滚服)。
 
 Access 核对 Join、Snapshot 回包的 `table_id`，将快照 map 转成公共 `TableSnapshot` 及对应的斗地主字段。Ready、Call、Rob、Play、Trustee、Leave 的 `true` 转为 `ActionAck`。异常回包走[非法回包流程](DESIGN.md#33-失败替换与断线)。Join 超时可能已加入；仅在明确目标已消失时走 Discard，随后首次入桌可重选，恢复请求仍只查原桌。目录和牌桌之间的本地消息见[节点内协作](#29-节点内协作)。
 
@@ -495,7 +498,7 @@ Respond 动作编号为 1 右吃、2 中吃、3 左吃、4 直杠、5 碰、6 �
 
 `dhmj.game_claim_mismatch` 表示原占用与当前请求的 ID、节点、房间或进程实例不符。本地租约到期返回 `dhmj.lease_expired`。节点未分配为接客目标时，新 Resolve 或开局返回 `dhmj.room_unavailable`。仅恢复时如原桌确认已不存在、没有实际座位或座位回看窗口已过期，且原占用已释放或已不存在，返回 `dhmj.original_table_gone`。该结果不会自动转入新桌；Call 超时或节点不可达也不能当作原桌消失。
 
-配置房间的麻将实例通过 `room` 提供[房间运维 RPC](#25-landlord凑桌与牌桌操作)。`room` 和 `dhmj` 指向同一个目录 Service，Online 控制台当前通过 `dhmj` 调用。
+`room` 和 `dhmj` 指向同一个目录 Service。预检和状态查询见[游戏节点房间运维](#游戏节点房间运维)。
 
 牌桌通过本地 Call 核对预留、封桌和释放座位。目录按本地来源 ServiceID 核对牌桌。牌桌 Pulse 通过 `tableTickCommand` 唤醒本桌，推进截止时间、结算与回收。事件和个人资金回执由牌桌直接 Send 到各在线 Agent。重登期限见[麻将设计](DESIGN.md#10-定海麻将随机房与局末结算)。
 

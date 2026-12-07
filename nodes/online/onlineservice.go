@@ -31,8 +31,6 @@ const (
 	renewGameNodeCommand runtime.CommandID = 8
 	// getRoomNodeCommand 读取房间当前接客节点和修订号。
 	getRoomNodeCommand runtime.CommandID = 9
-	// switchRoomNodeCommand 按修订号切换房间接客节点。
-	switchRoomNodeCommand runtime.CommandID = 10
 	// claimRoomGameCommand 按房间当前节点申请占用，有原占用时返回原占用。
 	claimRoomGameCommand runtime.CommandID = 11
 	// switchReadyRoomNodeCommand 按房间修订号与预检实例切换。
@@ -85,7 +83,6 @@ func newOnlineService(claims gameClaimStore) *onlineService {
 		startGameNodeCommand:       service.handleStartGameNode,
 		renewGameNodeCommand:       service.handleRenewGameNode,
 		getRoomNodeCommand:         service.handleGetRoomNode,
-		switchRoomNodeCommand:      service.handleSwitchRoomNode,
 		claimRoomGameCommand:       service.handleClaimRoomGame,
 		switchReadyRoomNodeCommand: service.handleSwitchReadyRoomNode,
 		getRoomRolloutCommand:      service.handleGetRoomRollout,

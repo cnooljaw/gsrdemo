@@ -15,7 +15,6 @@ const (
 	StartGameNodeCommand       = 7
 	RenewGameNodeCommand       = 8
 	GetRoomNodeCommand         = 9
-	SwitchRoomNodeCommand      = 10
 	ClaimRoomGameCommand       = 11
 	SwitchReadyRoomNodeCommand = 12
 	GetRoomRolloutCommand      = 13

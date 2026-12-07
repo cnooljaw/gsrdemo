@@ -47,15 +47,20 @@ func (service *onlineObservedMain) OnStop(ctx context.Context) error {
 
 func startOnline(t *testing.T, claims gameClaimStore) (string, func()) {
 	t.Helper()
+	return startClusterFixture(t, "online", NewMain("online", claims, roomAdminConfig{}))
+}
+
+func startClusterFixture(t *testing.T, node cluster.NodeID, service gsr.Service) (string, func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan string, 1)
 	done := make(chan error, 1)
-	main := &onlineObservedMain{service: NewMain("online", claims, roomAdminConfig{}), ready: ready}
+	main := &onlineObservedMain{service: service, ready: ready}
 	directory := t.TempDir()
 	go func() {
 		done <- gsr.Run(ctx, gsr.Config{
 			Logging: logging.Config{Directory: directory},
-			Cluster: gsr.ClusterConfig{Nodes: map[cluster.NodeID]string{"online": "127.0.0.1:0"}},
+			Cluster: gsr.ClusterConfig{Nodes: map[cluster.NodeID]string{node: "127.0.0.1:0"}},
 		}, main)
 	}()
 	var once sync.Once
@@ -65,10 +70,10 @@ func startOnline(t *testing.T, claims gameClaimStore) (string, func()) {
 			select {
 			case err := <-done:
 				if err != nil {
-					t.Errorf("online shutdown: %v", err)
+					t.Errorf("%s shutdown: %v", node, err)
 				}
 			case <-time.After(3 * time.Second):
-				t.Error("online shutdown timed out")
+				t.Errorf("%s shutdown timed out", node)
 			}
 		})
 	}
@@ -78,9 +83,9 @@ func startOnline(t *testing.T, claims gameClaimStore) (string, func()) {
 		return address, stop
 	case err := <-done:
 		done <- err
-		t.Fatalf("online startup: %v", err)
+		t.Fatalf("%s startup: %v", node, err)
 	case <-time.After(3 * time.Second):
-		t.Fatal("online startup timed out")
+		t.Fatalf("%s startup timed out", node)
 	}
 	return "", stop
 }

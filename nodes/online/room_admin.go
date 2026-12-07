@@ -11,10 +11,7 @@ import (
 	"github.com/cnooljaw/gsr"
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/runtime"
-	dhmjrpc "github.com/cnooljaw/gsrdemo/common/rpc/dhmj"
-	landlordrpc "github.com/cnooljaw/gsrdemo/common/rpc/landlord"
-	molerpc "github.com/cnooljaw/gsrdemo/common/rpc/mole"
-	"github.com/cnooljaw/gsrdemo/common/rpc/moleentry"
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
 )
 
 type roomAdminConfig struct {
@@ -26,24 +23,6 @@ type roomAdminRoom struct {
 	Game  string   `yaml:"game" json:"game"`
 	ID    string   `yaml:"room_id" json:"room_id"`
 	Nodes []string `yaml:"nodes" json:"nodes"`
-}
-
-type roomAdminRPC struct {
-	service     cluster.ServiceName
-	checkTarget runtime.CommandID
-	getStatus   runtime.CommandID
-}
-
-var roomAdminRPCByGame = map[string]roomAdminRPC{
-	landlordrpc.ServiceName: {
-		service: landlordrpc.ServiceName, checkTarget: landlordrpc.CheckRoomTargetCommand, getStatus: landlordrpc.GetRoomStatusCommand,
-	},
-	dhmjrpc.ServiceName: {
-		service: dhmjrpc.ServiceName, checkTarget: dhmjrpc.CheckRoomTargetCommand, getStatus: dhmjrpc.GetRoomStatusCommand,
-	},
-	molerpc.ServiceName: {
-		service: moleentry.ServiceName, checkTarget: moleentry.CheckRoomTargetCommand, getStatus: moleentry.GetRoomStatusCommand,
-	},
 }
 
 func (config roomAdminConfig) validate(nodes map[string]string) error {
@@ -63,7 +42,7 @@ func (config roomAdminConfig) validate(nodes map[string]string) error {
 	seen := make(map[[2]string]bool, len(config.Rooms))
 	for _, room := range config.Rooms {
 		key := [2]string{room.Game, room.ID}
-		if _, supported := roomAdminRPCByGame[room.Game]; !supported || !validOnlineIdentifier(room.ID) || seen[key] || len(room.Nodes) == 0 {
+		if !validOnlineIdentifier(room.Game) || !validOnlineIdentifier(room.ID) || seen[key] || len(room.Nodes) == 0 {
 			return fmt.Errorf("无效或重复的控制台房间配置: %s/%s", room.Game, room.ID)
 		}
 		seen[key] = true
@@ -151,15 +130,10 @@ func (service *roomAdminService) status(self gsr.CommandContext, game, roomID st
 		route, _ = value.(map[string]any)
 	}
 	status := roomAdminStatus{Route: route, Rollout: rollout, Nodes: make([]roomAdminNode, 0, len(room.Nodes))}
-	rpc := roomAdminRPCByGame[room.Game]
 	for _, node := range room.Nodes {
 		probe, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
-		value, err := self.Cluster().Call(probe, cluster.NodeID(node), rpc.service, rpc.getStatus, roomID)
+		report, _ := readRoomNodeStatus(probe, self, room, node)
 		cancel()
-		report, _ := value.(map[string]any)
-		if err != nil || report["game_node"] != node || report["room_id"] != roomID || report["game"] != game {
-			report = nil
-		}
 		status.Nodes = append(status.Nodes, roomAdminNode{Node: node, Status: report})
 	}
 	return status, nil
@@ -219,8 +193,7 @@ func checkRoomAdminTarget(ctx context.Context, self gsr.ServiceContext, room roo
 	}
 	probe, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
 	defer cancel()
-	rpc := roomAdminRPCByGame[room.Game]
-	value, err := self.Cluster().Call(probe, cluster.NodeID(target), rpc.service, rpc.checkTarget, room.ID)
+	value, err := self.Cluster().Call(probe, cluster.NodeID(target), gamenode.RoomServiceName, gamenode.CheckRoomTargetCommand, room.ID)
 	if err != nil {
 		return "", fmt.Errorf("目标节点未就绪: %w", err)
 	}
@@ -228,5 +201,24 @@ func checkRoomAdminTarget(ctx context.Context, self gsr.ServiceContext, room roo
 	if !validOnlineIdentifier(instance) {
 		return "", errGameNodeUnavailable
 	}
+	status, err := readRoomNodeStatus(probe, self, room, target)
+	if err != nil {
+		return "", err
+	}
+	if status["instance_id"] != instance {
+		return "", errRoomTargetChanged
+	}
 	return instance, nil
+}
+
+func readRoomNodeStatus(ctx context.Context, self gsr.ServiceContext, room roomAdminRoom, node string) (map[string]any, error) {
+	value, err := self.Cluster().Call(ctx, cluster.NodeID(node), gamenode.RoomServiceName, gamenode.GetRoomStatusCommand, room.ID)
+	if err != nil {
+		return nil, err
+	}
+	status, _ := value.(map[string]any)
+	if status["game"] != room.Game || status["room_id"] != room.ID || status["game_node"] != node {
+		return nil, fmt.Errorf("目标节点返回的游戏、房间或节点与配置不符: %w", errInvalidOnlineInput)
+	}
+	return status, nil
 }

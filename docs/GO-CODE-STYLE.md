@@ -109,6 +109,7 @@ func (mole *comMole) ProtocolHandlers() map[uint32]any {
 - 契约包名应与现有 Service 名称对应；不同节点有同名 Service 时加节点前缀，例如 `mole` 对应 MoleService，`landlordattack` 对应斗地主 AttackService，避免再引入一套角色名称。
 - 固定单实例和服务池生成固定逻辑名称；池成员共享一份契约，数量和成员 ID 不进入生成文件。动态房间省略 `name=`，只生成命令，调用使用业务返回的实例名称。节点地址从配置取得。
 - 源定义由对应节点维护，`common/rpc/<service>/commands.gen.go` 由工具生成并纳入 Git。所属节点内部优先引用源定义，跨节点调用方引用生成常量；禁止手改生成文件或另抄一份编号。Agent 与游戏接入组件在同包内通过文件和类型组织，直接共享 Agent 命令，不为共享常量增加独立包。工程生成与同步检查命令见 [README](../README.md#开发与验证)。
+- 多个游戏共同实现的房间运维命令在 [common/gamenode](../common/gamenode/room.go) 定义一次，各游戏的 Dispatcher 和调用方直接引用这组常量。
 - 公开/私有标记控制契约生成，不是 GSR 的访问控制。节点组装决定是否对外发布名称；需要限制本地来源的 Handler 继续执行来源检查，不能依赖常量是否导出。
 - 生成检查只保证生成结果与源定义的名称、编号同步，不验证参数顺序、返回类型或完整 Handler 接线。参数、结果、身份及路由由实际入口校验，并以相关业务/通信测试保护；`generate rpc` 或 `check` 通过不能代替真实业务验收。
 
