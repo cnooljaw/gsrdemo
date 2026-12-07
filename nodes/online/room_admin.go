@@ -39,13 +39,12 @@ func (config roomAdminConfig) validate(nodes map[string]string) error {
 	if len(config.Rooms) == 0 {
 		return errors.New("滚服控制台至少需要配置一个房间")
 	}
-	seen := make(map[[2]string]bool, len(config.Rooms))
+	seen := make(map[string]bool, len(config.Rooms))
 	for _, room := range config.Rooms {
-		key := [2]string{room.Game, room.ID}
-		if !validOnlineIdentifier(room.Game) || !validOnlineIdentifier(room.ID) || seen[key] || len(room.Nodes) == 0 {
+		if !validOnlineIdentifier(room.Game) || !validOnlineIdentifier(room.ID) || seen[room.ID] || len(room.Nodes) == 0 {
 			return fmt.Errorf("无效或重复的控制台房间配置: %s/%s", room.Game, room.ID)
 		}
-		seen[key] = true
+		seen[room.ID] = true
 		for index, node := range room.Nodes {
 			if nodes[node] == "" || slices.Contains(room.Nodes[:index], node) {
 				return fmt.Errorf("控制台房间 %s 的节点未配置或重复: %s", room.ID, node)

@@ -6,8 +6,8 @@ redis_url: redis://127.0.0.1:6379/0
 redis_key: gsrdemo:online:game
 default_rooms:
   landlord: "1001"
-  dhmj: "1001"
-  mole: "1001"
+  dhmj: "2001"
+  mole: "3001"
 room_admin:
   address: 127.0.0.1:7890
   rooms:
@@ -15,8 +15,8 @@ room_admin:
       room_id: "1001"
       nodes: [landlord-02, landlord-03]
     - game: dhmj
-      room_id: "1001"
+      room_id: "2001"
       nodes: [dhmj-02, dhmj-03]
     - game: mole
-      room_id: "1001"
+      room_id: "3001"
       nodes: [mole-02, mole-03]

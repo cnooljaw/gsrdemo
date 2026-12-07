@@ -44,6 +44,12 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), newNode, "new", ""); err != nil {
 			return err
 		}
+		if _, err := callOnline(self, switchRoom, "other-game", room, newNode, "new", uint64(0), "test"); !errors.Is(err, errRoomGameMismatch) {
+			return fmt.Errorf("另一游戏可以使用已开房号: %v", err)
+		}
+		if _, err := callOnline(self, getRoom, "other-game", room); !errors.Is(err, errRoomGameMismatch) {
+			return fmt.Errorf("另一游戏可以读取该房间分配: %v", err)
+		}
 		if err := check(self, switchRoom, uint64(2), game, room, newNode, "new", uint64(1), "test"); err != nil {
 			return err
 		}
@@ -68,6 +74,9 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 		}
 		if _, err := callOnline(self, claimRoom, uint64(2), "login-2", "other-game", "", "unavailable"); !errors.Is(err, errRoomUnavailable) {
 			return fmt.Errorf("没有默认房间仍创建了占用: %v", err)
+		}
+		if _, err := callOnline(self, claimRoom, uint64(2), "login-2", "other-game", room, "wrong-room"); !errors.Is(err, errRoomUnavailable) {
+			return fmt.Errorf("另一游戏可以申请该房间的占用: %v", err)
 		}
 		if err := check(self, claimRoom, newClaim, uint64(2), "login-2", game, room, "claim-2"); err != nil {
 			return err
@@ -206,6 +215,9 @@ func TestRoomDrainConfirmationSurvivesRestart(t *testing.T) {
 	}
 	if _, err := service.handleConfirmRoomDrain(nil, game, room, "new", "new-1", revision); !errors.Is(err, errRoomDrainSourceChanged) {
 		t.Fatalf("新节点代替旧节点确认了排空: %v", err)
+	}
+	if _, err := service.handleConfirmRoomDrain(nil, "mole", room, "old", "old-1", revision); !errors.Is(err, errRoomGameMismatch) {
+		t.Fatalf("另一游戏确认了该房间排空: %v", err)
 	}
 	confirmed, err := service.handleConfirmRoomDrain(nil, game, room, "old", "old-1", revision)
 	if err != nil || confirmed <= 0 {

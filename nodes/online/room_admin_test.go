@@ -14,23 +14,42 @@ import (
 	"github.com/cnooljaw/gsrdemo/common/gamenode"
 )
 
-// TestRoomAdminAllowsSameIDAcrossGames 保护配置可注册新的游戏，同号房间按游戏区分。
-func TestRoomAdminAllowsSameIDAcrossGames(t *testing.T) {
-	const room = "1001"
+// TestRoomAdminRequiresUniqueRoomIDs 保护每个房号只出现一次，并允许新游戏通过配置接入。
+func TestRoomAdminRequiresUniqueRoomIDs(t *testing.T) {
 	config := roomAdminConfig{
 		Address: "127.0.0.1:7890",
 		Rooms: []roomAdminRoom{
-			{Game: "landlord", ID: room, Nodes: []string{"landlord-02"}},
-			{Game: "example", ID: room, Nodes: []string{"example-01"}},
+			{Game: "landlord", ID: "1001", Nodes: []string{"landlord-02"}},
+			{Game: "example", ID: "2001", Nodes: []string{"example-01"}},
 		},
 	}
 	nodes := map[string]string{"landlord-02": "127.0.0.1:19009", "example-01": "127.0.0.1:19011"}
 	if err := config.validate(nodes); err != nil {
-		t.Fatalf("新游戏应可通过配置使用同号房间：%v", err)
+		t.Fatalf("新游戏应可通过配置使用独立房号：%v", err)
 	}
-	config.Rooms = append(config.Rooms, config.Rooms[1])
+	config.Rooms[1].ID = config.Rooms[0].ID
 	if err := config.validate(nodes); err == nil {
-		t.Fatal("接受了同一游戏重复的房间")
+		t.Fatal("接受了不同游戏的重复房号")
+	}
+}
+
+// TestDefaultRoomsRespectGameOwnership 保护默认房号与控制台房号使用同一套游戏归属。
+func TestDefaultRoomsRespectGameOwnership(t *testing.T) {
+	config := onlineConfig{
+		RoomAdmin:    roomAdminConfig{Address: "127.0.0.1:7890", Rooms: []roomAdminRoom{{Game: "landlord", ID: "1001", Nodes: []string{"landlord-02"}}}},
+		DefaultRooms: map[string]string{"landlord": "1001", "dhmj": "2001"},
+	}
+	nodes := map[string]string{"landlord-02": "127.0.0.1:19009"}
+	if err := config.validateRooms(nodes); err != nil {
+		t.Fatalf("默认房间可引用本游戏的控制台房号: %v", err)
+	}
+	config.DefaultRooms["dhmj"] = "1001"
+	if err := config.validateRooms(nodes); err == nil {
+		t.Fatal("默认房间接受了另一游戏的房号")
+	}
+	config.RoomAdmin = roomAdminConfig{}
+	if err := config.validateRooms(nodes); err == nil {
+		t.Fatal("没有控制台时仍应拒绝重复的默认房号")
 	}
 }
 

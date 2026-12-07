@@ -24,6 +24,26 @@ type onlineConfig struct {
 	RoomAdmin    roomAdminConfig   `yaml:"room_admin"`
 }
 
+func (config onlineConfig) validateRooms(nodes map[string]string) error {
+	if err := config.RoomAdmin.validate(nodes); err != nil {
+		return err
+	}
+	owners := make(map[string]string, len(config.RoomAdmin.Rooms)+len(config.DefaultRooms))
+	for _, room := range config.RoomAdmin.Rooms {
+		owners[room.ID] = room.Game
+	}
+	for game, room := range config.DefaultRooms {
+		if !validOnlineIdentifier(game) || !validOnlineIdentifier(room) {
+			return fmt.Errorf("无效的默认房间配置: %q → %q", game, room)
+		}
+		if owner := owners[room]; owner != "" && owner != game {
+			return fmt.Errorf("房号 %q 同时属于 %q 和 %q", room, owner, game)
+		}
+		owners[room] = game
+	}
+	return nil
+}
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -45,13 +65,8 @@ func run() (result error) {
 	if err != nil {
 		return err
 	}
-	if err := config.RoomAdmin.validate(node.Nodes); err != nil {
+	if err := config.validateRooms(node.Nodes); err != nil {
 		return err
-	}
-	for game, room := range config.DefaultRooms {
-		if !validOnlineIdentifier(game) || !validOnlineIdentifier(room) {
-			return fmt.Errorf("无效的默认房间配置: %q → %q", game, room)
-		}
 	}
 	if config.RedisURL == "" {
 		config.RedisURL = "redis://127.0.0.1:6379/0"

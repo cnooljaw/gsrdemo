@@ -12,4 +12,4 @@
 
 ## 同房滚服
 
-[mole-02](../../configs/mole-02.yaml) 与 [mole-03](../../configs/mole-03.yaml) 共用示例房间 1001。首次运行时分别用各自配置执行 `-init-accounting`，再去掉该参数启动，例如 `bin/mole -config configs/mole-02.yaml`。启动后在控制台选择「打地鼠 1001」，预检目标节点并确认切换。 [滚服控制台](../online/README.md#滚服控制台)
+[mole-02](../../configs/mole-02.yaml) 与 [mole-03](../../configs/mole-03.yaml) 共用示例房间 3001。首次运行时分别用各自配置执行 `-init-accounting`，再去掉该参数启动，例如 `bin/mole -config configs/mole-02.yaml`。启动后在控制台选择「打地鼠 3001」，预检目标节点并确认切换。 [滚服控制台](../online/README.md#滚服控制台)

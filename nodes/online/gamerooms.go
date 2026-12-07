@@ -12,6 +12,7 @@ import (
 
 var (
 	errRoomUnavailable        = runtime.NewStatusError(runtime.ErrorClassDomain, "online.room_unavailable", "room has no active game node")
+	errRoomGameMismatch       = runtime.NewStatusError(runtime.ErrorClassDomain, "online.room_game_mismatch", "room belongs to another game")
 	errRoomRouteChanged       = runtime.NewStatusError(runtime.ErrorClassDomain, "online.room_route_changed", "room route revision has changed")
 	errRoomTargetChanged      = runtime.NewStatusError(runtime.ErrorClassDomain, "online.room_target_changed", "target game node instance has changed")
 	errRoomDrainSourceChanged = runtime.NewStatusError(runtime.ErrorClassDomain, "online.room_drain_source_changed", "drain confirmation does not match the previous instance")
@@ -19,6 +20,8 @@ var (
 
 // 同时切换接客节点并记录本次操作。预检实例与切换时的租约必须相符。
 var switchRoomNode = redis.NewScript(`
+local owner = redis.call('HGET', KEYS[1], 'game')
+if owner and owner ~= ARGV[7] then return -3 end
 local revision = redis.call('HGET', KEYS[1], 'revision') or '0'
 if revision ~= ARGV[1] then return 0 end
 local instance = redis.call('GET', KEYS[2])
@@ -31,13 +34,16 @@ if previousNode ~= '' then
     previousInstance = redis.call('GET', ARGV[6] .. previousNode) or ''
 end
 redis.call('HINCRBY', KEYS[1], 'revision', 1)
-redis.call('HSET', KEYS[1], 'node', ARGV[2], 'instance', instance,
+redis.call('HSET', KEYS[1], 'game', ARGV[7], 'node', ARGV[2], 'instance', instance,
     'previous_node', previousNode, 'previous_instance', previousInstance,
     'operator', ARGV[4], 'switched_at_ms', ARGV[5], 'drained_at_ms', '0')
 return redis.call('HGET', KEYS[1], 'revision')
 `)
 
 var confirmRoomDrain = redis.NewScript(`
+local owner = redis.call('HGET', KEYS[1], 'game')
+if not owner then return 0 end
+if owner ~= ARGV[5] then return -3 end
 if redis.call('HGET', KEYS[1], 'revision') ~= ARGV[1] then return 0 end
 if redis.call('HGET', KEYS[1], 'previous_node') ~= ARGV[2] or
     redis.call('HGET', KEYS[1], 'previous_instance') ~= ARGV[3] then return -1 end
@@ -48,8 +54,8 @@ redis.call('HSET', KEYS[1], 'drained_at_ms', ARGV[4])
 return ARGV[4]
 `)
 
-func (store gameClaimStore) roomKey(game, room string) string {
-	return store.prefix + ":room:" + strconv.Itoa(len(game)) + ":" + game + ":" + room
+func (store gameClaimStore) roomKey(room string) string {
+	return store.prefix + ":room-id:" + room
 }
 
 func (service *onlineService) handleGetRoomNode(_ gsr.CommandContext, game, room string) (any, error) {
@@ -97,8 +103,8 @@ func (service *onlineService) handleConfirmRoomDrain(_ gsr.CommandContext, game,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), gameStoreTimeout)
 	defer cancel()
-	keys := []string{store.roomKey(game, room), store.prefix + ":lease:" + node}
-	confirmed, err := confirmRoomDrain.Run(ctx, store.client, keys, strconv.FormatUint(revision, 10), node, instance, time.Now().UnixMilli()).Int64()
+	keys := []string{store.roomKey(room), store.prefix + ":lease:" + node}
+	confirmed, err := confirmRoomDrain.Run(ctx, store.client, keys, strconv.FormatUint(revision, 10), node, instance, time.Now().UnixMilli(), game).Int64()
 	if err != nil {
 		return 0, errGameClaimUnavailable
 	}
@@ -109,6 +115,8 @@ func (service *onlineService) handleConfirmRoomDrain(_ gsr.CommandContext, game,
 		return 0, errRoomDrainSourceChanged
 	case -2:
 		return 0, errGameNodeUnavailable
+	case -3:
+		return 0, errRoomGameMismatch
 	default:
 		return confirmed, nil
 	}
@@ -123,12 +131,15 @@ func (store gameClaimStore) loadRoom(game, room string) (map[string]string, uint
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), gameStoreTimeout)
 	defer cancel()
-	fields, err := store.client.HGetAll(ctx, store.roomKey(game, room)).Result()
+	fields, err := store.client.HGetAll(ctx, store.roomKey(room)).Result()
 	if err != nil {
 		return nil, 0, errGameClaimUnavailable
 	}
 	if len(fields) == 0 {
 		return nil, 0, nil
+	}
+	if fields["game"] != game {
+		return nil, 0, errRoomGameMismatch
 	}
 	node := fields["node"]
 	revision, err := strconv.ParseUint(fields["revision"], 10, 64)
@@ -150,9 +161,9 @@ func (service *onlineService) handleSwitchReadyRoomNode(_ gsr.CommandContext, ga
 	ctx, cancel := context.WithTimeout(context.Background(), gameStoreTimeout)
 	defer cancel()
 	leasePrefix := store.prefix + ":lease:"
-	keys := []string{store.roomKey(game, room), leasePrefix + node}
+	keys := []string{store.roomKey(room), leasePrefix + node}
 	revision, err := switchRoomNode.Run(ctx, store.client, keys,
-		strconv.FormatUint(expectedRevision, 10), node, instance, operator, time.Now().UnixMilli(), store.prefix+":node:").Int64()
+		strconv.FormatUint(expectedRevision, 10), node, instance, operator, time.Now().UnixMilli(), store.prefix+":node:", game).Int64()
 	if err != nil {
 		return 0, errGameClaimUnavailable
 	}
@@ -163,6 +174,8 @@ func (service *onlineService) handleSwitchReadyRoomNode(_ gsr.CommandContext, ga
 		return 0, errGameNodeUnavailable
 	case -2:
 		return 0, errRoomTargetChanged
+	case -3:
+		return 0, errRoomGameMismatch
 	default:
 		return uint64(revision), nil
 	}
@@ -181,7 +194,7 @@ func (service *onlineService) handleClaimRoomGame(_ gsr.CommandContext, userID u
 	store := service.claims
 	ctx, cancel := context.WithTimeout(context.Background(), gameStoreTimeout)
 	defer cancel()
-	keys := []string{store.key(userID), store.roomKey(game, room)}
+	keys := []string{store.key(userID), store.roomKey(room)}
 	claim, err := store.claimAt(ctx, keys, game, id, room, errRoomUnavailable)
 	if err != nil {
 		return nil, err

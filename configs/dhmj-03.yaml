@@ -1,7 +1,7 @@
 instance: dhmj-03
 listen: dhmj-03
 nodes_file: nodes.yaml
-room_id: "1001"
+room_id: "2001"
 log_directory: ../logs/dhmj-03
 redis_url: redis://127.0.0.1:6379/0
 redis_key: gsrdemo:dhmj:pending
