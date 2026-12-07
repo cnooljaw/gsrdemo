@@ -34,9 +34,11 @@ func loadLandlordConfig(path string) (landlordConfig, error) {
 	}
 	listen := config.Node.Listen
 	if !validIdentity(listen) || len(listen) > 95 || strings.ContainsAny(listen, "/\\") ||
-		(listen != landlordName && (!strings.HasPrefix(listen, landlordName+"-") || config.RoomID == "")) ||
-		(config.RoomID != "" && !validIdentity(config.RoomID)) {
-		return config, errors.New("斗地主多节点配置需要 landlord-* 监听名和 room_id")
+		(listen != landlordName && !strings.HasPrefix(listen, landlordName+"-")) {
+		return config, errors.New("斗地主 listen 必须为 landlord 或 landlord-*")
+	}
+	if !validIdentity(config.RoomID) {
+		return config, errors.New("斗地主配置需要有效的 room_id")
 	}
 	node, err := model.ResolveNodeConfig(config.Node, path, listen)
 	if err != nil {
@@ -94,11 +96,7 @@ func run() (result error) {
 	options.DialTimeout, options.ReadTimeout, options.WriteTimeout = time.Second, time.Second, time.Second
 	client := redis.NewClient(options)
 	defer func() { result = errors.Join(result, client.Close()) }()
-	key := config.RedisKey
-	if config.RoomID != "" {
-		key += ":" + config.Node.Listen
-	}
-	journal := landlordJournal{client: client, key: key}
+	journal := landlordJournal{client: client, key: config.RedisKey + ":" + config.Node.Listen}
 	process, err := gamenode.Open(config.Node.LogDirectory, config.Node.Listen)
 	if err != nil {
 		return err

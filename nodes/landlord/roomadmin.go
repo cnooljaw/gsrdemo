@@ -28,9 +28,6 @@ type roomAdmin struct {
 var _ gsr.Service = (*roomAdmin)(nil)
 
 func runRoomAdmin(ctx context.Context, cluster gsr.ClusterConfig, config landlordConfig, roomStatus, nodeStatus bool, switchRoom, operator string) error {
-	if config.RoomID == "" {
-		return errors.New("房间操作需要在配置中设置 room_id")
-	}
 	if roomStatus && nodeStatus || switchRoom != "" && (roomStatus || nodeStatus) {
 		return errors.New("room-status、node-status 和 switch-room 只能指定一个")
 	}

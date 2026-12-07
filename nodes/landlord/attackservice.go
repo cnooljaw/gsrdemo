@@ -391,13 +391,11 @@ func (service *attackService) handleReady(self gsr.CommandContext, uid uint64, l
 	next := service.game
 	dealt := next.markReady(seat)
 	if dealt {
-		if service.roomID != "" {
-			ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-			_, err := self.CallName(ctx, landlordName, checkRoundStartCommand, string(next.tableID))
-			cancel()
-			if err != nil {
-				return false, err
-			}
+		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+		_, err := self.CallName(ctx, landlordName, checkRoundStartCommand, string(next.tableID))
+		cancel()
+		if err != nil {
+			return false, err
 		}
 		deck, err := shuffledDeck()
 		if err != nil {

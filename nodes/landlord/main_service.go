@@ -43,9 +43,8 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 	if err != nil {
 		return err
 	}
-	directory := newLandlordService(service.journal, service.settlementNode)
-	directory.leaseOwner, directory.leaseDeadline, directory.instance = self.Self(), deadline, service.process.Instance()
-	directory.room.Node, directory.room.ID = service.node, service.roomID
+	directory := newLandlordService(service.journal, service.node, service.settlementNode, service.roomID, service.process.Instance())
+	directory.leaseOwner, directory.leaseDeadline = self.Self(), deadline
 	id, err := self.CreateService(ctx, directory)
 	if err != nil {
 		return err
@@ -70,10 +69,8 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 	if _, err := fmt.Printf("%s 就绪：Cluster=%s（随机房，3 人一桌）\n", service.node, self.Node().ClusterListenAddress()); err != nil {
 		return err
 	}
-	if service.roomID != "" {
-		if _, err := self.After(roomRoutePollPeriod, observeRoomRouteCommand); err != nil {
-			return err
-		}
+	if _, err := self.After(roomRoutePollPeriod, observeRoomRouteCommand); err != nil {
+		return err
 	}
 	return service.scheduleRenewal(self)
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/logging"
 	"github.com/cnooljaw/gsr/runtime"
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
 	"github.com/cnooljaw/gsrdemo/common/rpc/accessagent"
 	landlordrpc "github.com/cnooljaw/gsrdemo/common/rpc/landlord"
 	"github.com/cnooljaw/gsrdemo/common/rpc/landlordattack"
@@ -19,6 +20,14 @@ import (
 	"github.com/cnooljaw/gsrdemo/common/rpc/settlementread"
 	gametable "github.com/cnooljaw/gsrdemo/common/table"
 )
+
+const landlordTestRoom, landlordTestInstance = "1001", "fixture"
+
+func newLandlordTestDirectory(settlementNode cluster.NodeID) *landlordService {
+	directory := newLandlordService(landlordJournal{}, landlordName, settlementNode, landlordTestRoom, landlordTestInstance)
+	directory.room.Mode = gamenode.Serving
+	return directory
+}
 
 type landlordTestMain struct {
 	node     string
@@ -77,6 +86,9 @@ type landlordTestDirectory struct {
 	bind func(map[string]runtime.ServiceID)
 }
 
+// 预建牌桌夹具直接从已接客的目录开始；真实启动由进程验收覆盖。
+func (*landlordTestDirectory) OnStart(context.Context, gsr.ServiceContext) error { return nil }
+
 type landlordTableSeed struct {
 	id      gametable.ID
 	members [3]gametable.Member
@@ -112,7 +124,10 @@ func (seed landlordTableSeed) register(directory *landlordService, id runtime.Se
 }
 
 func directoryForLandlordClusterTables(tables ...*attackService) *landlordTestDirectory {
-	directory := newLandlordService(landlordJournal{}, "settlement")
+	directory := newLandlordTestDirectory("settlement")
+	for _, service := range tables {
+		service.roomID, service.instance = landlordTestRoom, landlordTestInstance
+	}
 	seeds := landlordTableSeeds(tables...)
 	return &landlordTestDirectory{Service: directory, bind: func(ids map[string]runtime.ServiceID) {
 		for _, seed := range seeds {
@@ -248,7 +263,7 @@ func joinLandlordTest(t *testing.T, routes map[cluster.NodeID]string, uid uint64
 	if err != nil {
 		t.Fatal(err)
 	}
-	claim := landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, login, "landlord", "1001", candidate).(map[string]any)
+	claim := landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, login, landlordName, landlordTestRoom, candidate).(map[string]any)
 	resume := claim["claim_id"] != candidate
 	command, args := runtime.CommandID(landlordrpc.ResolveCommand), []any{uid, login}
 	if resume {
@@ -300,17 +315,22 @@ func TestReadyFailureKeepsTableAndRetryDealsOnce(t *testing.T) {
 	serviceName := string(tableServiceName(table.game.tableID))
 	probe := &landlordReadyProbe{attackService: table}
 	routes := map[cluster.NodeID]string{}
+	startLandlordTestNode(t, routes, "online", map[string]gsr.Service{
+		onlinerpc.ServiceName: &claimTestOnline{roomError: runtime.ErrCallTimeout},
+	})
 	startLandlordTestNode(t, routes, "settlement", map[string]gsr.Service{settlementread.ServiceName: &landlordTestBackend{}})
 	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: directoryForLandlordClusterTables(table), serviceName: probe})
 	before := landlordTestValue(t, routes, "landlord", serviceName, landlordattack.TableSnapshotCommand, uint64(3), "login").(map[string]any)
-	if _, err := landlordTestRPC(t, routes, "landlord", serviceName, landlordattack.TableReadyCommand, uint64(3), "login"); !errors.Is(err, runtime.ErrMailboxFull) {
-		t.Fatalf("未注入封桌消息满邮箱错误: %v", err)
-	}
-	after := landlordTestValue(t, routes, "landlord", serviceName, landlordattack.TableSnapshotCommand, uint64(3), "login").(map[string]any)
 	delete(before, "server_ms")
-	delete(after, "server_ms")
-	if !reflect.DeepEqual(before, after) {
-		t.Fatal("失败的 Ready 改变了准备、轮次或手牌")
+	for _, want := range []error{runtime.ErrCallTimeout, runtime.ErrMailboxFull} {
+		if _, err := landlordTestRPC(t, routes, "landlord", serviceName, landlordattack.TableReadyCommand, uint64(3), "login"); !errors.Is(err, want) {
+			t.Fatalf("第三人准备应返回 %v，实际为 %v", want, err)
+		}
+		after := landlordTestValue(t, routes, "landlord", serviceName, landlordattack.TableSnapshotCommand, uint64(3), "login").(map[string]any)
+		delete(after, "server_ms")
+		if !reflect.DeepEqual(before, after) {
+			t.Fatal("失败的 Ready 改变了准备、轮次或手牌")
+		}
 	}
 	if landlordTestValue(t, routes, "landlord", serviceName, landlordattack.TableReadyCommand, uint64(3), "login") != true {
 		t.Fatal("准备未确认")
@@ -764,7 +784,7 @@ func TestAttackRejoinAndPulse(t *testing.T) {
 		reads[name] = &landlordTestBackend{}
 	}
 	startLandlordTestNode(t, routes, "settlement-02", reads)
-	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: newLandlordService(landlordJournal{}, "settlement-02")})
+	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: newLandlordTestDirectory("settlement-02")})
 	var first map[string]any
 	tableID, serviceName := "", ""
 	for uid := uint64(1); uid <= 3; uid++ {

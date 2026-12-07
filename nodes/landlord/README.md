@@ -10,6 +10,8 @@
 
 ## 同房滚服
 
+启动配置必须包含 `room_id`。默认实例使用 [landlord-01.yaml](../../configs/landlord-01.yaml) 中的房间 1001。
+
 先启动 login、online、settlement、access 并构建斗地主二进制。在独立终端启动房间 1001 的 `landlord-02`。首次开房传修订号 0，已有房间先用 `-room-status` 获取当前修订号。
 
 ```sh

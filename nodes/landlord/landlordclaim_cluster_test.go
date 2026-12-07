@@ -17,9 +17,20 @@ type claimTestOnline struct {
 	landlordTestBackend
 	claims      map[uint64]string
 	failRelease bool
+	roomError   error
 }
 
 func (backend *claimTestOnline) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
+	if cmd == onlinerpc.GetRoomNodeCommand {
+		if err := backend.roomError; err != nil {
+			backend.roomError = nil
+			return nil, err
+		}
+		if args[0] != landlordName || args[1] != landlordTestRoom {
+			return nil, nil
+		}
+		return map[string]any{"game_node": landlordName, "revision": uint64(1)}, nil
+	}
 	uid := args[0].(uint64)
 	switch cmd {
 	case onlinerpc.GetGameCommand, onlinerpc.ClaimRoomGameCommand:
@@ -30,7 +41,8 @@ func (backend *claimTestOnline) Handle(self gsr.CommandContext, cmd runtime.Comm
 			backend.claims[uid] = args[4].(string)
 		}
 		if id := backend.claims[uid]; id != "" {
-			return map[string]any{"game": "landlord", "game_node": "landlord", "claim_id": id, "room_id": "1001", "instance_id": "fixture"}, nil
+			return map[string]any{"game": landlordName, "game_node": landlordName, "claim_id": id,
+				"room_id": landlordTestRoom, "instance_id": landlordTestInstance}, nil
 		}
 		return nil, nil
 	case onlinerpc.ReleaseGameCommand:
@@ -104,7 +116,7 @@ func TestLandlordJoinRequiresAccountClaim(t *testing.T) {
 	const removedJoinCommand runtime.CommandID = 1
 	routes := map[cluster.NodeID]string{}
 	startClaimTestOnline(t, routes, nil)
-	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: newLandlordService(landlordJournal{}, "settlement")})
+	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: newLandlordTestDirectory("settlement")})
 	route := landlordTestValue(t, routes, "landlord", landlordrpc.ServiceName, landlordrpc.ResolveCommand, uid, "login").(map[string]any)
 	name := route["service_name"].(string)
 	args := []any{uid, "login", "access-01", "agent", route["membership"]}
@@ -179,7 +191,7 @@ func TestLandlordResumeDoesNotCreateSeat(t *testing.T) {
 	uid := uint64(1)
 	routes := map[cluster.NodeID]string{}
 	startClaimTestOnline(t, routes, map[uint64]string{uid: "lost-table"})
-	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: newLandlordService(landlordJournal{}, "settlement")})
+	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: newLandlordTestDirectory("settlement")})
 	if _, err := landlordTestRPC(t, routes, "landlord", landlordrpc.ServiceName, landlordrpc.ResumeCommand, uid, "login", "lost-table"); !errors.Is(err, errLandlordOriginalTableGone) {
 		t.Fatalf("找不到原桌仍然恢复：%v", err)
 	}

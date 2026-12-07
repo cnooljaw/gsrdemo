@@ -69,7 +69,7 @@ func (probe *reservationTableProbe) Handle(self gsr.CommandContext, cmd runtime.
 func startReservationTable(t *testing.T, users int, login string, delay time.Duration) (map[cluster.NodeID]string, string, map[uint64]string, <-chan struct{}) {
 	t.Helper()
 	const room = "reservation-table"
-	directory := newLandlordService(landlordJournal{}, "settlement")
+	directory := newLandlordTestDirectory("settlement")
 	probe := &reservationDirectoryProbe{landlordService: directory}
 	memberships := make(map[uint64]string)
 	claims := make(map[uint64]string)
@@ -90,6 +90,7 @@ func startReservationTable(t *testing.T, users int, login string, delay time.Dur
 	}}
 	joined := make(chan struct{})
 	table := &reservationTableProbe{attackService: newAttackService(room, landlordJournal{}, nil, "settlement"), joinDelay: delay, joined: joined}
+	table.roomID, table.instance = landlordTestRoom, landlordTestInstance
 	routes := make(map[cluster.NodeID]string)
 	startClaimTestOnline(t, routes, claims)
 	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: fixture, room: table})

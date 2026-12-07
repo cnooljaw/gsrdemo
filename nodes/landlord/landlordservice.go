@@ -65,12 +65,13 @@ type landlordService struct {
 
 var _ gsr.Service = (*landlordService)(nil)
 
-func newLandlordService(journal landlordJournal, settlementNode cluster.NodeID) *landlordService {
+func newLandlordService(journal landlordJournal, node, settlementNode cluster.NodeID, roomID, instance string) *landlordService {
 	service := &landlordService{
 		tables:         gametable.NewDirectory[runtime.ServiceID](3),
 		journal:        journal,
 		settlementNode: settlementNode,
-		room:           gamenode.Room{Game: landlordName, Node: landlordName, Mode: gamenode.Standby},
+		instance:       instance,
+		room:           gamenode.Room{Game: landlordName, ID: roomID, Node: node, Mode: gamenode.Standby},
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		resolveCommand:               service.handleResolve,
@@ -188,9 +189,7 @@ func (service *landlordService) handleResolve(self gsr.CommandContext, uid uint6
 			return nil, err
 		}
 		service.tables.Add(tableID, tableService)
-		if service.room.ID != "" {
-			service.liveTables.Track(tableID, tableService)
-		}
+		service.liveTables.Track(tableID, tableService)
 	}
 	return service.reserve(tableID, uid, login)
 }
@@ -236,7 +235,7 @@ func checkLandlordClaim(self gsr.ServiceContext, uid uint64, login, claimID stri
 	}
 	claim, _ := value.(map[string]any)
 	if claim["game"] != landlordName || claim["game_node"] != string(node) || claim["claim_id"] != claimID ||
-		(instance != "" && claim["instance_id"] != instance) || (roomID != "" && claim["room_id"] != roomID) {
+		claim["instance_id"] != instance || claim["room_id"] != roomID {
 		return errLandlordClaimMismatch
 	}
 	return nil

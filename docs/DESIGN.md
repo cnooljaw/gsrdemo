@@ -279,7 +279,7 @@ prepareOperation：固定本局 OperationID 与三人金额
 
 ### 6.4 同房间滚服
 
-房号唯一标识房间，NodeID 寻址进程，TableID 标识该节点内的牌桌。正常由一个节点接客。滚服期间同房两个不同 NodeID 可同时运行，各自续约。房间模式的 Redis 待结算 key 在配置值后追加 `:NodeID`，同一 NodeID 重启时补交自己的原请求。
+房号唯一标识房间，NodeID 寻址进程，TableID 标识该节点内的牌桌。正常由一个节点接客。滚服期间同房两个不同 NodeID 可同时运行，各自续约。Redis 待结算记录按 `redis_key:NodeID` 隔离，同一 NodeID 重启时补交自己的原请求。
 
 斗地主、定海麻将和地鼠共用 [gamenode.Room](../common/gamenode/room.go) 观察房间分配，并使用 `ConfirmRoomDrain` 向 Online 确认旧实例排空。本地目录或 Entry 持有房间状态，游戏节点根据自己的牌桌、占用和待结算记录判断何时可以确认。
 
