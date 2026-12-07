@@ -279,8 +279,8 @@ func componentRequest(t *testing.T, game gameComponent, id demopb.MsgId) (*commo
 }
 
 func fixtureClaimCall(_ gsr.ServiceContext, node cluster.NodeID, name cluster.ServiceName, command runtime.CommandID, args ...any) (any, error) {
-	if node == "online" && name == onlinerpc.ServiceName && command == onlinerpc.ClaimGameCommand && len(args) == 5 {
-		return map[string]any{"game": args[2], "game_node": args[3], "claim_id": args[4]}, nil
+	if node == "online" && name == onlinerpc.ServiceName && command == onlinerpc.ClaimRoomGameCommand && len(args) == 5 {
+		return map[string]any{"game": args[2], "game_node": args[2], "room_id": "fixture-room", "claim_id": args[4]}, nil
 	}
 	return nil, runtime.ErrUnknownCommand
 }

@@ -23,8 +23,9 @@ func TestAccessMoleRollingRoomLiveMySQL(t *testing.T) {
 func verifyMoleRollingRoom(t *testing.T, ctx context.Context, gates []string, players []accessDemoPlayer, db *sql.DB,
 	operationIDs *[]string, processes map[string]accessNodeProcess, redisAddress, roomAdminAddress string) {
 	t.Helper()
-	const room, oldNode, newNode = "1001", "mole-old", "mole-new"
-	const roomPath = "/api/rooms/mole/" + room
+	const oldNode, newNode = "mole-old", "mole-new"
+	room := testRoomIDs["mole"]
+	roomPath := "/api/rooms/mole/" + room
 	old := processes[oldNode]
 	readStatus := func() accessRoomAdminReport {
 		t.Helper()
@@ -38,21 +39,8 @@ func verifyMoleRollingRoom(t *testing.T, ctx context.Context, gates []string, pl
 	}
 	switchRoom := func(currentNode, node string, revision uint64) {
 		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			value, err := tryAccessProcessRPC(t, cluster.NodeID(node), processes[node].address, gamenode.RoomServiceName, gamenode.CheckRoomTargetCommand, room)
-			if err == nil {
-				if instance, _ := value.(string); instance == "" {
-					t.Fatalf("地鼠公共运维入口未返回目标实例：%v", value)
-				}
-				switchAccessRoomOnConsole(t, ctx, roomAdminAddress, roomPath, currentNode, node, revision)
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("地鼠目标未通过预检：%s %v", node, err)
-			}
-			time.Sleep(25 * time.Millisecond)
-		}
+		accessReadyRoomInstance(t, cluster.NodeID(node), processes[node].address, room)
+		switchAccessRoomOnConsole(t, ctx, roomAdminAddress, roomPath, currentNode, node, revision)
 	}
 	login := func(index, gate int) (*accessClient, *demopb.LoginResponse) {
 		t.Helper()

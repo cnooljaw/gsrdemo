@@ -242,10 +242,10 @@ func verifyLandlordRecovery(t *testing.T, ctx context.Context, gates []string, p
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
 			if operationID == "" && scenario.allOffline &&
-				string(accessProcessRedis(t, ctx, redisAddress, "HLEN", accessRedisKey)) == "1" {
-				operationID = string(accessProcessRedis(t, ctx, redisAddress, "HKEYS", accessRedisKey))
+				string(accessProcessRedis(t, ctx, redisAddress, "HLEN", accessRedisKey+":landlord")) == "1" {
+				operationID = string(accessProcessRedis(t, ctx, redisAddress, "HKEYS", accessRedisKey+":landlord"))
 			}
-			data := accessProcessRedis(t, ctx, redisAddress, "HGET", accessRedisKey, operationID)
+			data := accessProcessRedis(t, ctx, redisAddress, "HGET", accessRedisKey+":landlord", operationID)
 			if len(data) > 0 {
 				if err := json.Unmarshal(data, &saved); err != nil {
 					t.Fatal(err)
@@ -327,7 +327,7 @@ func verifyLandlordRecovery(t *testing.T, ctx context.Context, gates []string, p
 		// 受控验收集中查 SQL，客户端不通过公开协议逐人查账。
 		accessWaitCommitted(t, ctx, db, operationID)
 		deadline = time.Now().Add(5 * time.Second)
-		for len(accessProcessRedis(t, ctx, redisAddress, "HGET", accessRedisKey, operationID)) > 0 {
+		for len(accessProcessRedis(t, ctx, redisAddress, "HGET", accessRedisKey+":landlord", operationID)) > 0 {
 			if time.Now().After(deadline) {
 				t.Fatal("confirmed landlord pending was not cleared")
 			}

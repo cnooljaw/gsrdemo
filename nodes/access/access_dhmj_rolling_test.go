@@ -22,8 +22,9 @@ func TestAccessDhmjRollingRoomLiveMySQL(t *testing.T) {
 func verifyDhmjRollingRoom(t *testing.T, ctx context.Context, gates []string, players []accessDemoPlayer, db *sql.DB,
 	operationIDs *[]string, processes map[string]accessNodeProcess, redisAddress, roomAdminAddress string) {
 	t.Helper()
-	const room, oldNode, newNode = "1001", "dhmj-old", "dhmj-new"
-	const roomPath = "/api/rooms/dhmj/" + room
+	const oldNode, newNode = "dhmj-old", "dhmj-new"
+	room := testRoomIDs["dhmj"]
+	roomPath := "/api/rooms/dhmj/" + room
 	old, settlement := processes[oldNode], processes["settlement"]
 	readStatus := func() accessRoomAdminReport {
 		t.Helper()

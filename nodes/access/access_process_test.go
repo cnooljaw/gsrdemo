@@ -18,13 +18,36 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cnooljaw/gsr/cluster"
 	"github.com/cnooljaw/gsr/mysqlclient"
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
 	"github.com/cnooljaw/gsrdemo/common/model"
+	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 	"github.com/go-sql-driver/mysql"
 )
 
 const accessRedisKey = "gsrdemo:test:access"
 const accessGameClaimKey = "gsrdemo:test:online:game"
+
+var testRoomIDs = map[string]string{"landlord": "1001", "dhmj": "2001", "mole": "3001"}
+
+func accessReadyRoomInstance(t *testing.T, node cluster.NodeID, address, room string) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		value, err := tryAccessProcessRPC(t, node, address, gamenode.RoomServiceName, gamenode.CheckRoomTargetCommand, room)
+		if err == nil {
+			if instance, _ := value.(string); instance != "" {
+				return instance
+			}
+			t.Fatalf("房间预检未返回目标实例: %s %v", node, value)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("目标节点未通过预检: %s %v", node, err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
 
 // accessNodeProcess 仅保存本用例的进程及启动参数；回收仍由 startAccessProcess 统一负责。
 type accessNodeProcess struct {
@@ -326,23 +349,18 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 		}
 		if node == "online" {
 			body += "redis_url: redis://" + redisAddress + "/0\nredis_key: " + accessGameClaimKey + "\n"
+			body += fmt.Sprintf("default_rooms:\n  landlord: %q\n  dhmj: %q\n  mole: %q\n", testRoomIDs["landlord"], testRoomIDs["dhmj"], testRoomIDs["mole"])
 			if roomAdminAddress != "" {
-				body += fmt.Sprintf("room_admin:\n  address: %s\n  rooms:\n    - game: %s\n      room_id: '1001'\n      nodes: [%s-old, %s-new]\n",
-					roomAdminAddress, game, game, game)
+				body += fmt.Sprintf("room_admin:\n  address: %s\n  rooms:\n    - game: %s\n      room_id: %q\n      nodes: [%s-old, %s-new]\n",
+					roomAdminAddress, game, testRoomIDs[game], game, game)
 			}
 		}
 		if node == "settlement" {
 			body += "mysql_dsn: " + strconv.Quote(settlementDSN) + "\n"
 		}
-		if role == "mole" || role == "landlord" || role == "dhmj" {
-			key := accessRedisKey
-			if node != game && !rolling {
-				key += ":" + node
-			}
-			body += "redis_url: redis://" + redisAddress + "/0\nredis_key: " + key + "\n"
-		}
-		if rolling && role == game {
-			body += "room_id: \"1001\"\n"
+		room := testRoomIDs[role]
+		if room != "" {
+			body += fmt.Sprintf("redis_url: redis://%s/0\nredis_key: %s\nroom_id: %q\n", redisAddress, accessRedisKey, room)
 		}
 		if role == "access" {
 			body += fmt.Sprintf("gate:\n  address: %s\n  max_connections: 8\n  max_frame_bytes: 4096\n  max_outbound_queue_bytes: 65536\n", gate)
@@ -375,6 +393,12 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 		}
 		process := startAccessProcess(t, binary, []string{"-config", path}, address)
 		processes[node] = accessNodeProcess{process: process, binary: binary, config: path, address: address}
+		if room != "" && !rolling {
+			instance := accessReadyRoomInstance(t, cluster.NodeID(node), address, room)
+			if revision := accessOnlineRPC(t, routes["online"], onlinerpc.SwitchReadyRoomNodeCommand, role, room, node, instance, uint64(0), "test"); revision != uint64(1) {
+				t.Fatalf("默认房首次开房返回错误修订号: %v", revision)
+			}
+		}
 	}
 	if rollingLandlord {
 		verifyLandlordRollingRoom(t, ctx, gateAddresses, players, settlementDB, &operationIDs, processes, redisAddress, roomAdminAddress)
@@ -543,6 +567,6 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 			processes["settlement"], processes["mole"], redisAddress)
 		verifyAccessSettlementRejection(t, ctx, gateAddresses[1], &players[2], &players[1], settlementDB,
 			&operationIDs, routes["settlement"], redisAddress)
-		verifyAccessOnlineUnavailable(t, ctx, processes["online"], gateAddresses[1], players[:2], settlementDB, &operationIDs)
+		verifyAccessOnlineUnavailable(t, ctx, processes["online"], gateAddresses[1], redisAddress, players[:2], settlementDB, &operationIDs)
 	}
 }

@@ -192,7 +192,7 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 		pollInterval = 250 * time.Millisecond
 	}
 	for originalID == "" {
-		originalID = string(accessProcessRedis(t, ctx, redisAddress, "HKEYS", accessRedisKey))
+		originalID = string(accessProcessRedis(t, ctx, redisAddress, "HKEYS", accessRedisKey+":dhmj"))
 		if originalID != "" {
 			break
 		}
@@ -201,11 +201,11 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 		}
 		time.Sleep(pollInterval)
 	}
-	if count := accessProcessRedis(t, ctx, redisAddress, "HLEN", accessRedisKey); string(count) != "1" {
+	if count := accessProcessRedis(t, ctx, redisAddress, "HLEN", accessRedisKey+":dhmj"); string(count) != "1" {
 		t.Fatalf("预期只有一笔麻将待结算，实际 %s", count)
 	}
 	*ids = append(*ids, originalID)
-	saved := accessProcessRedis(t, ctx, redisAddress, "HGET", accessRedisKey, originalID)
+	saved := accessProcessRedis(t, ctx, redisAddress, "HGET", accessRedisKey+":dhmj", originalID)
 	var operations int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM settlement_operations WHERE operation_id=?", originalID).Scan(&operations); err != nil || operations != 0 {
 		t.Fatalf("结算服离线时已有账务记录：%d %v", operations, err)
@@ -224,7 +224,7 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 			t.Fatalf("重登没有恢复原局待结算：%v", restored)
 		}
 	}
-	if again := accessProcessRedis(t, ctx, redisAddress, "HGET", accessRedisKey, originalID); !bytes.Equal(saved, again) || len(saved) == 0 {
+	if again := accessProcessRedis(t, ctx, redisAddress, "HGET", accessRedisKey+":dhmj", originalID); !bytes.Equal(saved, again) || len(saved) == 0 {
 		t.Fatal("恢复前的原结算请求丢失或变化")
 	}
 
@@ -246,14 +246,14 @@ func verifyDhmjSettlementOutage(t *testing.T, ctx context.Context, gate string, 
 			}
 			_ = current.Close()
 		}
-		if again := accessProcessRedis(t, ctx, redisAddress, "HGET", accessRedisKey, originalID); !bytes.Equal(saved, again) {
+		if again := accessProcessRedis(t, ctx, redisAddress, "HGET", accessRedisKey+":dhmj", originalID); !bytes.Equal(saved, again) {
 			t.Fatal("同名重启改变了原结算请求")
 		}
 	}
 	startAccessProcess(t, settlement.binary, []string{"-config", settlement.config}, settlement.address)
 	accessWaitCommitted(t, ctx, db, originalID)
 	deadline = time.Now().Add(5 * time.Second)
-	for string(accessProcessRedis(t, ctx, redisAddress, "HLEN", accessRedisKey)) != "0" {
+	for string(accessProcessRedis(t, ctx, redisAddress, "HLEN", accessRedisKey+":dhmj")) != "0" {
 		if time.Now().After(deadline) {
 			t.Fatal("确认入账后 Redis 待记录未清理")
 		}

@@ -132,12 +132,16 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 				return service.claim, nil
 			}
 			return nil, nil
-		case onlinerpc.ClaimGameCommand:
+		case onlinerpc.ClaimRoomGameCommand:
 			if len(args) != 5 || args[0] != uint64(7) || service.current == nil || args[1] != service.current["login_id"] {
 				return nil, runtime.ErrInvalidCommandArguments
 			}
 			if service.claim == nil {
-				service.claim = map[string]any{"game": args[2], "game_node": args[3], "claim_id": args[4]}
+				room, _ := args[3].(string)
+				if room == "" {
+					room = testRoomIDs[args[2].(string)]
+				}
+				service.claim = map[string]any{"game": args[2], "game_node": args[2], "room_id": room, "claim_id": args[4]}
 			}
 			if args[2] == "mole" && args[4] != "original-claim" {
 				switch service.scenario {

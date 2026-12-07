@@ -13,10 +13,10 @@ room_admin:
   rooms:
     - game: landlord
       room_id: "1001"
-      nodes: [landlord-02, landlord-03]
+      nodes: [landlord, landlord-02, landlord-03]
     - game: dhmj
       room_id: "2001"
-      nodes: [dhmj-02, dhmj-03]
+      nodes: [dhmj, dhmj-02, dhmj-03]
     - game: mole
       room_id: "3001"
-      nodes: [mole-02, mole-03]
+      nodes: [mole, mole-02, mole-03]

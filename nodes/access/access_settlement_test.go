@@ -267,7 +267,7 @@ func waitAccessMoleCheckpoint(t *testing.T, ctx context.Context, address string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := accessRedisKey
+	key := accessRedisKey + ":mole"
 	deadline := time.Now().Add(5 * time.Second)
 	var state accessMoleCheckpoint
 	for time.Now().Before(deadline) {

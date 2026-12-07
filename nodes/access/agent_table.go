@@ -27,20 +27,12 @@ type gameEntry struct {
 	resumeOnly bool
 }
 
-func supportsRoomAdmission(game string) bool {
-	return game == "landlord" || game == dhmjGame || game == moleGame
-}
-
 func (agent *agent) onEnterTable(self gsr.CommandContext, reply protocol.Context, request *demopb.EnterTableRequest) error {
 	game, err := agent.gameForEntry(request.Game)
 	if err != nil {
 		return err
 	}
-	roomID := request.GetRoomId()
-	if roomID != "" && !supportsRoomAdmission(game.Name()) {
-		return errTableGameUnavailable
-	}
-	entry, err := agent.claimEntry(self, game.Name(), roomID, request.GetResumeOnly())
+	entry, err := agent.claimEntry(self, game.Name(), request.GetRoomId(), request.GetResumeOnly())
 	if err != nil {
 		return replyEnterFailure(reply, game, err)
 	}
@@ -106,14 +98,10 @@ func (agent *agent) claimEntry(self gsr.ServiceContext, game, roomID string, res
 		if err != nil {
 			return gameEntry{}, err
 		}
-		command, target := runtime.CommandID(onlinerpc.ClaimGameCommand), game
-		if roomID != "" {
-			command, target = onlinerpc.ClaimRoomGameCommand, roomID
-		}
-		value, err = agent.call(self, "online", onlinerpc.ServiceName, command, uid, login, game, target, candidate)
+		value, err = agent.call(self, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, login, game, roomID, candidate)
 		// 请求还未发给游戏，候选占用可能已写入。按候选 ID 尝试释放一次。
 		if enterOutcomeUnknown(err) || errors.Is(err, runtime.ErrServicePanicked) || entryStatusIs(err, "online.game_claim_unavailable") {
-			agent.releaseEntryCandidate(self, game, roomID, candidate)
+			agent.releaseEntryCandidate(self, game, candidate)
 		}
 	}
 	if err != nil {
@@ -124,11 +112,10 @@ func (agent *agent) claimEntry(self gsr.ServiceContext, game, roomID string, res
 	node, _ := claim["game_node"].(string)
 	id, _ := claim["claim_id"].(string)
 	room, _ := claim["room_id"].(string)
-	roomRouted := room != "" && supportsRoomAdmission(name)
-	if name == "" || node == "" || id == "" || (!roomRouted && node != name) ||
-		(id == candidate && (name != game || room != roomID)) {
+	if name == "" || node == "" || id == "" ||
+		(id == candidate && (name != game || room == "" || (roomID != "" && room != roomID))) {
 		if candidate != "" {
-			agent.releaseEntryCandidate(self, game, roomID, candidate)
+			agent.releaseEntryCandidate(self, game, candidate)
 		}
 		return gameEntry{}, errInvalidBackendReply
 	}
@@ -138,11 +125,7 @@ func (agent *agent) claimEntry(self gsr.ServiceContext, game, roomID string, res
 	return gameEntry{claimID: id, node: cluster.NodeID(node), roomID: room, resumeOnly: id != candidate}, nil
 }
 
-func (agent *agent) releaseEntryCandidate(self gsr.ServiceContext, game, roomID, candidate string) {
-	if roomID == "" {
-		agent.releaseEntryClaim(self, game, game, candidate)
-		return
-	}
+func (agent *agent) releaseEntryCandidate(self gsr.ServiceContext, game, candidate string) {
 	// 房间由 Online 选择节点。申请回执丢失时，先确认实际节点和原候选身份。
 	value, err := agent.call(self, "online", onlinerpc.ServiceName, onlinerpc.GetGameCommand, agent.session.userID, agent.session.loginID)
 	if err != nil {
@@ -151,7 +134,7 @@ func (agent *agent) releaseEntryCandidate(self gsr.ServiceContext, game, roomID,
 	}
 	claim, _ := value.(map[string]any)
 	node, _ := claim["game_node"].(string)
-	if claim["game"] == game && claim["room_id"] == roomID && claim["claim_id"] == candidate && node != "" {
+	if claim["game"] == game && claim["claim_id"] == candidate && node != "" {
 		agent.releaseEntryClaim(self, game, node, candidate)
 	}
 }

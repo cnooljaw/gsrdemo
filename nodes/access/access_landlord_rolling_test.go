@@ -84,12 +84,12 @@ func switchAccessRoomOnConsole(t *testing.T, ctx context.Context, address, path,
 func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string, players []accessDemoPlayer, db *sql.DB,
 	operationIDs *[]string, processes map[string]accessNodeProcess, redisAddress, roomAdminAddress string) {
 	t.Helper()
-	const room = "1001"
+	room := testRoomIDs["landlord"]
 	old, next, settlement := processes["landlord-old"], processes["landlord-new"], processes["settlement"]
 	switchRoom := func(node accessNodeProcess, revision, want string) {
 		t.Helper()
 		out, err := exec.CommandContext(ctx, node.binary, "-config", node.config, "-switch-room", revision, "-operator", "rolling-test").CombinedOutput()
-		if err != nil || !strings.Contains(string(out), "room_id=1001 "+want) {
+		if err != nil || !strings.Contains(string(out), "room_id="+room+" "+want) {
 			t.Fatalf("房间切换失败: %v %s", err, out)
 		}
 	}
@@ -160,7 +160,7 @@ func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string
 	if page := accessRoomAdminRequest(t, ctx, roomAdminAddress, "/", nil); !strings.Contains(string(page), "节点进度") || !strings.Contains(string(page), "确认切换") {
 		t.Fatal("控制台页面缺少切换和进度入口")
 	}
-	const roomPath = "/api/rooms/landlord/1001"
+	roomPath := "/api/rooms/landlord/" + room
 	switchAccessRoomOnConsole(t, ctx, roomAdminAddress, roomPath, "landlord-old", "landlord-new", 1)
 	oldInstance, newInstance := readStatus(old).Instance, readStatus(next).Instance
 	record, _ := accessOnlineRPC(t, processes["online"].address, onlinerpc.GetRoomRolloutCommand, "landlord", room).(map[string]any)
@@ -169,7 +169,7 @@ func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string
 	}
 	waitStatus(old, "draining", 1, 0)
 	out, err := exec.CommandContext(ctx, next.binary, "-config", next.config, "-room-status").CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "room_id=1001 game_node=landlord-new revision=2") {
+	if err != nil || !strings.Contains(string(out), "room_id="+room+" game_node=landlord-new revision=2") {
 		t.Fatalf("切换后读取房间失败: %v %s", err, out)
 	}
 	newTable := enter(login(4, gates[1]), false)

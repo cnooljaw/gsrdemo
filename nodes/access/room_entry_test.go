@@ -64,7 +64,7 @@ func verifyRoomEntryRouting(t *testing.T, fixture roomEntryFixture) {
 						t.Fatalf("申请房间参数: %v", args)
 					}
 					if claims[uid] == nil {
-						claims[uid] = map[string]any{"game": fixture.game, "game_node": admission, "room_id": args[3], "claim_id": args[4]}
+						claims[uid] = map[string]any{"game": fixture.game, "game_node": admission, "room_id": room, "claim_id": args[4]}
 					}
 					return claims[uid], nil
 				case onlinerpc.GetGameCommand:
@@ -114,7 +114,7 @@ func verifyRoomEntryRouting(t *testing.T, fixture roomEntryFixture) {
 	resumed := newAgent(1, "login-after-switch")
 	enter(resumed, &demopb.EnterTableRequest{Game: fixture.game, ResumeOnly: true}, oldNode)
 	enter(resumed, &demopb.EnterTableRequest{Game: fixture.game, RoomId: "2002"}, oldNode)
-	enter(newAgent(2, "new-player"), &demopb.EnterTableRequest{Game: fixture.game, RoomId: room}, newNode)
+	enter(newAgent(2, "new-player"), &demopb.EnterTableRequest{Game: fixture.game}, newNode)
 	if reply, err := requestWithHandlers(t, resumed.protocolHandlers(), demopb.MsgId_C2S_READY_TABLE, &demopb.ReadyTableRequest{}); err != nil ||
 		reply.GetMsgId() != uint32(demopb.MsgId_S2C_ACTION_ACK) {
 		t.Fatalf("准备失败: %v %v", reply, err)
@@ -141,6 +141,9 @@ func TestAccessUnconfirmedRoomClaimReleasesActualNode(t *testing.T) {
 			}
 			switch command {
 			case onlinerpc.ClaimRoomGameCommand:
+				if args[3] != "" {
+					t.Fatalf("默认房间请求传了房号: %v", args)
+				}
 				candidate = args[4].(string)
 				return nil, runtime.ErrCallTimeout
 			case onlinerpc.GetGameCommand:
@@ -157,7 +160,7 @@ func TestAccessUnconfirmedRoomClaimReleasesActualNode(t *testing.T) {
 				return nil, nil
 			}
 		}
-		reply, err := requestWithHandlers(t, agent.protocolHandlers(), demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "landlord", RoomId: room})
+		reply, err := requestWithHandlers(t, agent.protocolHandlers(), demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "landlord"})
 		if !errors.Is(err, runtime.ErrCallTimeout) || reply.GetMsgId() != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {
 			t.Fatalf("未保留申请错误: %v %v", reply, err)
 		}

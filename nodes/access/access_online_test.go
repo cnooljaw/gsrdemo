@@ -16,7 +16,7 @@ import (
 )
 
 // verifyAccessOnlineUnavailable 验证 Online 中断时游戏继续，重启后显式登录重建绑定且旧身份不能误删。
-func verifyAccessOnlineUnavailable(t *testing.T, ctx context.Context, online accessNodeProcess, gateAddress string,
+func verifyAccessOnlineUnavailable(t *testing.T, ctx context.Context, online accessNodeProcess, gateAddress, redisAddress string,
 	players []accessDemoPlayer, db *sql.DB, operationIDs *[]string) {
 	t.Helper()
 	var before int64
@@ -71,6 +71,8 @@ func verifyAccessOnlineUnavailable(t *testing.T, ctx context.Context, online acc
 	if location := accessOnlineRPC(t, online.address, onlinerpc.LookupCommand, players[0].id); location != nil {
 		t.Fatalf("Online 重启不应保留旧目录: %v", location)
 	}
+	// 房间模式下，离桌时未确认释放的占用会由地鼠后台重试。
+	waitAccessMoleClaimReleased(t, ctx, redisAddress, players[0].id)
 	recovered, snapshot := accessLoginMole(t, gateAddress, &players[0], true)
 	location := accessOnlineRPC(t, online.address, onlinerpc.LookupCommand, players[0].id).(map[string]any)
 	if location["access_node"] != "access-02" || location["login_id"] == previous["login_id"] {

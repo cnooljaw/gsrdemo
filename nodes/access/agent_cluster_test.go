@@ -279,7 +279,7 @@ func TestAccessResumeAfterConcurrentRelease(t *testing.T) {
 	client := dialAccess(t, gateAddress)
 	accessLoginResponse(t, client, "alice", "password", &demopb.LoginResponse{})
 	login := accessFixtureRPC(t, backend, 99).(map[string]any)["login_id"]
-	accessFixtureRPC(t, backend, onlinerpc.ClaimGameCommand, uint64(7), login, "mole", "mole", "original-claim")
+	accessFixtureRPC(t, backend, onlinerpc.ClaimRoomGameCommand, uint64(7), login, "mole", "", "original-claim")
 	accessExpectOriginalTableGone(t, client, "mole")
 	var enter demopb.EnterTableResponse
 	accessProcessResponse(t, client, demopb.MsgId_C2S_ENTER_TABLE, demopb.MsgId_S2C_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"}, &enter)
@@ -333,7 +333,7 @@ func TestAccessUnconfirmedGameClaim(t *testing.T) {
 			accessLoginResponse(t, client, "alice", "password", &demopb.LoginResponse{})
 			if test.originalClaim {
 				login := accessFixtureRPC(t, backend, 99).(map[string]any)["login_id"]
-				accessFixtureRPC(t, backend, onlinerpc.ClaimGameCommand, uint64(7), login, "mole", "mole", "original-claim")
+				accessFixtureRPC(t, backend, onlinerpc.ClaimRoomGameCommand, uint64(7), login, "mole", "", "original-claim")
 			}
 			failed := accessRequest(t, client, demopb.MsgId_C2S_ENTER_TABLE, &demopb.EnterTableRequest{Game: "mole"})
 			if failed.GetMsgId() != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) {

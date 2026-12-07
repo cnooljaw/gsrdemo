@@ -1106,7 +1106,7 @@ export type EnterTableRequest = Message<"demo.v1.EnterTableRequest"> & {
   resumeOnly: boolean;
 
   /**
-   * 游戏房间号。恢复时由服务端从原占用取得。
+   * 游戏房间号。空值使用默认房间，恢复时沿用原占用。
    *
    * @generated from field: string room_id = 3;
    */
@@ -1281,7 +1281,7 @@ export type TableSnapshot = Message<"demo.v1.TableSnapshot"> & {
   } | { case: undefined; value?: undefined };
 
   /**
-   * 当前牌桌所属房间号。固定节点演示未选房时为空。
+   * 当前牌桌所属房间号。
    *
    * @generated from field: string room_id = 9;
    */

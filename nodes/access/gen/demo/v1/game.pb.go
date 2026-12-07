@@ -2389,7 +2389,7 @@ type EnterTableRequest struct {
 	Game  string                 `protobuf:"bytes,1,opt,name=game,proto3" json:"game,omitempty"`
 	// 根据登录提示恢复时设置。原占用不存在时不选新桌。
 	ResumeOnly bool `protobuf:"varint,2,opt,name=resume_only,json=resumeOnly,proto3" json:"resume_only,omitempty"`
-	// 游戏房间号。恢复时由服务端从原占用取得。
+	// 游戏房间号。空值使用默认房间，恢复时沿用原占用。
 	RoomId        string `protobuf:"bytes,3,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2711,7 +2711,7 @@ type TableSnapshot struct {
 	//	*TableSnapshot_Landlord
 	//	*TableSnapshot_Mole
 	State isTableSnapshot_State `protobuf_oneof:"state"`
-	// 当前牌桌所属房间号。固定节点演示未选房时为空。
+	// 当前牌桌所属房间号。
 	RoomId        string `protobuf:"bytes,9,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -1,6 +1,7 @@
 instance: mole-01
 listen: mole
 nodes_file: nodes.yaml
+room_id: "3001"
 settlement_node: settlement
 log_directory: ../logs/mole-01
 redis_url: redis://127.0.0.1:6379/0

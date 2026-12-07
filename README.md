@@ -59,11 +59,11 @@ chmod 600 configs/login-01.local.yaml configs/settlement-01.local.yaml configs/m
 | --- | --- |
 | `configs/login-01.local.yaml` | `mysql_dsn: "gsr_demo:本机密码@tcp(127.0.0.1:3306)/gsrdemo_login"` |
 | `configs/settlement-01.local.yaml` | `mysql_dsn: "gsr_demo:本机密码@tcp(127.0.0.1:3306)/gsrdemo_settlement"` |
-| `configs/mole-01.local.yaml` | `redis_url` 默认 `redis://127.0.0.1:6379/0`；`redis_key` 默认 `gsrdemo:mole:accounting:v3` |
+| `configs/mole-01.local.yaml` | `room_id: "3001"`；`redis_url` 默认 `redis://127.0.0.1:6379/0`；`redis_key` 默认 `gsrdemo:mole:accounting:v3` |
 
 `.local.yaml` 不提交到 Git。节点地址统一在 [configs/nodes.yaml](configs/nodes.yaml)，相对文件路径以配置文件所在目录为基准。
 
-[Online 配置](configs/online-01.yaml)的 `redis_url` 和 `redis_key` 用于游戏占用，默认复用本机 Redis，使用单独的键前缀；需要改 Redis 地址时可配置 `configs/online-01.local.yaml`。
+[Online 配置](configs/online-01.yaml)的 `redis_url` 和 `redis_key` 用于游戏占用，默认复用本机 Redis，使用单独的键前缀。若使用 `configs/online-01.local.yaml`，同步模板的 `default_rooms` 和 `room_admin` 中对应的房间与候选节点。
 
 ### 3. 创建演示账号并初始化银子
 
@@ -109,7 +109,7 @@ MySQL、Redis 可用后，在 mole 尚未启动时执行检查点初始化。
 ./bin/mole -config configs/mole-01.local.yaml -init-accounting
 ```
 
-该命令创建版本 3 的零统计检查点，重复执行不重置同一 key 中已有的新统计。以后重启沿用同一 Redis 数据和 key。已有本机旧配置时，先把 `redis_key` 改为 `gsrdemo:mole:accounting:v3`，再初始化。斗地主和麻将直接使用各自配置中的 Redis 待结算键，可跳过此步骤。
+该命令为当前 NodeID 创建版本 3 的零统计检查点。房间模式会在配置的 `redis_key` 后追加 NodeID，同一实例用同一份配置初始化和启动。重复执行沿用已有检查点。斗地主和麻将可跳过此步骤。
 
 ### 5. 按顺序启动服务节点
 
@@ -127,6 +127,8 @@ MySQL、Redis 先保持运行。**每个节点各用一个终端**，按下表�
 | 6（可选） | access-02：第二个接入实例 | `./bin/access -config configs/access-02.yaml` | Cluster `127.0.0.1:19006`；WS `127.0.0.1:7889` |
 
 按要演示的游戏启动第 4 步对应的节点。多款游戏可同时运行，共用 login、online、settlement 和 access。麻将房间分值与 Redis 待结算键见 [dhmj-01.yaml](configs/dhmj-01.yaml)，客户端消息见[麻将协议](docs/PROTOCOL.md#16-定海麻将协议)。
+
+首次运行时，在滚服控制台打开已启动游戏的默认房间。斗地主 `1001` 选择 `landlord`，定海麻将 `2001` 选择 `dhmj`，地鼠 `3001` 选择 `mole`。填写操作者，预检并确认。房间已有接客节点时，启动对应实例即可。 [本机控制台](http://127.0.0.1:7890/) · [开房与切换](nodes/online/README.md#滚服控制台)
 
 settlement 提供 `settlement-write` 与 `settlement-read` 两个 Call 服务池。各池由多个串行 Service 并行处理不同请求，调用方统一 Call 池名。通过 `write_workers/read_workers/mysql_connections/mailbox_capacity` 分别调整写成员数、读成员数、数据库连接数和每成员邮箱容量；默认值、游戏调用及超时处理见 [Settlement 设计](docs/DESIGN.md#7-settlement并行执行与权威账务)。mole、landlord 通过 `settlement_node` 选择结算节点，默认 `settlement`；access 不直接调用结算，无此配置。其他结算实例在 `nodes.yaml` 配置并由游戏节点显式选择，共用权威 MySQL，不自动切换。
 

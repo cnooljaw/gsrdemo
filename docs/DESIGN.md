@@ -101,7 +101,7 @@ GSR、nbgameserver、ServerLogic/hlddz 和 GoServerActorFsm 的相邻仓库只�
 
 Agent 通过唯一 `games` 清单组装 [comMole](../nodes/access/commole.go)、[comLandlord](../nodes/access/comlandlord.go) 和 [comDhmj](../nodes/access/comdhmj.go)。同包组件实现 [gameComponent](../nodes/access/component.go) 的入桌、快照和离桌；有准备阶段的组件另实现 `ReadyTable`。`Entered` 由当前连接的桌路由推导，用于分发和断线清理。已知路由在回包校验失败或结果未知时仍可用于清理。
 
-[账号准入](../nodes/access/agent_table.go)以 Online 的占用结果为准。普通入桌原子申请占用，恢复请求只读占用。Online 确认目标游戏的占用后，Agent 清除本连接缓存的其他游戏路由。申请结果未知时保留当前路由。斗地主和麻将共用 [joinNamedTable](../nodes/access/component_table.go) 在占用指定的实际节点查目录，再直呼本桌。Agent 保存实际房间供回包，使用节点和桌地址分发操作及断线清理。后续每个玩法动作仍由游戏核对桌上的 LoginID。客户端流程见[公共桌协议](PROTOCOL.md#13-公共桌协议)和 [Online RPC](PROTOCOL.md#23-online登录位置与游戏占用)。
+[账号准入](../nodes/access/agent_table.go)以 Online 的占用结果为准。普通入桌统一通过 `ClaimRoomGameCommand` 原子申请房间占用，省略房号时由 Online 选默认房；恢复请求只读原占用。Online 确认目标游戏的占用后，Agent 清除本连接缓存的其他游戏路由。申请结果未知时保留当前路由。斗地主和麻将共用 [joinNamedTable](../nodes/access/component_table.go) 在占用指定的实际节点查目录，再直呼本桌。Agent 保存实际房间供回包，使用节点和桌地址分发操作及断线清理。后续每个玩法动作仍由游戏核对桌上的 LoginID。客户端流程见[公共桌协议](PROTOCOL.md#13-公共桌协议)和 [Online RPC](PROTOCOL.md#23-online登录位置与游戏占用)。
 
 组件通过 [componentDependencies](../nodes/access/component.go) 读取当前身份快照、执行有界 Call 和向客户端 Push。入桌准入由 Agent 统一检查。[组装器](../nodes/access/agent_handlers.go) 集中注册 Agent 的认证、登录和桌请求，合并各游戏的注册表。组装时拒绝空白或重复的游戏名、重复编号及占用 Gate 断线命令。每条推送按命令编号直接绑定处理方法，完整列表见 [Access 回调协议](PROTOCOL.md#27-回调-access快照校正与旧登录替换)。
 
@@ -487,7 +487,7 @@ Call 超时、临时故障或回执不完整时，牌桌间隔至少 1 秒重提
 
 续约间隔与本地时间余量沿用[地鼠的进程租约](#51-规则与状态归属)。MainService 将续约后的截止时间发给目录，牌桌随现有成员核对读取该时间。牌桌本地截止后暂停手动与托管操作，只允许 Pulse 向同进程目录确认续约。节点实际到期时，目录拒绝业务、牌桌停止新的结算提交，MainService 结束运行。已发出的结算以原 OperationID 核对并幂等补交。
 
-默认演示用固定 NodeID `dhmj`。配置 `room_id` 的麻将实例用不同的 `dhmj-*` NodeID，同房共用 Online 的房间分配，待结算 Redis Key 按 NodeID 隔离。被分配的实例接收新入座预留。第四人准备时，目录再次核对当前接客节点再封桌。
+麻将默认房间是 `2001`，由 Online 分配接客节点。同房实例使用不同的 NodeID，待结算 Redis Key 按 NodeID 隔离。被分配的实例接收新入座预留。第四人准备时，目录再次核对当前接客节点再封桌。
 
 同房切换后，旧节点拒绝新入座和开局，回收等待桌，已开局的桌继续操作、托管、重登及结算。结算确认后，旧桌先向在线玩家发出回执，再释放其座位。结算时离线的玩家沿用上文的 30 秒窗口，期间可重登回看。旧节点确认所有桌已清理退出、待结算 Hash 已清空，再向 Online 确认排空并退出。牌桌异常退出且未确认清理时，目录不会报告排空完成。运维调用见[麻将目录 RPC](PROTOCOL.md#210-dhmj定海麻将凑桌与准备)。
 
