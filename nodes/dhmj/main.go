@@ -34,29 +34,41 @@ func main() {
 	}
 }
 
-func run() (result error) {
-	path := flag.String("config", "", "节点 YAML 配置文件")
-	flag.Parse()
+func loadDhmjConfig(path string) (dhmjConfig, error) {
 	config := dhmjConfig{Room: defaultRoomRules, RedisURL: "redis://127.0.0.1:6379/0", RedisKey: "gsrdemo:dhmj:pending"}
-	if err := model.ReadYAMLFile(*path, &config); err != nil {
-		return err
+	if err := model.ReadYAMLFile(path, &config); err != nil {
+		return config, err
 	}
 	listen := config.Node.Listen
 	if !validIdentity(listen) || len(listen) > 95 || strings.ContainsAny(listen, "/\\") ||
-		(listen != directoryName && (!strings.HasPrefix(listen, directoryName+"-") || config.RoomID == "")) ||
-		(config.RoomID != "" && !validIdentity(config.RoomID)) {
-		return errors.New("定海麻将多节点配置需要 dhmj-* 监听名和 room_id")
+		(listen != directoryName && !strings.HasPrefix(listen, directoryName+"-")) {
+		return config, errors.New("定海麻将 listen 必须为 dhmj 或 dhmj-*")
 	}
-	node, err := model.ResolveNodeConfig(config.Node, *path, listen)
+	if !validIdentity(config.RoomID) {
+		return config, errors.New("定海麻将配置需要有效的 room_id")
+	}
+	node, err := model.ResolveNodeConfig(config.Node, path, listen)
+	if err != nil {
+		return config, err
+	}
+	if node.Nodes["online"] == "" || node.Nodes["settlement"] == "" {
+		return config, errors.New("定海麻将需要配置 online 与 settlement 节点")
+	}
+	if !config.Room.valid() || config.RedisKey == "" {
+		return config, errors.New("定海麻将房间分值、手续费或 Redis key 无效")
+	}
+	config.Node = node
+	return config, nil
+}
+
+func run() (result error) {
+	path := flag.String("config", "", "节点 YAML 配置文件")
+	flag.Parse()
+	config, err := loadDhmjConfig(*path)
 	if err != nil {
 		return err
 	}
-	if node.Nodes["online"] == "" || node.Nodes["settlement"] == "" {
-		return errors.New("定海麻将需要配置 online 与 settlement 节点")
-	}
-	if !config.Room.valid() || config.RedisKey == "" {
-		return errors.New("定海麻将房间分值、手续费或 Redis key 无效")
-	}
+	node := config.Node
 	options, err := redis.ParseURL(config.RedisURL)
 	if err != nil {
 		return errors.New("定海麻将 redis_url 无效")
@@ -68,11 +80,7 @@ func run() (result error) {
 	defer func() { result = errors.Join(result, client.Close()) }()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	key := config.RedisKey
-	if config.RoomID != "" {
-		key += ":" + node.Listen
-	}
-	journal := settlementJournal{client: client, key: key}
+	journal := settlementJournal{client: client, key: config.RedisKey + ":" + node.Listen}
 	process, err := gamenode.Open(node.LogDirectory, node.Listen)
 	if err != nil {
 		return err

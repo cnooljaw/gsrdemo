@@ -60,7 +60,7 @@ func TestExpiredLeaseStopsDhmjTable(t *testing.T) {
 
 // TestDhmjDirectoryLeaseUpdatesRequireCurrentMain 保护其他本地 Service 和已过期的目录无法续期。
 func TestDhmjDirectoryLeaseUpdatesRequireCurrentMain(t *testing.T) {
-	directory := newDirectory(defaultRoomRules, settlementJournal{})
+	directory := newTestDirectory()
 	directory.leaseOwner = 1
 	directory.leaseDeadline = time.Now().Add(time.Minute)
 	newDeadline := directory.leaseDeadline.Add(time.Minute)

@@ -30,7 +30,8 @@ func (table reclaimTable) Handle(self gsr.CommandContext, cmd runtime.CommandID,
 }
 
 func startReclaimTable(ctx context.Context, self gsr.ServiceContext, table *attackService) (runtime.ServiceID, error) {
-	d := newDirectory(defaultRoomRules, settlementJournal{})
+	d := newTestDirectory()
+	table.roomID, table.instance = dhmjTestRoom, dhmjTestInstance
 	var members [seatCount]gametable.Member
 	for seat, player := range table.players {
 		members[seat] = player.Member

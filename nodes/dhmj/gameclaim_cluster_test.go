@@ -16,13 +16,30 @@ import (
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 )
 
+const failNextDhmjRoomLookup runtime.CommandID = 91
+
 type claimDirectoryBackend struct {
 	directoryBackend
 	claims      map[uint64]string
 	failRelease bool
+	failRoom    bool
 }
 
 func (backend *claimDirectoryBackend) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
+	switch cmd {
+	case failNextDhmjRoomLookup:
+		backend.failRoom = true
+		return nil, nil
+	case onlinerpc.GetRoomNodeCommand:
+		if backend.failRoom {
+			backend.failRoom = false
+			return nil, runtime.ErrCallTimeout
+		}
+		if args[0] != directoryName || args[1] != dhmjTestRoom {
+			return nil, nil
+		}
+		return map[string]any{"game_node": directoryName, "revision": uint64(1)}, nil
+	}
 	uid := args[0].(uint64)
 	switch cmd {
 	case onlinerpc.GetGameCommand, onlinerpc.ClaimRoomGameCommand:
@@ -33,7 +50,8 @@ func (backend *claimDirectoryBackend) Handle(self gsr.CommandContext, cmd runtim
 			backend.claims[uid] = args[4].(string)
 		}
 		if id := backend.claims[uid]; id != "" {
-			return map[string]any{"game": "dhmj", "game_node": "dhmj", "claim_id": id, "room_id": "2001", "instance_id": "fixture"}, nil
+			return map[string]any{"game": directoryName, "game_node": directoryName, "claim_id": id,
+				"room_id": dhmjTestRoom, "instance_id": dhmjTestInstance}, nil
 		}
 		return nil, nil
 	case onlinerpc.ReleaseGameCommand:
@@ -61,7 +79,7 @@ func TestDhmjJoinRequiresGameClaim(t *testing.T) {
 		directoryBackend: directoryBackend{logins: map[uint64]string{uid: "login"}},
 		claims:           make(map[uint64]string),
 	})
-	startDirectoryFixture(t, routes, "dhmj", dhmjrpc.ServiceName, newDirectory(defaultRoomRules, settlementJournal{}))
+	startDirectoryFixture(t, routes, "dhmj", dhmjrpc.ServiceName, newTestDirectory())
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cfg := gsr.Config{Logging: logging.Config{Directory: t.TempDir()}, Cluster: gsr.ClusterConfig{Nodes: routes}}
@@ -86,7 +104,7 @@ func TestDhmjJoinRequiresGameClaim(t *testing.T) {
 		if err := join(claimID); !errors.Is(err, errGameClaimMismatch) {
 			return fmt.Errorf("账号没有占用却能入座：%v", err)
 		}
-		if _, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, "login", "dhmj", "2001", claimID); err != nil {
+		if _, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, "login", directoryName, dhmjTestRoom, claimID); err != nil {
 			return err
 		}
 		if err := join(claimID); err != nil {
@@ -121,7 +139,7 @@ func TestDhmjResumeDoesNotCreateSeat(t *testing.T) {
 		directoryBackend: directoryBackend{logins: map[uint64]string{lost: "login", pending: "login"}},
 		claims:           map[uint64]string{lost: "lost", pending: "pending"},
 	})
-	startDirectoryFixture(t, routes, "dhmj", dhmjrpc.ServiceName, newDirectory(defaultRoomRules, settlementJournal{}))
+	startDirectoryFixture(t, routes, "dhmj", dhmjrpc.ServiceName, newTestDirectory())
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var verified bool

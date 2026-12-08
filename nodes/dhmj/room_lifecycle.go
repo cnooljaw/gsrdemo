@@ -24,7 +24,7 @@ func (service *directory) handleRefreshRoomRoute(self gsr.CommandContext) (uint6
 }
 
 func (service *directory) handleCheckRoomTarget(self gsr.CommandContext, roomID string) (string, error) {
-	if service.room.ID == "" || service.room.ID != roomID {
+	if service.room.ID != roomID {
 		return "", errRoomUnavailable
 	}
 	if err := service.room.Refresh(self, callTimeout); err != nil {
@@ -40,7 +40,7 @@ func (service *directory) handleCheckRoomTarget(self gsr.CommandContext, roomID 
 }
 
 func (service *directory) handleGetRoomStatus(_ gsr.CommandContext, roomID string) (map[string]any, error) {
-	if service.room.ID == "" || service.room.ID != roomID {
+	if service.room.ID != roomID {
 		return nil, errRoomUnavailable
 	}
 	mode := string(service.room.Mode)

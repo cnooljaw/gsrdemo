@@ -35,10 +35,10 @@ type Room struct {
 	DrainRevision uint64
 }
 
-func (room Room) AdmitsNewTables() bool { return room.ID == "" || room.Mode == Serving }
+func (room Room) AdmitsNewTables() bool { return room.Mode == Serving }
 
 func (room *Room) Refresh(self gsr.ServiceContext, timeout time.Duration) error {
-	if room.ID == "" || room.Mode == Draining {
+	if room.Mode == Draining {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)

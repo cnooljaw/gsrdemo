@@ -20,6 +20,12 @@ import (
 	"github.com/cnooljaw/gsrdemo/common/rpc/settlementread"
 )
 
+const dhmjTestRoom, dhmjTestInstance = "2001", "fixture"
+
+func newTestDirectory() *directory {
+	return newDirectory(defaultRoomRules, settlementJournal{}, directoryName, dhmjTestRoom, dhmjTestInstance)
+}
+
 type fixtureMain struct {
 	onStart func(context.Context, gsr.ServiceContext) error
 }
@@ -133,7 +139,7 @@ func (s agentPushSink) Handle(_ gsr.CommandContext, cmd runtime.CommandID, args 
 	return nil, nil
 }
 
-// TestDirectoryClusterJoinReadyAndReconnect 保护等待区事件、接续发牌、重连及同桌出牌广播。
+// TestDirectoryClusterJoinReadyAndReconnect 保护等待区事件、开局前核对接客分配、重连及同桌出牌广播。
 func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 	routes := make(map[cluster.NodeID]string)
 	pushes := make(chan []any, 8)
@@ -147,7 +153,7 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 		claims:           make(map[uint64]string),
 	})
 	startDirectoryFixture(t, routes, "settlement", settlementread.ServiceName, directoryBackend{})
-	startDirectoryFixture(t, routes, "dhmj", dhmjrpc.ServiceName, newDirectory(defaultRoomRules, settlementJournal{}))
+	startDirectoryFixture(t, routes, "dhmj", dhmjrpc.ServiceName, newTestDirectory())
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var verified bool
@@ -162,7 +168,7 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, login, "dhmj", "2001", candidate)
+			value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, login, directoryName, dhmjTestRoom, candidate)
 			if err != nil {
 				return nil, err
 			}
@@ -246,6 +252,22 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 			}
 			if _, err := callTable(dhmjattack.TableDiscardCommand, uid, "login", uint64(1), int64(5)); err == nil {
 				return errors.New("等待中的牌桌接受了出牌")
+			}
+			if uid == seatCount {
+				if _, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, failNextDhmjRoomLookup); err != nil {
+					return err
+				}
+				if _, err := callTable(dhmjattack.TableReadyCommand, uid, "login"); !errors.Is(err, runtime.ErrCallTimeout) {
+					return fmt.Errorf("接客分配查询超时后应拒绝开局：%v", err)
+				}
+				value, err := callTable(dhmjattack.TableSnapshotCommand, uid, "login")
+				if err != nil {
+					return err
+				}
+				waiting := value.(map[string]any)
+				if waiting["phase"] != "waiting" || waiting["revision"] != revision {
+					return fmt.Errorf("封桌失败改变了等待区：%v", waiting)
+				}
 			}
 			if _, err := callTable(dhmjattack.TableReadyCommand, uid, "login"); err != nil {
 				return err

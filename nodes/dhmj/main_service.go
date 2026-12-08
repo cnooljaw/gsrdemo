@@ -46,9 +46,8 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 	if err != nil {
 		return fmt.Errorf("读取定海麻将待结算请求：%w", err)
 	}
-	directory := newDirectory(service.rules, service.journal)
-	directory.leaseOwner, directory.leaseDeadline, directory.instance = self.Self(), deadline, service.process.Instance()
-	directory.room.ID, directory.room.Node = service.roomID, service.node
+	directory := newDirectory(service.rules, service.journal, service.node, service.roomID, service.process.Instance())
+	directory.leaseOwner, directory.leaseDeadline = self.Self(), deadline
 	id, err := self.CreateService(ctx, directory)
 	if err != nil {
 		return err
@@ -69,10 +68,8 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 	if err := service.scheduleRecovery(self); err != nil {
 		return err
 	}
-	if service.roomID != "" {
-		if _, err := self.After(tableSweepPeriod, observeRoomRouteCommand); err != nil {
-			return err
-		}
+	if _, err := self.After(tableSweepPeriod, observeRoomRouteCommand); err != nil {
+		return err
 	}
 	return service.scheduleRenewal(self)
 }

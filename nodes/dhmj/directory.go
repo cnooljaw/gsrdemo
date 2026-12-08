@@ -67,12 +67,13 @@ type directory struct {
 
 var _ gsr.Service = (*directory)(nil)
 
-func newDirectory(rules roomRules, journal settlementJournal) *directory {
+func newDirectory(rules roomRules, journal settlementJournal, node cluster.NodeID, roomID, instance string) *directory {
 	service := &directory{
-		tables:  gametable.NewDirectory[runtime.ServiceID](seatCount),
-		journal: journal,
-		rules:   rules,
-		room:    gamenode.Room{Game: directoryName, Node: directoryName, Mode: gamenode.Standby},
+		tables:   gametable.NewDirectory[runtime.ServiceID](seatCount),
+		journal:  journal,
+		rules:    rules,
+		instance: instance,
+		room:     gamenode.Room{Game: directoryName, ID: roomID, Node: node, Mode: gamenode.Standby},
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		resolveCommand:               service.handleResolve,
@@ -184,9 +185,7 @@ func (service *directory) handleResolve(self gsr.CommandContext, uid uint64, log
 			return nil, err
 		}
 		service.tables.Add(tableID, tableService)
-		if service.room.ID != "" {
-			service.liveTables.Track(tableID, tableService)
-		}
+		service.liveTables.Track(tableID, tableService)
 	}
 	return service.reserve(tableID, uid, login)
 }
@@ -236,7 +235,7 @@ func checkGameClaim(self gsr.ServiceContext, uid uint64, login, claimID string, 
 	}
 	claim, _ := value.(map[string]any)
 	if claim["game"] != directoryName || claim["game_node"] != string(node) || claim["claim_id"] != claimID ||
-		(instance != "" && claim["instance_id"] != instance) || (roomID != "" && claim["room_id"] != roomID) {
+		claim["instance_id"] != instance || claim["room_id"] != roomID {
 		return errGameClaimMismatch
 	}
 	return nil
