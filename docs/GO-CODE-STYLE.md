@@ -132,18 +132,18 @@ const (
 
 | 顺序 | 要完成的工作 | 核对位置与结果 |
 | --- | --- | --- |
-| 1. 确认职责 | 明确谁持有玩法和座位状态、需要哪些状态、预期规模与执行频率。按状态归属和等待边界决定 Service 与节点划分 | 写明离开何时释放座位和账号占用、是否托管、重登何时交还操作权。规则写入 DESIGN，未实现事项留在末尾 |
+| 1. 确认职责 | 明确谁持有玩法和座位状态、需要哪些状态、预期规模与执行频率。按状态归属和等待边界决定 Service 与节点划分 | 写明离开何时释放座位和账号占用、是否托管、重登何时交还操作权。涉及资金时明确结算接口、原请求 ID 和恢复时机。规则写入 DESIGN，未实现事项留在末尾 |
 | 2. 定义调用契约 | 在 PROTOCOL 按 C/S、跨节点和本地协作列出调用方、目标、顺序参数、结果、错误及重试身份 | 远程参数遵循 GSR 规范类型；固定入口、动态实例或服务池的寻址方式明确 |
-| 3. 实现 Service | 名称和命令块放在 Service 附近，标记整 Service 的 public/private；显式编写 Dispatcher 和 Handler，再由 MainService 组装 | 固定入口用 `name=`；动态实例省略；编号显式且在同一 Service 内唯一，公私标记不代替来源校验 |
+| 3. 实现 Service | 名称和命令块放在 Service 附近，标记整 Service 的 public/private；显式编写 Dispatcher 和 Handler，再由 MainService 组装 | 固定入口用 `name=`；动态实例省略；编号显式且在同一 Service 内唯一，公私标记不代替来源校验。游戏的目录或 Entry 同时注册公共 `room` 入口，MainService 登记实例并用 GSR After 续约和观察房间分配 |
 | 4. 生成 RPC 契约 | 执行 README 的 `generate rpc` 入口，核对 `common/rpc/<service>/commands.gen.go` 后再接调用方 | 跨节点引用生成常量，节点内部优先引用源定义；源定义和产物一并入库，不手改生成文件 |
 | 5. 接入客户端协议 | 按实际需要修改现有 `.proto`、生成 Go/TS 协议并接入客户端 | C/S 的 MsgID 与 Service 的 CommandID 分开；如增加 Agent 推送，命令归 `agent.go` 的同一公开命令块，并重新生成 RPC 契约 |
 | 6. 实现接入组件 | 在 access 根目录新增 `com<游戏>.go`，与 Agent 同为 `package main`；实现现有 `gameComponent` 并加入唯一 `games` 清单 | 参考 [commole](../nodes/access/commole.go)、[comlandlord](../nodes/access/comlandlord.go)；通过 `componentDependencies` 取当前身份，不保存父 Agent/self，不复制状态。进入 RPC 的错误交 `enterFailure` 分类并保留已知清理路由；关闭边界见 [DESIGN](DESIGN.md#33-失败替换与断线) |
-| 7. 补齐运行入口 | 新增 `configs/<节点>-01.yaml`，在 [nodes.yaml](../configs/nodes.yaml) 登记节点地址，更新 [dev.sh 的节点参数](../scripts/dev.sh#L31)和 [go.work.example](../go.work.example) | 用 `dev.sh build <节点>`、`dev.sh check <节点>`、`dev.sh run <节点>` 验证单节点入口。结算和待请求恢复按游戏实际需求接入 |
-| 8. 验证和同步文档 | 先查已有用例，按新增行为补关键失败测试，再按影响范围执行工程检查和实际通信验收 | 核对 Handler、参数和回执。验证离开结果未知、重复离开和旧 LoginID；支持托管时验证全员离线仍能推进、重登后恢复操作。涉及资金时核对原 ID、实际扣返和最终账务 |
+| 7. 配置房间并首次开房 | 节点 YAML 必填所属房间的 `room_id`。房号全局唯一，同房实例共用房号，各实例的 NodeID 写入 [nodes.yaml](../configs/nodes.yaml)。更新 [dev.sh 的节点参数](../scripts/dev.sh#L31)和 [go.work.example](../go.work.example) | 在 [Online 配置](../configs/online-01.yaml)的 `room_admin.rooms` 登记房号、游戏和候选节点。支持省略客户端房号时，再配置该游戏的 `default_rooms`。启动节点后，按[控制台流程](../nodes/online/README.md#滚服控制台)预检并指定接客节点 |
+| 8. 验证和同步文档 | 先查已有用例，按新增行为补关键失败测试，再按影响范围执行工程检查和实际通信验收 | 核对 Handler、参数和回执，验证离开结果未知、重复离开和旧 LoginID。未开房时新入桌应被拒绝，切换后新入桌去新节点，旧占用按游戏规则恢复或释放。支持托管时验证全员离线仍能推进及重登恢复。涉及资金时核对排空前的待结算、原 ID 和实际扣返 |
 
 **从地鼠 Enter 看一条最小接线**：
 
-1. [game.proto](../nodes/access/proto/demo/v1/game.proto) 定义公共 `EnterTable`，由 Agent 的 [onEnterTable](../nodes/access/agent_table.go) 核对账号占用并分发给对应组件。
+1. [game.proto](../nodes/access/proto/demo/v1/game.proto) 定义公共 `EnterTable`。[onEnterTable](../nodes/access/agent_table.go) 向 Online 申请房间占用或读取原占用，再把回执中的实际 NodeID 交给游戏组件。
 2. [comMole](../nodes/access/commole.go) 使用生成的 [moleentry 契约](../common/rpc/moleentry/commands.gen.go) Call 地鼠入口，传占用 ID 和是否仅恢复；[MoleEntryService](../nodes/mole/moleentryservice.go) 核对占用，再 Call [MoleService](../nodes/mole/moleservice.go) 入桌。
 3. 组件提取桌 ID，再校验快照和余额；全部通过后 Agent 才响应。地鼠收到未知结果时，即使没有桌 ID，仍按原占用尽力清理。推送由组件的 `CommandHandlers` 注册，Agent 的 `games` 清单统一组装。
 
