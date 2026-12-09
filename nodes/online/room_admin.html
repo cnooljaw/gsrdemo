@@ -410,10 +410,20 @@ function render(view) {
 async function refresh() {
   const room = selected;
   if (!room || loading) return;
+  const preflight = checked;
   loading = true;
   try {
     const view = await request(path(room));
-    if (room === selected) render(view);
+    if (room !== selected) return;
+    render(view);
+    // 只用预检完成后发出的状态查询核对该次预检。
+    if (preflight && preflight === checked) {
+      const instance = view.nodes.find(({node}) => node === preflight.target)?.status?.instance_id;
+      if (typeof instance === "string" && instance !== "" && instance !== preflight.instance_id) {
+        clearCheck();
+        feedback("目标节点实例已变更，请重新预检。");
+      }
+    }
   } catch (error) {
     if (room === selected) feedback("无法刷新状态：" + error.message, true);
   } finally {
