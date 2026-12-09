@@ -32,7 +32,7 @@ type mainService struct {
 var _ gsr.Service = (*mainService)(nil)
 
 func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext) error {
-	deadline, err := service.process.Register(self, service.node, callTimeout)
+	deadline, err := service.process.Register(self, service.node, service.roomID, callTimeout)
 	if err != nil {
 		return fmt.Errorf("登记斗地主实例: %w", err)
 	}

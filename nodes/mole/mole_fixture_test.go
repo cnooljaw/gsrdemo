@@ -255,8 +255,8 @@ func (service *onlineFixture) handleLookup(_ gsr.CommandContext, userID uint64) 
 	return nil, nil
 }
 
-func (service *onlineFixture) handleStartNode(_ gsr.CommandContext, node, instance, _ string) (int64, error) {
-	if node != moleServiceName || instance == "" {
+func (service *onlineFixture) handleStartNode(_ gsr.CommandContext, node, room, instance, _ string) (int64, error) {
+	if node != moleServiceName || room != moleTestRoom || instance == "" {
 		return 0, nil
 	}
 	service.instance = instance

@@ -23,7 +23,7 @@ const (
 	getGameCommand runtime.CommandID = 4
 	// releaseGameCommand 接收 UserID、游戏名、游戏节点、占用 ID，仅删除完全匹配的占用。
 	releaseGameCommand runtime.CommandID = 6
-	// startGameNodeCommand 接收节点、实例 ID 和已确认退出的旧实例 ID。
+	// startGameNodeCommand 接收节点、房号、实例 ID 和已确认退出的旧实例 ID。
 	startGameNodeCommand runtime.CommandID = 7
 	// renewGameNodeCommand 接收节点和实例 ID，只续有效租约。
 	renewGameNodeCommand runtime.CommandID = 8

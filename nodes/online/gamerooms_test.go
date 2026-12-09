@@ -26,7 +26,7 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 		if err := check(self, getRoom, nil, game, room); err != nil {
 			return err
 		}
-		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), oldNode, "old", ""); err != nil {
+		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), oldNode, room, "old", ""); err != nil {
 			return err
 		}
 		if err := check(self, switchRoom, uint64(1), game, room, oldNode, "old", uint64(0), "test"); err != nil {
@@ -41,7 +41,7 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 		if _, err := callOnline(self, switchRoom, game, room, newNode, "new", uint64(1), "test"); !errors.Is(err, errGameNodeUnavailable) {
 			return fmt.Errorf("未就绪节点接管了房间: %v", err)
 		}
-		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), newNode, "new", ""); err != nil {
+		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), newNode, room, "new", ""); err != nil {
 			return err
 		}
 		if _, err := callOnline(self, switchRoom, "other-game", room, newNode, "new", uint64(0), "test"); !errors.Is(err, errRoomGameMismatch) {
@@ -109,7 +109,7 @@ func TestRoomClaimRequiresActiveRoute(t *testing.T) {
 	if _, err := service.handleClaimRoomGame(nil, userID, "login", game, room, "claim"); !errors.Is(err, errRoomUnavailable) {
 		t.Fatalf("无配置时未拒绝申请: %v", err)
 	}
-	if _, err := service.handleStartGameNode(nil, node, "instance", ""); err != nil {
+	if _, err := service.handleStartGameNode(nil, node, room, "instance", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.handleSwitchReadyRoomNode(nil, game, room, node, "instance", 0, "test"); err != nil {
@@ -141,16 +141,16 @@ func TestRoomRolloutRequiresPrecheckedInstance(t *testing.T) {
 		if err := check(self, onlinerpc.GetRoomRolloutCommand, nil, game, room); err != nil {
 			return err
 		}
-		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), oldNode, "old-instance", ""); err != nil {
+		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), oldNode, room, "old-instance", ""); err != nil {
 			return err
 		}
 		if err := check(self, onlinerpc.SwitchReadyRoomNodeCommand, uint64(1), game, room, oldNode, "old-instance", uint64(0), "test"); err != nil {
 			return err
 		}
-		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), newNode, "candidate-1", ""); err != nil {
+		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), newNode, room, "candidate-1", ""); err != nil {
 			return err
 		}
-		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), newNode, "candidate-2", "candidate-1"); err != nil {
+		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), newNode, room, "candidate-2", "candidate-1"); err != nil {
 			return err
 		}
 		if _, err := callOnline(self, onlinerpc.SwitchReadyRoomNodeCommand, game, room, newNode, "candidate-1", uint64(1), "operator"); !errors.Is(err, errRoomTargetChanged) {
@@ -193,13 +193,44 @@ func TestRoomRolloutRequiresPrecheckedInstance(t *testing.T) {
 	}
 }
 
+// TestGameNodeServesOnlyItsRoom 保护开房失败时保留原房间分配，并拒绝通过错误分配创建占用。
+func TestGameNodeServesOnlyItsRoom(t *testing.T) {
+	const game, node, instance, room, otherRoom = "landlord", "landlord-02", "instance", "1001", "1002"
+	store := gameClaimStore{client: startClaimRedis(t), prefix: "test:node-room"}
+	service := newOnlineService(store)
+	openTestRoom(t, service, game, room, node, instance)
+	if _, err := service.handleSwitchReadyRoomNode(nil, game, otherRoom, node, instance, 0, "test"); !errors.Is(err, errGameNodeRoomMismatch) {
+		t.Fatalf("给另一房间分配该节点应返回房号冲突: %v", err)
+	}
+	if route, err := service.handleGetRoomNode(nil, game, otherRoom); route != nil || err != nil {
+		t.Fatalf("失败的开房写入了第二个房间: %v %v", route, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := store.client.HSet(ctx, store.roomKey(otherRoom), "game", game, "node", node, "revision", 1).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.claimRoom(ctx, 1, game, otherRoom, "other"); !errors.Is(err, errRoomUnavailable) {
+		t.Fatalf("错误房间分配产生了新占用: %v", err)
+	}
+	if err := store.client.Set(ctx, store.key(1), game+" "+node+" wrong "+instance+" "+otherRoom, 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if claim, err := store.get(ctx, 1); err != nil || claim != (gameClaim{}) {
+		t.Fatalf("房号不符的原占用仍然有效: %+v %v", claim, err)
+	}
+	if claim, err := store.claimRoom(ctx, 1, game, room, "correct"); err != nil || claim.room != room || claim.instance != instance {
+		t.Fatalf("原房间分配受到影响: %+v %v", claim, err)
+	}
+}
+
 // TestRoomDrainConfirmationSurvivesRestart 保护排空完成只由本次切换的原进程确认，确认回执丢失后可以安全重试。
 func TestRoomDrainConfirmationSurvivesRestart(t *testing.T) {
 	store := gameClaimStore{client: startClaimRedis(t), prefix: "test:drain"}
 	service := newOnlineService(store)
 	const game, room = "landlord", "1001"
 	for _, node := range []string{"old", "new"} {
-		if _, err := service.handleStartGameNode(nil, node, node+"-1", ""); err != nil {
+		if _, err := service.handleStartGameNode(nil, node, room, node+"-1", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -223,21 +254,22 @@ func TestRoomDrainConfirmationSurvivesRestart(t *testing.T) {
 	if err != nil || confirmed <= 0 {
 		t.Fatalf("原节点无法确认排空: %d %v", confirmed, err)
 	}
-	const unconfirmedRoom = "1002"
-	if _, err := service.handleSwitchReadyRoomNode(nil, game, unconfirmedRoom, "old", "old-1", 0, "test"); err != nil {
+	const unconfirmedRoom, unconfirmedOld, unconfirmedNew = "1002", "unconfirmed-old", "unconfirmed-new"
+	openTestRoom(t, service, game, unconfirmedRoom, unconfirmedOld, "old-2")
+	if _, err := service.handleStartGameNode(nil, unconfirmedNew, unconfirmedRoom, "new-2", ""); err != nil {
 		t.Fatal(err)
 	}
-	unconfirmedRevision, err := service.handleSwitchReadyRoomNode(nil, game, unconfirmedRoom, "new", "new-1", 1, "test")
+	unconfirmedRevision, err := service.handleSwitchReadyRoomNode(nil, game, unconfirmedRoom, unconfirmedNew, "new-2", 1, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := store.client.Del(ctx, store.prefix+":lease:old").Err(); err != nil {
+	if err := store.client.Del(ctx, store.prefix+":lease:old", store.prefix+":lease:"+unconfirmedOld).Err(); err != nil {
 		t.Fatal(err)
 	}
 	service = newOnlineService(store)
-	if _, err := service.handleConfirmRoomDrain(nil, game, unconfirmedRoom, "old", "old-1", unconfirmedRevision); !errors.Is(err, errGameNodeUnavailable) {
+	if _, err := service.handleConfirmRoomDrain(nil, game, unconfirmedRoom, unconfirmedOld, "old-2", unconfirmedRevision); !errors.Is(err, errGameNodeUnavailable) {
 		t.Fatalf("已失效的旧实例首次标记了排空完成: %v", err)
 	}
 	if got, err := service.handleConfirmRoomDrain(nil, game, room, "old", "old-1", revision); err != nil || got != confirmed {

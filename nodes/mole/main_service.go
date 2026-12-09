@@ -31,7 +31,7 @@ func NewMain(node, settlementNode cluster.NodeID, roomID string, checkpoint mole
 }
 
 func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext) error {
-	deadline, err := service.process.Register(self, service.node, moleCallTimeout)
+	deadline, err := service.process.Register(self, service.node, service.roomID, moleCallTimeout)
 	if err != nil {
 		return fmt.Errorf("登记地鼠实例: %w", err)
 	}

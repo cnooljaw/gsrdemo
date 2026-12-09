@@ -114,11 +114,11 @@ func (process *Process) Instance() string { return process.instance }
 func (process *Process) Close() error { return syscall.Close(process.lockFD) }
 
 // Register 向 Online 登记同机进程，返回本次授权的本地截止时间。
-func (process *Process) Register(self gsr.ServiceContext, node cluster.NodeID, timeout time.Duration) (time.Time, error) {
+func (process *Process) Register(self gsr.ServiceContext, node cluster.NodeID, roomID string, timeout time.Duration) (time.Time, error) {
 	var started time.Time
 	ttl, err := process.start(func(instance, previous string) (time.Duration, error) {
 		started = time.Now()
-		return callLease(self, onlinerpc.StartGameNodeCommand, node, timeout, instance, previous)
+		return callLease(self, onlinerpc.StartGameNodeCommand, node, timeout, roomID, instance, previous)
 	})
 	if err != nil {
 		return time.Time{}, err

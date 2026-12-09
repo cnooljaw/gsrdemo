@@ -27,6 +27,11 @@ type claimDirectoryBackend struct {
 
 func (backend *claimDirectoryBackend) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
 	switch cmd {
+	case onlinerpc.StartGameNodeCommand:
+		if len(args) != 4 || args[0] != directoryName || args[1] != dhmjTestRoom {
+			return nil, runtime.ErrInvalidCommandArguments
+		}
+		return int64(30000), nil
 	case failNextDhmjRoomLookup:
 		backend.failRoom = true
 		return nil, nil

@@ -93,7 +93,7 @@ func callRoomAdmin(w http.ResponseWriter, r *http.Request, ingress *gsr.HTTPIngr
 		status = http.StatusNotFound
 	case errors.Is(err, errInvalidOnlineInput):
 		status = http.StatusBadRequest
-	case errors.Is(err, errRoomRouteChanged), errors.Is(err, errRoomTargetChanged), errors.Is(err, errRoomGameMismatch):
+	case errors.Is(err, errRoomRouteChanged), errors.Is(err, errRoomTargetChanged), errors.Is(err, errRoomGameMismatch), errors.Is(err, errGameNodeRoomMismatch):
 		status = http.StatusConflict
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, runtime.ErrCallTimeout):
 		status = http.StatusGatewayTimeout

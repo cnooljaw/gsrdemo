@@ -229,15 +229,15 @@ Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice
 | `UnbindCommand` | 3 | Agent 通常用 Call，清理未确认登录时用 Send | `U, L` | 仅在 LoginID 匹配时删除当前位置并返回 true |
 | `GetGameCommand` | 4 | Agent 获取登录提示或恢复原桌，游戏节点校验占用。均用 Call | `U, L` | 按当前登录读取账号占用，无占用返回 nil |
 | `ReleaseGameCommand` | 6 | 游戏确认回收后调用。Agent 在本次占用申请结果未知或首次入桌被明确拒绝时也可调用 | `U, game string, gameNode string, claimID string` | 只删除完整匹配的占用并返回 true，无记录或不匹配返回 false。无需连接仍在线 |
-| `StartGameNodeCommand` | 7 | 游戏节点启动方，Call | `gameNode, instanceID, stoppedInstanceID string` | 返回 `int64` 剩余租约毫秒，`0` 表示未取得。正常申请传空旧实例 ID，现有租约到期后可取得。确认旧进程已退出时传其实例 ID，匹配当前实例后立即替换。重复提交仍有效的同一实例只返回剩余时间 |
+| `StartGameNodeCommand` | 7 | 游戏节点启动方，Call | `gameNode, roomID, instanceID, stoppedInstanceID string` | 返回 `int64` 剩余租约毫秒，`0` 表示未取得。首次取得时绑定房号。旧实例 ID 为空时等待现有租约到期。确认旧进程已退出时传其实例 ID，匹配后立即换代。重复提交仍有效的同一实例只返回剩余时间 |
 | `RenewGameNodeCommand` | 8 | 当前游戏实例，Call | `gameNode, instanceID string` | 有效实例续期后返回 `int64` 租期毫秒，`0` 表示该实例已无法续约 |
 | `GetRoomNodeCommand` | 9 | 可信运维调用方，Call | `game, roomID string` | 当前接客节点 `game_node string` 和 `revision uint64`，房间未配置返回 nil |
-| `ClaimRoomGameCommand` | 11 | 房间入桌调用方，Call | `U, L, game, roomID, claimID string` | 优先返回仍有效的原占用。新占用按房间的当前接客节点创建，空 `roomID` 使用 Online 的默认房间。未找到房间分配或接客节点租约已失效时返回 `online.room_unavailable` |
-| `SwitchReadyRoomNodeCommand` | 12 | 可信运维调用方，Call | `game, roomID, gameNode, instanceID string, expectedRevision uint64, operator string` | 核对房间修订号与预检实例，原子写入新分配和最近一次切换记录。返回 `revision uint64` |
+| `ClaimRoomGameCommand` | 11 | 房间入桌调用方，Call | `U, L, game, roomID, claimID string` | 优先返回仍有效的原占用。空 `roomID` 使用默认房间。新占用要求接客节点属于该房间且租约有效，否则返回 `online.room_unavailable` |
+| `SwitchReadyRoomNodeCommand` | 12 | 可信运维调用方，Call | `game, roomID, gameNode, instanceID string, expectedRevision uint64, operator string` | 核对目标节点所属房号、房间修订号和预检实例，原子写入新分配和最近一次切换记录。返回 `revision uint64` |
 | `GetRoomRolloutCommand` | 13 | 可信运维调用方，Call | `game, roomID string` | 最近一次切换记录。含 `game_node/instance_id/previous_node/previous_instance_id/operator string`、`revision uint64`、`switched_at_ms int64`。排空已确认时另含 `drained_at_ms int64`。没有记录返回 nil |
 | `ConfirmRoomDrainCommand` | 14 | 排空中的原游戏节点，Call | `game, roomID, previousNode, previousInstanceID string, revision uint64` | 核对本次切换、原节点和原实例的租约，保存首次确认的 Unix 毫秒并返回。已记录的同实例重试返回原时间 |
 
-房号全局唯一。首次开房传修订号 0，同时绑定房号的游戏归属。读取房间分配或切换记录、切换节点及确认排空时，游戏归属不匹配返回 `online.room_game_mismatch`。新占用申请遇到归属不匹配，返回 `online.room_unavailable`。
+房号全局唯一。首次开房传修订号 0，同时绑定房号的游戏归属。读取房间分配或切换记录、切换节点及确认排空时，游戏归属不匹配返回 `online.room_game_mismatch`。启动登记或切换时，节点归属另一房间返回 `online.game_node_room_mismatch`。新占用申请遇到归属不匹配，返回 `online.room_unavailable`。
 
 运维先确认目标的游戏、房间及接客就绪状态，再携其实例 ID 切换。旧修订号返回 `online.room_route_changed`，目标无有效租约返回 `online.game_node_unavailable`，目标换代返回 `online.room_target_changed`。修订号及目标校验通过后，重复指定当前接客节点会返回当前修订号，保留原切换记录。切换结果未知时，先读取当前分配和最近一次记录。记录里的实例 ID 表示切换当时的实例。
 

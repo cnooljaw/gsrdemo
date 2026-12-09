@@ -53,14 +53,15 @@ type gameClaimStore struct {
 	prefix string
 }
 
-// 读取和申请共用实例核对，查询、删除旧占用和申请新占用在 Redis 内原子执行。
+// 读取和申请共用实例与房号核对，查询、删除旧占用和申请新占用在 Redis 内原子执行。
 const liveGameClaim = `
 local function activeClaim()
     local raw = redis.call('GET', KEYS[1])
     if not raw then return false end
-    local node, instance = string.match(raw, '^%S+ (%S+) %S+ (%S+) %S+$')
+    local node, instance, room = string.match(raw, '^%S+ (%S+) %S+ (%S+) (%S+)$')
     if node then
-        if redis.call('GET', ARGV[1] .. ':lease:' .. node) == instance then return raw end
+        if redis.call('GET', ARGV[1] .. ':lease:' .. node) == instance and
+            redis.call('GET', ARGV[1] .. ':node-room:' .. node) == room then return raw end
     elseif not string.match(raw, '^%S+ %S+ %S+$') and not string.match(raw, '^%S+ %S+ %S+ %S+$') then
         -- 未识别的格式由调用方返回存储错误。
         return raw
@@ -78,7 +79,7 @@ if existing then return existing end
 local game, room, id = ARGV[2], ARGV[3], ARGV[4]
 if room == '' or redis.call('HGET', KEYS[2], 'game') ~= game then return false end
 local node = redis.call('HGET', KEYS[2], 'node')
-if not node then return false end
+if not node or redis.call('GET', ARGV[1] .. ':node-room:' .. node) ~= room then return false end
 local instance = redis.call('GET', ARGV[1] .. ':lease:' .. node)
 if not instance then return false end
 local wanted = game .. ' ' .. node .. ' ' .. id .. ' ' .. instance .. ' ' .. room
