@@ -15,10 +15,11 @@ var (
 	errRoomGameMismatch       = runtime.NewStatusError(runtime.ErrorClassDomain, "online.room_game_mismatch", "room belongs to another game")
 	errRoomRouteChanged       = runtime.NewStatusError(runtime.ErrorClassDomain, "online.room_route_changed", "room route revision has changed")
 	errRoomTargetChanged      = runtime.NewStatusError(runtime.ErrorClassDomain, "online.room_target_changed", "target game node instance has changed")
+	errRoomDrainPending       = runtime.NewStatusError(runtime.ErrorClassDomain, "online.room_drain_pending", "previous game node is still draining")
 	errRoomDrainSourceChanged = runtime.NewStatusError(runtime.ErrorClassDomain, "online.room_drain_source_changed", "drain confirmation does not match the previous instance")
 )
 
-// 同时切换接客节点并记录本次操作。目标须属于该房间，预检实例与租约必须相符。
+// 原子核对目标实例和上一轮排空，再切换接客节点并记录本次操作。
 var switchRoomNode = redis.NewScript(`
 local owner = redis.call('HGET', KEYS[1], 'game')
 if owner and owner ~= ARGV[7] then return -3 end
@@ -30,9 +31,14 @@ if instance ~= ARGV[3] then return -2 end
 if redis.call('GET', KEYS[3]) ~= ARGV[8] then return -4 end
 local previousNode = redis.call('HGET', KEYS[1], 'node') or ''
 if previousNode == ARGV[2] then return revision end
+local drainingNode = redis.call('HGET', KEYS[1], 'previous_node') or ''
+local drainingInstance = redis.call('HGET', KEYS[1], 'previous_instance') or ''
+local drainedAt = redis.call('HGET', KEYS[1], 'drained_at_ms') or '0'
+if drainingNode ~= '' and drainingInstance ~= '' and drainedAt == '0' and
+    redis.call('GET', ARGV[6] .. ':lease:' .. drainingNode) == drainingInstance then return -5 end
 local previousInstance = ''
 if previousNode ~= '' then
-    previousInstance = redis.call('GET', ARGV[6] .. previousNode) or ''
+    previousInstance = redis.call('GET', ARGV[6] .. ':node:' .. previousNode) or ''
 end
 redis.call('HINCRBY', KEYS[1], 'revision', 1)
 redis.call('HSET', KEYS[1], 'game', ARGV[7], 'node', ARGV[2], 'instance', instance,
@@ -164,7 +170,7 @@ func (service *onlineService) handleSwitchReadyRoomNode(_ gsr.CommandContext, ga
 	leasePrefix := store.prefix + ":lease:"
 	keys := []string{store.roomKey(room), leasePrefix + node, store.nodeRoomKey(node)}
 	revision, err := switchRoomNode.Run(ctx, store.client, keys,
-		strconv.FormatUint(expectedRevision, 10), node, instance, operator, time.Now().UnixMilli(), store.prefix+":node:", game, room).Int64()
+		strconv.FormatUint(expectedRevision, 10), node, instance, operator, time.Now().UnixMilli(), store.prefix, game, room).Int64()
 	if err != nil {
 		return 0, errGameClaimUnavailable
 	}
@@ -179,6 +185,8 @@ func (service *onlineService) handleSwitchReadyRoomNode(_ gsr.CommandContext, ga
 		return 0, errRoomGameMismatch
 	case -4:
 		return 0, errGameNodeRoomMismatch
+	case -5:
+		return 0, errRoomDrainPending
 	default:
 		return uint64(revision), nil
 	}

@@ -241,6 +241,8 @@ Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice
 
 运维先确认目标的游戏、房间及接客就绪状态，再携其实例 ID 切换。旧修订号返回 `online.room_route_changed`，目标无有效租约返回 `online.game_node_unavailable`，目标换代返回 `online.room_target_changed`。修订号及目标校验通过后，重复指定当前接客节点会返回当前修订号，保留原切换记录。切换结果未知时，先读取当前分配和最近一次记录。记录里的实例 ID 表示切换当时的实例。
 
+按[同房滚服规则](DESIGN.md#64-同房间滚服)暂缓下一次切换时，`SwitchReadyRoomNodeCommand` 返回 `online.room_drain_pending`，控制台 HTTP 返回 409。
+
 排空确认的节点或实例身份不匹配时返回 `online.room_drain_source_changed`。旧租约失效后，只能读取已保存的确认时间。
 
 位置 map 含 `login_id/access_node/agent_name string`。不同 LoginID 按目录实际处理顺序替换；当前 LoginID 绑定不同地址报冲突，不修改状态。已被替换或解绑的旧 LoginID 不得再次 Bind；有限的当前重复提交规则不是永久幂等。

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"testing"
 	"time"
 
@@ -81,8 +82,8 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 		if err := check(self, claimRoom, newClaim, uint64(2), "login-2", game, room, "claim-2"); err != nil {
 			return err
 		}
-		if err := check(self, switchRoom, uint64(3), game, room, oldNode, "old", uint64(2), "test"); err != nil {
-			return err
+		if _, err := callOnline(self, switchRoom, game, room, oldNode, "old", uint64(2), "test"); !errors.Is(err, errRoomDrainPending) {
+			return fmt.Errorf("当前旧节点未排空却允许再次切换或返回错误状态: %v", err)
 		}
 		if _, err := callOnline(self, switchRoom, game, room, newNode, "new", uint64(1), "test"); !errors.Is(err, errRoomRouteChanged) {
 			return fmt.Errorf("迟到的滚服请求覆盖了当前路由: %v", err)
@@ -93,6 +94,62 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 		return check(self, onlinerpc.ReleaseGameCommand, true, uint64(2), game, newNode, "claim-2")
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestRoomSwitchWaitsForPreviousDrain 保护排空期间的切换记录，排空确认、旧实例租约到期或换代后可继续滚服。
+func TestRoomSwitchWaitsForPreviousDrain(t *testing.T) {
+	const game, room = "landlord", "1001"
+	const oldNode, currentNode, nextNode = "landlord-01", "landlord-02", "landlord-03"
+	client := startClaimRedis(t)
+	for _, reason := range []string{"confirmed", "expired", "replaced"} {
+		t.Run(reason, func(t *testing.T) {
+			store := gameClaimStore{client: client, prefix: "test:drain:" + reason}
+			service := newOnlineService(store)
+			openTestRoom(t, service, game, room, oldNode, "old")
+			for node, instance := range map[string]string{currentNode: "current", nextNode: "next"} {
+				if _, err := service.handleStartGameNode(nil, node, room, instance, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			revision, err := service.handleSwitchReadyRoomNode(nil, game, room, currentNode, "current", 1, "first")
+			if err != nil || revision != 2 {
+				t.Fatalf("首次切换失败: %d %v", revision, err)
+			}
+			before, err := service.handleGetRoomRollout(nil, game, room)
+			if err != nil || before == nil {
+				t.Fatalf("首次切换缺少记录: %v %v", before, err)
+			}
+			if _, err := service.handleSwitchReadyRoomNode(nil, game, room, nextNode, "next", revision, "second"); !errors.Is(err, errRoomDrainPending) {
+				t.Fatalf("原实例未排空仍能切换: %v", err)
+			}
+			if got, err := service.handleSwitchReadyRoomNode(nil, game, room, currentNode, "current", revision, "repeat"); err != nil || got != revision {
+				t.Fatalf("重复指定接客节点应保留当前分配: %d %v", got, err)
+			}
+			after, err := service.handleGetRoomRollout(nil, game, room)
+			if err != nil || after == nil || !maps.Equal(before.(map[string]any), after.(map[string]any)) {
+				t.Fatalf("被拒的切换修改了房间分配或记录: %v → %v, %v", before, after, err)
+			}
+			switch reason {
+			case "confirmed":
+				if _, err := service.handleConfirmRoomDrain(nil, game, room, oldNode, "old", revision); err != nil {
+					t.Fatal(err)
+				}
+			case "expired":
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				if expired, err := client.PExpireAt(ctx, store.prefix+":lease:"+oldNode, time.Unix(1, 0)).Result(); !expired || err != nil {
+					t.Fatalf("模拟旧实例租约到期失败: %v %v", expired, err)
+				}
+			case "replaced":
+				if remaining, err := service.handleStartGameNode(nil, oldNode, room, "replacement", "old"); remaining <= 0 || err != nil {
+					t.Fatalf("同节点换代失败: %d %v", remaining, err)
+				}
+			}
+			if got, err := service.handleSwitchReadyRoomNode(nil, game, room, nextNode, "next", revision, "second"); err != nil || got != revision+1 {
+				t.Fatalf("上一轮解除限制后仍无法切换: %d %v", got, err)
+			}
+		})
 	}
 }
 
