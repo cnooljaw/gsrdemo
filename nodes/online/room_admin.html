@@ -281,8 +281,17 @@ input {
   color: #244f84;
 }
 
-#feedback.error {
+#feedback.error,
+#refresh-error {
   color: #8d2720;
+}
+
+#refresh-error {
+  margin: 0;
+}
+
+#refresh-error:not(:empty) {
+  margin-bottom: 10px;
 }
 
 #rollout {
@@ -332,6 +341,7 @@ input {
   <main>
     <div class="heading"><div><p id="game"></p><h1 id="heading">房间滚服</h1></div><button id="refresh" type="button">刷新状态</button></div>
     <p id="feedback" role="status" aria-live="polite"></p>
+    <p id="refresh-error" role="status" aria-live="polite"></p>
     <div id="room-view" hidden>
       <dl class="metrics"><div><dt>当前接客节点</dt><dd id="current-node">—</dd></div><div><dt>房间修订号</dt><dd id="revision">—</dd></div><div><dt>上次切换</dt><dd id="switch-time">—</dd></div></dl>
       <section class="panel"><h2>节点进度</h2><div class="table-wrap"><table>
@@ -426,6 +436,7 @@ async function refresh() {
     const view = await request(path(room));
     if (room !== selected) return;
     render(view);
+    byID("refresh-error").textContent = "";
     // 只用预检完成后发出的状态查询核对该次预检。
     if (preflight && preflight === checked) {
       const instance = view.nodes.find(({node}) => node === preflight.target)?.status?.instance_id;
@@ -435,7 +446,7 @@ async function refresh() {
       }
     }
   } catch (error) {
-    if (room === selected) feedback("无法刷新状态：" + error.message, true);
+    if (room === selected) byID("refresh-error").textContent = "无法刷新状态：" + error.message;
   } finally {
     loading = false;
     if (room !== selected) refresh();
@@ -458,6 +469,7 @@ function openRoom(room, button) {
   selected = room;
   clearCheck();
   feedback("");
+  byID("refresh-error").textContent = "";
   for (const other of byID("rooms").children) other.removeAttribute("aria-current");
   button.setAttribute("aria-current", "true");
   byID("game").textContent = gameNames[room.game] || room.game;
