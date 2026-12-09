@@ -361,7 +361,7 @@ input {
 const byID = id => document.getElementById(id);
 const gameNames = {landlord:"斗地主", dhmj:"定海麻将", mole:"打地鼠"};
 const modes = {standby:"待命", serving:"接客中", draining:"排空中", unavailable:"状态未确认", completed:"排空完成"};
-let selected, checked, roomRevision = 0, loading = false;
+let selected, checked, roomRevision = 0, precheckVersion = 0, loading = false;
 const path = room => "/api/rooms/" + encodeURIComponent(room.game) + "/" + encodeURIComponent(room.room_id);
 const formatTime = ms => ms ? new Intl.DateTimeFormat("zh-CN", {dateStyle:"short",timeStyle:"medium"}).format(ms) : "—";
 
@@ -454,6 +454,7 @@ async function refresh() {
 }
 
 function clearCheck() {
+  precheckVersion++;
   checked = undefined;
   byID("confirmation").hidden = true;
 }
@@ -484,10 +485,11 @@ byID("switch-form").addEventListener("submit", async event => {
   event.preventDefault();
   const room = selected, target = byID("target").value;
   clearCheck();
+  const version = precheckVersion;
   byID("precheck").disabled = true;
   try {
     const result = await request(path(room)+"/precheck", {target});
-    if (room !== selected || target !== byID("target").value) return;
+    if (version !== precheckVersion) return;
     if (clearStaleCheck(result)) return;
     checked = result;
     byID("preview").textContent = (result.current_node || "尚未指定") + " → " + result.target +
@@ -495,7 +497,7 @@ byID("switch-form").addEventListener("submit", async event => {
     byID("confirmation").hidden = false;
     feedback("目标已就绪。请确认房间和节点。");
   } catch (error) {
-    if (room === selected) feedback("预检失败：" + error.message, true);
+    if (version === precheckVersion) feedback("预检失败：" + error.message, true);
   } finally {
     byID("precheck").disabled = false;
   }
