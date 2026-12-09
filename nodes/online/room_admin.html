@@ -520,18 +520,31 @@ byID("confirm").addEventListener("click", async () => {
 
 byID("target").addEventListener("change", clearCheck);
 byID("cancel").addEventListener("click", clearCheck);
-byID("refresh").addEventListener("click", refresh);
-request("/api/rooms").then(rooms => {
+byID("refresh").addEventListener("click", () => selected ? refresh() : loadRooms());
+
+async function loadRooms() {
+  if (loading) return;
+  loading = true;
   const list = byID("rooms");
-  for (const room of rooms) {
-    const button = document.createElement("button");
-    button.textContent = (gameNames[room.game] || room.game) + " " + room.room_id;
-    button.addEventListener("click", () => openRoom(room, button));
-    list.append(button);
+  try {
+    const rooms = await request("/api/rooms");
+    for (const room of rooms) {
+      const button = document.createElement("button");
+      button.textContent = (gameNames[room.game] || room.game) + " " + room.room_id;
+      button.addEventListener("click", () => openRoom(room, button));
+      list.append(button);
+    }
+  } catch (error) {
+    feedback("无法读取房间：" + error.message, true);
+    return;
+  } finally {
+    loading = false;
   }
   list.firstElementChild?.click();
-  setInterval(refresh, 4000);
-}).catch(error => feedback("无法读取房间：" + error.message, true));
+}
+
+loadRooms();
+setInterval(refresh, 4000);
 </script>
 </body>
 </html>
