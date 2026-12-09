@@ -39,16 +39,21 @@ func (config roomAdminConfig) validate(nodes map[string]string) error {
 	if len(config.Rooms) == 0 {
 		return errors.New("滚服控制台至少需要配置一个房间")
 	}
-	seen := make(map[string]bool, len(config.Rooms))
+	seenRooms := make(map[string]bool, len(config.Rooms))
+	nodeRooms := make(map[string]string)
 	for _, room := range config.Rooms {
-		if !validOnlineIdentifier(room.Game) || !validOnlineIdentifier(room.ID) || seen[room.ID] || len(room.Nodes) == 0 {
+		if !validOnlineIdentifier(room.Game) || !validOnlineIdentifier(room.ID) || seenRooms[room.ID] || len(room.Nodes) == 0 {
 			return fmt.Errorf("无效或重复的控制台房间配置: %s/%s", room.Game, room.ID)
 		}
-		seen[room.ID] = true
-		for index, node := range room.Nodes {
-			if nodes[node] == "" || slices.Contains(room.Nodes[:index], node) {
-				return fmt.Errorf("控制台房间 %s 的节点未配置或重复: %s", room.ID, node)
+		seenRooms[room.ID] = true
+		for _, node := range room.Nodes {
+			if nodes[node] == "" {
+				return fmt.Errorf("控制台房间 %q 的节点 %q 未配置地址", room.ID, node)
 			}
+			if previousRoom := nodeRooms[node]; previousRoom != "" {
+				return fmt.Errorf("控制台房间 %q 的节点 %q 已登记到房间 %q", room.ID, node, previousRoom)
+			}
+			nodeRooms[node] = room.ID
 		}
 	}
 	return nil

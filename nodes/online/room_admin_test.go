@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,6 +31,31 @@ func TestRoomAdminRequiresUniqueRoomIDs(t *testing.T) {
 	config.Rooms[1].ID = config.Rooms[0].ID
 	if err := config.validate(nodes); err == nil {
 		t.Fatal("接受了不同游戏的重复房号")
+	}
+}
+
+// TestRoomAdminNodeBelongsToOneRoom 保护同房可配置多个节点，重复归属在启动时报告两个房号。
+func TestRoomAdminNodeBelongsToOneRoom(t *testing.T) {
+	config := roomAdminConfig{
+		Address: "127.0.0.1:7890",
+		Rooms: []roomAdminRoom{
+			{Game: "landlord", ID: "1001", Nodes: []string{"landlord-01", "landlord-02"}},
+			{Game: "landlord", ID: "1002", Nodes: []string{"landlord-03"}},
+		},
+	}
+	nodes := map[string]string{
+		"landlord-01": "127.0.0.1:19008",
+		"landlord-02": "127.0.0.1:19009",
+		"landlord-03": "127.0.0.1:19010",
+	}
+	if err := config.validate(nodes); err != nil {
+		t.Fatalf("同房多节点配置未通过: %v", err)
+	}
+	config.Rooms[1].Nodes = []string{"landlord-02"}
+	err := config.validate(nodes)
+	if err == nil || !strings.Contains(err.Error(), "landlord-02") ||
+		!strings.Contains(err.Error(), "1001") || !strings.Contains(err.Error(), "1002") {
+		t.Fatalf("应报告冲突节点和两个房号: %v", err)
 	}
 }
 
