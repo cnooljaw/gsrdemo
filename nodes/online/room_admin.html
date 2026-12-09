@@ -351,7 +351,7 @@ input {
 const byID = id => document.getElementById(id);
 const gameNames = {landlord:"斗地主", dhmj:"定海麻将", mole:"打地鼠"};
 const modes = {standby:"待命", serving:"接客中", draining:"排空中", unavailable:"状态未确认", completed:"排空完成"};
-let selected, checked, loading = false;
+let selected, checked, roomRevision = 0, loading = false;
 const path = room => "/api/rooms/" + encodeURIComponent(room.game) + "/" + encodeURIComponent(room.room_id);
 const formatTime = ms => ms ? new Intl.DateTimeFormat("zh-CN", {dateStyle:"short",timeStyle:"medium"}).format(ms) : "—";
 
@@ -371,9 +371,11 @@ async function request(url, body) {
 function render(view) {
   const route = view.route || {};
   const rollout = view.rollout;
+  roomRevision = route.revision ?? 0;
   byID("current-node").textContent = route.game_node || "尚未指定";
-  byID("revision").textContent = route.revision ?? 0;
+  byID("revision").textContent = roomRevision;
   byID("switch-time").textContent = formatTime(rollout?.switched_at_ms);
+  clearStaleCheck(checked);
   const targets = byID("target");
   for (const option of targets.options) option.disabled = option.value === route.game_node;
   if (targets.selectedOptions[0]?.disabled) {
@@ -425,6 +427,13 @@ function clearCheck() {
   byID("confirmation").hidden = true;
 }
 
+function clearStaleCheck(result) {
+  if (!result || roomRevision <= Number(result.revision)) return false;
+  clearCheck();
+  feedback("房间分配已更新，请重新预检。");
+  return true;
+}
+
 function openRoom(room, button) {
   selected = room;
   clearCheck();
@@ -447,6 +456,7 @@ byID("switch-form").addEventListener("submit", async event => {
   try {
     const result = await request(path(room)+"/precheck", {target});
     if (room !== selected || target !== byID("target").value) return;
+    if (clearStaleCheck(result)) return;
     checked = result;
     byID("preview").textContent = (result.current_node || "尚未指定") + " → " + result.target +
       " · 修订号 " + result.revision + " · 实例 " + result.instance_id;
