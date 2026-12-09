@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"time"
 
@@ -66,7 +67,9 @@ func (store gameClaimStore) roomKey(room string) string {
 }
 
 func (service *onlineService) handleGetRoomNode(_ gsr.CommandContext, game, room string) (any, error) {
-	fields, revision, err := service.claims.loadRoom(game, room)
+	ctx, cancel := context.WithTimeout(context.Background(), gameStoreTimeout)
+	defer cancel()
+	fields, revision, err := service.claims.loadRoom(ctx, game, room)
 	if err != nil || fields == nil {
 		return nil, err
 	}
@@ -79,7 +82,10 @@ func (service *onlineService) handleGetRoomNode(_ gsr.CommandContext, game, room
 }
 
 func (service *onlineService) handleGetRoomRollout(_ gsr.CommandContext, game, room string) (any, error) {
-	fields, revision, err := service.claims.loadRoom(game, room)
+	ctx, cancel := context.WithTimeout(context.Background(), gameStoreTimeout)
+	defer cancel()
+	store := service.claims
+	fields, revision, err := store.loadRoom(ctx, game, room)
 	if err != nil || fields == nil {
 		return nil, err
 	}
@@ -101,6 +107,12 @@ func (service *onlineService) handleGetRoomRollout(_ gsr.CommandContext, game, r
 			return nil, errGameClaimUnavailable
 		}
 		record["drained_at_ms"] = drainedAt
+	} else if previousNode := fields["previous_node"]; previousNode != "" {
+		lease, err := store.client.Get(ctx, store.prefix+":lease:"+previousNode).Result()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return nil, errGameClaimUnavailable
+		}
+		record["previous_lease_active"] = lease != "" && lease == fields["previous_instance"]
 	}
 	return record, nil
 }
@@ -134,15 +146,13 @@ func (service *onlineService) handleConfirmRoomDrain(_ gsr.CommandContext, game,
 	}
 }
 
-func (store gameClaimStore) loadRoom(game, room string) (map[string]string, uint64, error) {
+func (store gameClaimStore) loadRoom(ctx context.Context, game, room string) (map[string]string, uint64, error) {
 	if !validOnlineIdentifier(game) || !validOnlineIdentifier(room) {
 		return nil, 0, errInvalidOnlineInput
 	}
 	if store.client == nil {
 		return nil, 0, errGameClaimUnavailable
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), gameStoreTimeout)
-	defer cancel()
 	fields, err := store.client.HGetAll(ctx, store.roomKey(room)).Result()
 	if err != nil {
 		return nil, 0, errGameClaimUnavailable

@@ -100,7 +100,7 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 	}
 }
 
-// TestRoomSwitchWaitsForPreviousDrain 保护排空期间的切换记录，排空确认、旧实例租约到期或换代后可继续滚服。
+// TestRoomSwitchWaitsForPreviousDrain 保护排空期间的切换记录和运维状态，排空确认、租约到期或换代后可继续滚服。
 func TestRoomSwitchWaitsForPreviousDrain(t *testing.T) {
 	const game, room = "landlord", "1001"
 	const oldNode, currentNode, nextNode = "landlord-01", "landlord-02", "landlord-03"
@@ -120,8 +120,8 @@ func TestRoomSwitchWaitsForPreviousDrain(t *testing.T) {
 				t.Fatalf("首次切换失败: %d %v", revision, err)
 			}
 			before, err := service.handleGetRoomRollout(nil, game, room)
-			if err != nil || before == nil {
-				t.Fatalf("首次切换缺少记录: %v %v", before, err)
+			if err != nil || before == nil || before.(map[string]any)["previous_lease_active"] != true {
+				t.Fatalf("首次切换未报告待排空实例持有租约: %v %v", before, err)
 			}
 			if _, err := service.handleSwitchReadyRoomNode(nil, game, room, nextNode, "next", revision, "second"); !errors.Is(err, errRoomDrainPending) {
 				t.Fatalf("原实例未排空仍能切换: %v", err)
@@ -148,6 +148,18 @@ func TestRoomSwitchWaitsForPreviousDrain(t *testing.T) {
 				if remaining, err := service.handleStartGameNode(nil, oldNode, room, "replacement", "old"); remaining <= 0 || err != nil {
 					t.Fatalf("同节点换代失败: %d %v", remaining, err)
 				}
+			}
+			status, err := service.handleGetRoomRollout(nil, game, room)
+			if err != nil || status == nil {
+				t.Fatalf("未读到排空状态: %v %v", status, err)
+			}
+			rollout := status.(map[string]any)
+			if reason == "confirmed" {
+				if rollout["drained_at_ms"] == nil || rollout["previous_lease_active"] != nil {
+					t.Fatalf("排空确认后应返回完成时间: %v", rollout)
+				}
+			} else if rollout["previous_lease_active"] != false || rollout["drained_at_ms"] != nil {
+				t.Fatalf("旧实例失效应解除等待并保留排空未确认: %v", rollout)
 			}
 			if got, err := service.handleSwitchReadyRoomNode(nil, game, room, nextNode, "next", revision, "second"); err != nil || got != revision+1 {
 				t.Fatalf("上一轮解除限制后仍无法切换: %d %v", got, err)

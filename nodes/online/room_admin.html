@@ -401,10 +401,20 @@ function render(view) {
     }
     return row;
   }));
-  const source = rollout?.previous_node || "首次开房";
-  byID("rollout").textContent = rollout ?
-    source + " → " + rollout.game_node + " · " + rollout.operator + " · " +
-    (rollout.drained_at_ms ? "排空完成 " + formatTime(rollout.drained_at_ms) : formatTime(rollout.switched_at_ms)) : "暂无记录";
+  let summary = "暂无记录";
+  if (rollout) {
+    const source = rollout.previous_node || "首次开房";
+    let detail = formatTime(rollout.switched_at_ms);
+    if (rollout.drained_at_ms) {
+      detail = "排空完成 " + formatTime(rollout.drained_at_ms);
+    } else if (rollout.previous_node) {
+      detail = rollout.previous_lease_active
+        ? "等待旧实例排空或租约到期"
+        : "排空未确认，可继续切换";
+    }
+    summary = source + " → " + rollout.game_node + " · " + rollout.operator + " · " + detail;
+  }
+  byID("rollout").textContent = summary;
 }
 
 async function refresh() {

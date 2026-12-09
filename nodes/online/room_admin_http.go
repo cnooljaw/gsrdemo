@@ -94,7 +94,7 @@ func callRoomAdmin(w http.ResponseWriter, r *http.Request, ingress *gsr.HTTPIngr
 	case errors.Is(err, errInvalidOnlineInput):
 		status = http.StatusBadRequest
 	case errors.Is(err, errRoomDrainPending):
-		writeRoomAdminJSON(w, http.StatusConflict, map[string]string{"error": "本房间的旧节点仍在排空，请稍后重试"})
+		writeRoomAdminJSON(w, http.StatusConflict, map[string]string{"error": "上一轮排空尚未确认，旧实例租约仍有效"})
 		return
 	case errors.Is(err, errRoomRouteChanged), errors.Is(err, errRoomTargetChanged), errors.Is(err, errRoomGameMismatch), errors.Is(err, errGameNodeRoomMismatch):
 		status = http.StatusConflict
