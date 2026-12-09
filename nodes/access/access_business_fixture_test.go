@@ -124,7 +124,7 @@ func (service *accessBackendFixture) Handle(self gsr.CommandContext, command run
 			}
 			switch service.scenario {
 			case "login-resume-game":
-				return map[string]any{"game": "landlord", "game_node": "landlord", "claim_id": "game-claim"}, nil
+				return map[string]any{"game": "landlord", "game_node": "landlord", "claim_id": "game-claim", "room_id": testRoomIDs["landlord"]}, nil
 			case "login-game-unavailable":
 				return nil, runtime.NewStatusError(runtime.ErrorClassDomain, "online.game_claim_unavailable", "game claim storage is unavailable")
 			}

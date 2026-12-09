@@ -128,6 +128,39 @@ func verifyRoomEntryRouting(t *testing.T, fixture roomEntryFixture) {
 	}
 }
 
+// TestAccessRejectsOriginalClaimWithoutRoom 保护缺房号的原占用在进入游戏前被拒绝，且不会被当作本次候选释放。
+func TestAccessRejectsOriginalClaimWithoutRoom(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		resumeOnly bool
+		want       []runtime.CommandID
+	}{
+		{"显式恢复", true, []runtime.CommandID{onlinerpc.GetGameCommand}},
+		{"普通入桌遇到原占用", false, []runtime.CommandID{onlinerpc.ClaimRoomGameCommand, onlinerpc.GetGameCommand}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			game := &fixtureGame{name: "landlord"}
+			agent := &agent{session: agentSession{userID: 7, loginID: "login"}, games: []gameComponent{game}}
+			var calls []runtime.CommandID
+			agent.call = func(_ gsr.ServiceContext, node cluster.NodeID, name cluster.ServiceName, command runtime.CommandID, _ ...any) (any, error) {
+				if node != "online" || name != onlinerpc.ServiceName {
+					t.Fatalf("无效的原占用被转发到 %s/%s", node, name)
+				}
+				calls = append(calls, command)
+				return map[string]any{"game": "landlord", "game_node": "landlord-02", "claim_id": "original-claim"}, nil
+			}
+			reply, err := requestWithHandlers(t, agent.protocolHandlers(), demopb.MsgId_C2S_ENTER_TABLE,
+				&demopb.EnterTableRequest{Game: game.Name(), ResumeOnly: test.resumeOnly})
+			if !errors.Is(err, errInvalidBackendReply) || reply.GetMsgId() != uint32(commonv1.MsgId_S2C_ERROR_RESPONSE) || game.Entered() {
+				t.Fatalf("缺房号的原占用未被拒绝: %v %v", reply, err)
+			}
+			if !reflect.DeepEqual(calls, test.want) {
+				t.Fatalf("处理异常回包时发出了意外调用: %v", calls)
+			}
+		})
+	}
+}
+
 // TestAccessUnconfirmedRoomClaimReleasesActualNode 保护丢失房间申请回执后只清理匹配的候选占用。
 func TestAccessUnconfirmedRoomClaimReleasesActualNode(t *testing.T) {
 	for _, isCandidate := range []bool{true, false} {

@@ -112,8 +112,8 @@ func (agent *agent) claimEntry(self gsr.ServiceContext, game, roomID string, res
 	node, _ := claim["game_node"].(string)
 	id, _ := claim["claim_id"].(string)
 	room, _ := claim["room_id"].(string)
-	if name == "" || node == "" || id == "" ||
-		(id == candidate && (name != game || room == "" || (roomID != "" && room != roomID))) {
+	if name == "" || node == "" || id == "" || room == "" ||
+		(id == candidate && (name != game || (roomID != "" && room != roomID))) {
 		if candidate != "" {
 			agent.releaseEntryCandidate(self, game, candidate)
 		}
