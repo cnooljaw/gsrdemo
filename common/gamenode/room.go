@@ -26,11 +26,12 @@ const (
 	Draining RoomMode = "draining"
 )
 
-// Room 保存目录观察到的房间分配。进入排空后沿用本次切换修订号。
+// Room 保存本实例身份及观察到的房间分配。进入排空后沿用本次切换修订号。
 type Room struct {
 	Game          string
 	ID            string
 	Node          cluster.NodeID
+	Instance      string
 	Mode          RoomMode
 	DrainRevision uint64
 }
@@ -47,11 +48,13 @@ func (room *Room) Refresh(self gsr.ServiceContext, timeout time.Duration) error 
 	if err != nil {
 		return err
 	}
-	var target string
+	var target, previousNode, previousInstance string
 	var revision uint64
 	if value != nil {
 		fields, _ := value.(map[string]any)
 		target, _ = fields["game_node"].(string)
+		previousNode, _ = fields["previous_node"].(string)
+		previousInstance, _ = fields["previous_instance_id"].(string)
 		revision, _ = fields["revision"].(uint64)
 		if target == "" || revision == 0 {
 			return errors.New("无效的房间分配回执")
@@ -59,7 +62,8 @@ func (room *Room) Refresh(self gsr.ServiceContext, timeout time.Duration) error 
 	}
 	if target == string(room.Node) {
 		room.Mode = Serving
-	} else if room.Mode == Serving {
+	} else if room.Mode == Serving ||
+		(previousInstance != "" && previousInstance == room.Instance && previousNode == string(room.Node)) {
 		room.Mode, room.DrainRevision = Draining, revision
 	}
 	return nil

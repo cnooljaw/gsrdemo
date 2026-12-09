@@ -37,7 +37,7 @@ func (service *landlordService) handleCheckRoomTarget(self gsr.CommandContext, r
 	if service.room.Mode == gamenode.Draining {
 		return "", errLandlordRoomUnavailable
 	}
-	return service.instance, nil
+	return service.room.Instance, nil
 }
 
 func (service *landlordService) handleGetRoomStatus(_ gsr.CommandContext, roomID string) (map[string]any, error) {
@@ -51,7 +51,7 @@ func (service *landlordService) handleGetRoomStatus(_ gsr.CommandContext, roomID
 	counts := service.liveTables.Counts()
 	return map[string]any{
 		"game": service.room.Game, "room_id": service.room.ID, "game_node": string(service.room.Node),
-		"instance_id": service.instance, "mode": mode, "lease_deadline_ms": service.leaseDeadline.UnixMilli(),
+		"instance_id": service.room.Instance, "mode": mode, "lease_deadline_ms": service.leaseDeadline.UnixMilli(),
 		"waiting_tables": counts.Waiting, "playing_tables": counts.Playing,
 		"settling_tables": counts.Settling, "cleaning_tables": counts.Cleaning,
 	}, nil

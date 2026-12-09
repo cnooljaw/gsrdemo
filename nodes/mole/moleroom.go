@@ -88,7 +88,7 @@ func (service *moleEntryService) handleCheckRoomTarget(self gsr.CommandContext, 
 	if !progress.ready {
 		return "", errAccountingUnavailable
 	}
-	return service.instance, nil
+	return service.room.Instance, nil
 }
 
 func (service *moleEntryService) handleGetRoomStatus(self gsr.CommandContext, roomID string) (map[string]any, error) {
@@ -112,7 +112,7 @@ func (service *moleEntryService) handleGetRoomStatus(self gsr.CommandContext, ro
 	}
 	return map[string]any{
 		"game": moleServiceName, "room_id": roomID, "game_node": string(service.room.Node),
-		"instance_id": service.instance, "mode": string(service.room.Mode), "lease_deadline_ms": progress.leaseDeadlineMS,
+		"instance_id": service.room.Instance, "mode": string(service.room.Mode), "lease_deadline_ms": progress.leaseDeadlineMS,
 		"waiting_tables": uint64(0), "playing_tables": playing, "settling_tables": settling, "cleaning_tables": cleaning,
 		"pending_hits": progress.pendingHits, "held_claims": progress.heldClaims,
 	}, nil

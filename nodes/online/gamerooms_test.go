@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cnooljaw/gsr"
+	"github.com/cnooljaw/gsrdemo/common/gamenode"
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 )
 
@@ -54,7 +55,9 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 		if err := check(self, switchRoom, uint64(2), game, room, newNode, "new", uint64(1), "test"); err != nil {
 			return err
 		}
-		wantRoom := map[string]any{"game_node": newNode, "revision": uint64(2)}
+		wantRoom := map[string]any{
+			"game_node": newNode, "revision": uint64(2), "previous_node": oldNode, "previous_instance_id": "old",
+		}
 		if err := check(self, getRoom, wantRoom, game, room); err != nil {
 			return err
 		}
@@ -150,6 +153,49 @@ func TestRoomSwitchWaitsForPreviousDrain(t *testing.T) {
 				t.Fatalf("上一轮解除限制后仍无法切换: %d %v", got, err)
 			}
 		})
+	}
+}
+
+// TestStandbyGameNodeDetectsDrainAfterMissedAssignment 保护错过接客分配的旧实例能排空，同名新实例继续待命。
+func TestStandbyGameNodeDetectsDrainAfterMissedAssignment(t *testing.T) {
+	const game, room, oldNode, currentNode = "landlord", "1001", "landlord-01", "landlord-02"
+	store := gameClaimStore{client: startClaimRedis(t), prefix: "test:missed-assignment"}
+	service := newOnlineService(store)
+	openTestRoom(t, service, game, room, oldNode, "old")
+	if _, err := service.handleStartGameNode(nil, currentNode, room, "current", ""); err != nil {
+		t.Fatal(err)
+	}
+	revision, err := service.handleSwitchReadyRoomNode(nil, game, room, currentNode, "current", 1, "test")
+	if err != nil || revision != 2 {
+		t.Fatalf("切换失败: %d %v", revision, err)
+	}
+	address, _ := startOnline(t, store)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := runOnlineAccess(ctx, address, "admin", t.TempDir(), func(self gsr.ServiceContext) error {
+		old := gamenode.Room{Game: game, ID: room, Node: oldNode, Instance: "old", Mode: gamenode.Standby}
+		replacement := old
+		replacement.Instance = "replacement"
+		if err := replacement.Refresh(self, time.Second); err != nil {
+			return err
+		}
+		if replacement.Mode != gamenode.Standby || replacement.DrainRevision != 0 {
+			return fmt.Errorf("同名新实例误领了旧排空任务: %+v", replacement)
+		}
+		if err := old.Refresh(self, time.Second); err != nil {
+			return err
+		}
+		if old.Mode != gamenode.Draining || old.DrainRevision != revision {
+			return fmt.Errorf("错过接客分配的原实例未进入排空: %+v", old)
+		}
+		confirmed, err := gamenode.ConfirmRoomDrain(self, time.Second, game, room, old.Node, old.Instance, revision)
+		if err != nil || confirmed <= 0 {
+			return fmt.Errorf("原实例排空未获确认: %d %v", confirmed, err)
+		}
+		return expectOnlineCall(self, onlinerpc.GetRoomNodeCommand,
+			map[string]any{"game_node": currentNode, "revision": revision}, game, room)
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

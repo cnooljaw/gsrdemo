@@ -23,7 +23,6 @@ const (
 
 type moleEntryService struct {
 	room           gamenode.Room
-	instance       string
 	settlementNode cluster.NodeID
 	dispatcher     *gsr.Dispatcher
 }
@@ -32,8 +31,8 @@ var _ gsr.Service = (*moleEntryService)(nil)
 
 func newMoleEntryService(node, settlementNode cluster.NodeID, roomID, instance string) *moleEntryService {
 	service := &moleEntryService{
-		room:     gamenode.Room{Game: moleServiceName, ID: roomID, Node: node, Mode: gamenode.Standby},
-		instance: instance, settlementNode: settlementNode,
+		room:           gamenode.Room{Game: moleServiceName, ID: roomID, Node: node, Instance: instance, Mode: gamenode.Standby},
+		settlementNode: settlementNode,
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		moleEnterGameCommand:            service.handleEnterGame,
@@ -71,7 +70,7 @@ func (service *moleEntryService) handleEnterGame(self gsr.CommandContext, userID
 	}
 	claim, _ := value.(map[string]any)
 	if claim["game"] != moleServiceName || claim["game_node"] != string(service.room.Node) || claim["claim_id"] != claimID ||
-		claim["instance_id"] != service.instance || claim["room_id"] != service.room.ID {
+		claim["instance_id"] != service.room.Instance || claim["room_id"] != service.room.ID {
 		return nil, errMoleClaimMismatch
 	}
 	if service.room.Mode == gamenode.Standby {

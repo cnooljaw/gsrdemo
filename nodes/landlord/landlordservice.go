@@ -58,7 +58,6 @@ type landlordService struct {
 	dispatcher     *gsr.Dispatcher
 	leaseOwner     runtime.ServiceID
 	leaseDeadline  time.Time
-	instance       string
 	room           gamenode.Room
 	liveTables     gametable.LiveTables
 }
@@ -70,8 +69,7 @@ func newLandlordService(journal landlordJournal, node, settlementNode cluster.No
 		tables:         gametable.NewDirectory[runtime.ServiceID](3),
 		journal:        journal,
 		settlementNode: settlementNode,
-		instance:       instance,
-		room:           gamenode.Room{Game: landlordName, ID: roomID, Node: node, Mode: gamenode.Standby},
+		room:           gamenode.Room{Game: landlordName, ID: roomID, Node: node, Instance: instance, Mode: gamenode.Standby},
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		resolveCommand:               service.handleResolve,
@@ -181,7 +179,7 @@ func (service *landlordService) handleResolve(self gsr.CommandContext, uid uint6
 		tableID = gametable.ID(id)
 		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 		attack := newAttackService(tableID, service.journal, nil, service.settlementNode)
-		attack.leaseDeadline, attack.instance = service.leaseDeadline, service.instance
+		attack.leaseDeadline, attack.instance = service.leaseDeadline, service.room.Instance
 		attack.node, attack.roomID = service.room.Node, service.room.ID
 		tableService, err := self.CreateService(ctx, attack)
 		cancel()
@@ -199,7 +197,7 @@ func (service *landlordService) handleResume(self gsr.CommandContext, uid uint64
 	if uid == 0 || !validIdentity(login) || !validIdentity(claimID) {
 		return nil, errLandlordInput
 	}
-	if err := checkLandlordClaim(self, uid, login, claimID, service.room.Node, service.instance, service.room.ID); err != nil {
+	if err := checkLandlordClaim(self, uid, login, claimID, service.room.Node, service.room.Instance, service.room.ID); err != nil {
 		return nil, err
 	}
 	tableID := service.tables.TableFor(uid)

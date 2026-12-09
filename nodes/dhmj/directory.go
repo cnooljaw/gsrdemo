@@ -60,7 +60,6 @@ type directory struct {
 	dispatcher    *gsr.Dispatcher
 	leaseOwner    runtime.ServiceID
 	leaseDeadline time.Time
-	instance      string
 	room          gamenode.Room
 	liveTables    gametable.LiveTables
 }
@@ -69,11 +68,10 @@ var _ gsr.Service = (*directory)(nil)
 
 func newDirectory(rules roomRules, journal settlementJournal, node cluster.NodeID, roomID, instance string) *directory {
 	service := &directory{
-		tables:   gametable.NewDirectory[runtime.ServiceID](seatCount),
-		journal:  journal,
-		rules:    rules,
-		instance: instance,
-		room:     gamenode.Room{Game: directoryName, ID: roomID, Node: node, Mode: gamenode.Standby},
+		tables:  gametable.NewDirectory[runtime.ServiceID](seatCount),
+		journal: journal,
+		rules:   rules,
+		room:    gamenode.Room{Game: directoryName, ID: roomID, Node: node, Instance: instance, Mode: gamenode.Standby},
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		resolveCommand:               service.handleResolve,
@@ -177,7 +175,7 @@ func (service *directory) handleResolve(self gsr.CommandContext, uid uint64, log
 		tableID = gametable.ID(id)
 		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 		attack := newAttackService(tableID, service.rules, service.journal)
-		attack.leaseDeadline, attack.instance = service.leaseDeadline, service.instance
+		attack.leaseDeadline, attack.instance = service.leaseDeadline, service.room.Instance
 		attack.node, attack.roomID, attack.directoryID = service.room.Node, service.room.ID, self.Self()
 		tableService, err := self.CreateService(ctx, attack)
 		cancel()
@@ -195,7 +193,7 @@ func (service *directory) handleResume(self gsr.CommandContext, uid uint64, logi
 	if uid == 0 || !validIdentity(login) || !validIdentity(claimID) {
 		return nil, errStaleLogin
 	}
-	if err := checkGameClaim(self, uid, login, claimID, service.room.Node, service.instance, service.room.ID); err != nil {
+	if err := checkGameClaim(self, uid, login, claimID, service.room.Node, service.room.Instance, service.room.ID); err != nil {
 		return nil, err
 	}
 	if !leaseValid(service.leaseDeadline, time.Now()) {

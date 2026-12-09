@@ -70,7 +70,12 @@ func (service *onlineService) handleGetRoomNode(_ gsr.CommandContext, game, room
 	if err != nil || fields == nil {
 		return nil, err
 	}
-	return map[string]any{"game_node": fields["node"], "revision": revision}, nil
+	route := map[string]any{"game_node": fields["node"], "revision": revision}
+	if fields["drained_at_ms"] == "0" && fields["previous_node"] != "" && fields["previous_instance"] != "" {
+		route["previous_node"] = fields["previous_node"]
+		route["previous_instance_id"] = fields["previous_instance"]
+	}
+	return route, nil
 }
 
 func (service *onlineService) handleGetRoomRollout(_ gsr.CommandContext, game, room string) (any, error) {
