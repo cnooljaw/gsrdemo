@@ -361,7 +361,8 @@ input {
 const byID = id => document.getElementById(id);
 const gameNames = {landlord:"斗地主", dhmj:"定海麻将", mole:"打地鼠"};
 const modes = {standby:"待命", serving:"接客中", draining:"排空中", unavailable:"状态未确认", completed:"排空完成"};
-let selected, checked, roomRevision = 0, precheckVersion = 0, loading = false;
+const switchConfirmed = "切换已确认。可在上方查看旧节点的排空进度。";
+let selected, checked, pendingSwitch, roomRevision = 0, precheckVersion = 0, loading = false;
 const path = room => "/api/rooms/" + encodeURIComponent(room.game) + "/" + encodeURIComponent(room.room_id);
 const formatTime = ms => ms ? new Intl.DateTimeFormat("zh-CN", {dateStyle:"short",timeStyle:"medium"}).format(ms) : "—";
 
@@ -374,7 +375,11 @@ async function request(url, body) {
   const options = body === undefined ? {} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)};
   const response = await fetch(url, options);
   const value = await response.json();
-  if (!response.ok) throw new Error(value.error || "请求失败");
+  if (!response.ok) {
+    const error = new Error(value.error || "请求失败");
+    error.status = response.status;
+    throw error;
+  }
   return value;
 }
 
@@ -437,6 +442,13 @@ async function refresh() {
     if (room !== selected) return;
     render(view);
     byID("refresh-error").textContent = "";
+    const operation = pendingSwitch, rollout = view.rollout;
+    if (operation && rollout?.game_node === operation.target && rollout.instance_id === operation.instance_id &&
+      rollout.operator === operation.operator && Number.isSafeInteger(rollout.revision) &&
+      rollout.revision === Number(operation.revision) + 1) {
+      pendingSwitch = undefined;
+      feedback(switchConfirmed);
+    }
     // 只用预检完成后发出的状态查询核对该次预检。
     if (preflight && preflight === checked) {
       const instance = view.nodes.find(({node}) => node === preflight.target)?.status?.instance_id;
@@ -468,6 +480,7 @@ function clearStaleCheck(result) {
 
 function openRoom(room, button) {
   selected = room;
+  pendingSwitch = undefined;
   clearCheck();
   feedback("");
   byID("refresh-error").textContent = "";
@@ -484,6 +497,7 @@ function openRoom(room, button) {
 byID("switch-form").addEventListener("submit", async event => {
   event.preventDefault();
   const room = selected, target = byID("target").value;
+  pendingSwitch = undefined;
   clearCheck();
   const version = precheckVersion;
   byID("precheck").disabled = true;
@@ -511,9 +525,12 @@ byID("confirm").addEventListener("click", async () => {
   byID("precheck").disabled = true;
   try {
     await request(path(room)+"/switch", operation);
-    if (room === selected) feedback("切换已确认。可在上方查看旧节点的排空进度。");
+    if (room === selected) feedback(switchConfirmed);
   } catch (error) {
-    if (room === selected) feedback("切换未获确认：" + error.message + "。请先核对当前分配。", true);
+    if (room === selected) {
+      if (error.status === undefined || error.status >= 500) pendingSwitch = operation;
+      feedback("切换未获确认：" + error.message + "。请先核对当前分配。", true);
+    }
   } finally {
     byID("precheck").disabled = false;
     refresh();
