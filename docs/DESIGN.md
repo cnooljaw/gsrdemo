@@ -139,6 +139,8 @@ Online 的[滚服控制台](../nodes/online/README.md#滚服控制台)通过 GSR
 
 ### 4.1 同房间滚服
 
+斗地主从预检到旧节点退出的完整代码走查见[同房滚服设计与调用链](ROOM-ROLLOUT.md)。
+
 配置按游戏、房间和候选节点组织。一个游戏可有多间房，同一 NodeID 只属于一间房。`room_admin.rooms` 每条登记一间房，`nodes` 列出候选节点，实际接客节点由 Online 的房间分配决定。
 
 同一房间通常由一个节点接客。滚服期间，旧节点和新节点共用房号，使用不同 NodeID，各自续约。NodeID 用于 Cluster 寻址，实例 ID 区分同一 NodeID 启动的不同进程。
