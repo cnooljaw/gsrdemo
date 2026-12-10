@@ -17,7 +17,7 @@ import (
 
 type tableCleanupContext struct {
 	gsr.CommandContext
-	directory         *landlordService
+	directory         *roomService
 	exited            bool
 	releaseError      error
 	errorAfterRelease bool
@@ -60,7 +60,7 @@ func (self *tableCleanupContext) CallName(_ context.Context, name cluster.Servic
 	return value, err
 }
 
-func occupiedLandlordTable() (*attackService, *landlordService) {
+func occupiedLandlordTable() (*attackService, *roomService) {
 	service := newAttackService("table-cleanup", landlordJournal{}, nil, "settlement")
 	for i := range service.game.Players {
 		uid, membership := uint64(i+1), fmt.Sprintf("member-%d", i)
@@ -70,8 +70,8 @@ func occupiedLandlordTable() (*attackService, *landlordService) {
 }
 
 // directoryForLandlordTables 为直接创建的牌桌配套真实目录，不用通用后端冒充目录命令。
-func directoryForLandlordTables(tables ...*attackService) *landlordService {
-	directory := newLandlordTestDirectory("settlement")
+func directoryForLandlordTables(tables ...*attackService) *roomService {
+	directory := newTestRoomService("settlement")
 	for _, seed := range landlordTableSeeds(tables...) {
 		seed.register(directory, 1)
 	}
@@ -254,7 +254,7 @@ func TestDetachedTableKeepsPendingParticipants(t *testing.T) {
 // TestEmptyTableWaitsOnlyForValidReservations 保护首次 Join 前或最后成员离开后的空桌等待有效预留，预留过期后一起回收。
 func TestEmptyTableWaitsOnlyForValidReservations(t *testing.T) {
 	service := newAttackService("new-table", landlordJournal{}, nil, "settlement")
-	directory := newLandlordTestDirectory("settlement")
+	directory := newTestRoomService("settlement")
 	directory.tables.Add(service.game.tableID, 1)
 	unjoined, err := directory.handleResolve(nil, 1, "login")
 	if err != nil {

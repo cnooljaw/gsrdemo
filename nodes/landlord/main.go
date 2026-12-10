@@ -34,7 +34,7 @@ func loadLandlordConfig(path string) (landlordConfig, error) {
 	}
 	listen := config.Node.Listen
 	if !validIdentity(listen) || len(listen) > 95 || strings.ContainsAny(listen, "/\\") ||
-		(listen != landlordName && !strings.HasPrefix(listen, landlordName+"-")) {
+		(listen != gameName && !strings.HasPrefix(listen, gameName+"-")) {
 		return config, errors.New("斗地主 listen 必须为 landlord 或 landlord-*")
 	}
 	if !validIdentity(config.RoomID) {

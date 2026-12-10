@@ -26,10 +26,10 @@ func (backend *claimTestOnline) Handle(self gsr.CommandContext, cmd runtime.Comm
 			backend.roomError = nil
 			return nil, err
 		}
-		if args[0] != landlordName || args[1] != landlordTestRoom {
+		if args[0] != gameName || args[1] != landlordTestRoom {
 			return nil, nil
 		}
-		return map[string]any{"game_node": landlordName, "revision": uint64(1)}, nil
+		return map[string]any{"game_node": landlordTestNode, "revision": uint64(1)}, nil
 	}
 	uid := args[0].(uint64)
 	switch cmd {
@@ -41,7 +41,7 @@ func (backend *claimTestOnline) Handle(self gsr.CommandContext, cmd runtime.Comm
 			backend.claims[uid] = args[4].(string)
 		}
 		if id := backend.claims[uid]; id != "" {
-			return map[string]any{"game": landlordName, "game_node": landlordName, "claim_id": id,
+			return map[string]any{"game": gameName, "game_node": landlordTestNode, "claim_id": id,
 				"room_id": landlordTestRoom, "instance_id": landlordTestInstance}, nil
 		}
 		return nil, nil
@@ -116,7 +116,7 @@ func TestLandlordJoinRequiresAccountClaim(t *testing.T) {
 	const removedJoinCommand runtime.CommandID = 1
 	routes := map[cluster.NodeID]string{}
 	startClaimTestOnline(t, routes, nil)
-	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: newLandlordTestDirectory("settlement")})
+	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: newTestRoomService("settlement")})
 	route := landlordTestValue(t, routes, "landlord", landlordrpc.ServiceName, landlordrpc.ResolveCommand, uid, "login").(map[string]any)
 	name := route["service_name"].(string)
 	args := []any{uid, "login", "access-01", "agent", route["membership"]}
@@ -191,7 +191,7 @@ func TestLandlordResumeDoesNotCreateSeat(t *testing.T) {
 	uid := uint64(1)
 	routes := map[cluster.NodeID]string{}
 	startClaimTestOnline(t, routes, map[uint64]string{uid: "lost-table"})
-	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: newLandlordTestDirectory("settlement")})
+	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: newTestRoomService("settlement")})
 	if _, err := landlordTestRPC(t, routes, "landlord", landlordrpc.ServiceName, landlordrpc.ResumeCommand, uid, "login", "lost-table"); !errors.Is(err, errLandlordOriginalTableGone) {
 		t.Fatalf("找不到原桌仍然恢复：%v", err)
 	}

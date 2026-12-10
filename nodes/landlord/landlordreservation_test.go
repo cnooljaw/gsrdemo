@@ -40,7 +40,7 @@ func TestRoomDrainRequiresTableCleanupBeforeExit(t *testing.T) {
 		{table.Cleared, runtime.ErrMailboxFull, 0, "draining"},
 	} {
 		self := &tableSweepContext{sendErr: test.sendErr}
-		directory := newLandlordTestDirectory("settlement")
+		directory := newTestRoomService("settlement")
 		directory.room.ID, directory.room.Mode, directory.room.DrainRevision = "1001", gamenode.Draining, 7
 		directory.leaseOwner = self.Source()
 		directory.liveTables.Track("table", 2)
@@ -58,7 +58,7 @@ func TestRoomDrainRequiresTableCleanupBeforeExit(t *testing.T) {
 
 // TestReservationReconcileRejectsInvalidSourceOrRoster 保护零来源和重复成员快照不能驱动目录回收。
 func TestReservationReconcileRejectsInvalidSourceOrRoster(t *testing.T) {
-	service := newLandlordTestDirectory("settlement")
+	service := newTestRoomService("settlement")
 	service.tables.Add("table", 1)
 	service.tables.Reserve("table", table.Member{UserID: 1, LoginID: "login", Membership: "member"}, time.Now().Add(-time.Second))
 	if _, err := service.handleReconcileReservations(&remoteReservationContext{}, "table", [3]table.Member{}, table.Waiting); err != runtime.ErrUnknownCommand {
@@ -76,7 +76,7 @@ func TestReservationReconcileRejectsInvalidSourceOrRoster(t *testing.T) {
 // TestRoomStatusCountsTableAfterRouteRemoval 保护已移除目录路由的存活桌仍显示待结算或清理中。
 func TestRoomStatusCountsTableAfterRouteRemoval(t *testing.T) {
 	attack := newAttackService("draining-table", landlordJournal{}, nil, "settlement")
-	directory := newLandlordTestDirectory("settlement")
+	directory := newTestRoomService("settlement")
 	directory.room.ID, directory.room.Mode = "1001", gamenode.Draining
 	directory.liveTables.Track(attack.game.tableID, 1)
 	self := &tableCleanupContext{directory: directory}
@@ -105,7 +105,7 @@ func TestRoomStatusCountsTableAfterRouteRemoval(t *testing.T) {
 // TestReservationReconcileFailureKeepsEmptyTable 保护目录核对失败时空桌保留原预留，积压 Tick 退避，成功确认无预留后才退出。
 func TestReservationReconcileFailureKeepsEmptyTable(t *testing.T) {
 	service := newAttackService("table", landlordJournal{}, nil, "settlement")
-	directory := newLandlordTestDirectory("settlement")
+	directory := newTestRoomService("settlement")
 	directory.tables.Add("table", 1)
 	directory.tables.Reserve("table", table.Member{UserID: 1, LoginID: "login", Membership: "member"}, time.Now().Add(-time.Second))
 	self := &tableCleanupContext{directory: directory, reconcileError: context.DeadlineExceeded}
@@ -129,7 +129,7 @@ func TestReservationReconcileFailureKeepsEmptyTable(t *testing.T) {
 
 // TestResolveRefreshesReservation 保护续期后的 Join 使用新身份，旧期限到期不释放新预留。
 func TestResolveRefreshesReservation(t *testing.T) {
-	service := newLandlordTestDirectory("settlement")
+	service := newTestRoomService("settlement")
 	service.tables.Add("table", 1)
 	now := time.Now()
 	old := table.Member{UserID: 1, LoginID: "old-login", Membership: "old-member"}

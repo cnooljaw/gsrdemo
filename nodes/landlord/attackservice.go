@@ -54,7 +54,7 @@ func newAttackService(tableID table.ID, journal landlordJournal, pending *landlo
 		game:       newAttackGame(tableID),
 		settlement: roundSettlement{journal: journal, operation: pending, node: settlementNode},
 		recovery:   pending != nil,
-		node:       landlordName,
+		node:       gameName,
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		tableJoinGameCommand: service.handleJoinGame,
@@ -99,7 +99,7 @@ func (service *attackService) handleTick(self gsr.CommandContext) error {
 	// 平时沿用牌桌已有的目录核对。账务恢复实例没有牌桌路由，临近截止时单独读取。
 	if !service.leaseDeadline.IsZero() && time.Until(service.leaseDeadline) <= 2*reservationCheckInterval {
 		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-		value, err := self.CallName(ctx, landlordName, readNodeLeaseCommand)
+		value, err := self.CallName(ctx, roomServiceName, readNodeLeaseCommand)
 		cancel()
 		if err == nil {
 			if deadline, ok := value.(time.Time); ok && deadline.After(service.leaseDeadline) {
@@ -176,7 +176,7 @@ func (service *attackService) reconcileReservations(self gsr.ServiceContext) (bo
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
-	value, err := self.CallName(ctx, landlordName, reconcileReservationsCommand, string(service.game.tableID), members, service.drainStage())
+	value, err := self.CallName(ctx, roomServiceName, reconcileReservationsCommand, string(service.game.tableID), members, service.drainStage())
 	if err != nil {
 		return false, err
 	}
@@ -241,7 +241,7 @@ func (service *attackService) releaseDetachedPlayers(self gsr.ServiceContext) (b
 
 func (service *attackService) releaseRoute(self gsr.ServiceContext, player landlordPlayer) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-	value, err := self.CallName(ctx, landlordName, releaseCommand, player.UserID, player.LoginID, string(service.game.tableID), player.Membership, service.game.Phase == "waiting")
+	value, err := self.CallName(ctx, roomServiceName, releaseCommand, player.UserID, player.LoginID, string(service.game.tableID), player.Membership, service.game.Phase == "waiting")
 	cancel()
 	if err != nil {
 		service.releaseRetryAt = time.Now().Add(releaseRetryDelay)
@@ -304,7 +304,7 @@ func (service *attackService) handleJoinGame(self gsr.CommandContext, uid uint64
 		return nil, errLandlordStale
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-	allowed, err := self.CallName(ctx, landlordName, checkRouteCommand, uid, login, string(service.game.tableID), membership)
+	allowed, err := self.CallName(ctx, roomServiceName, checkRouteCommand, uid, login, string(service.game.tableID), membership)
 	cancel()
 	if err != nil {
 		return nil, err
@@ -392,7 +392,7 @@ func (service *attackService) handleReady(self gsr.CommandContext, uid uint64, l
 	dealt := next.markReady(seat)
 	if dealt {
 		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-		_, err := self.CallName(ctx, landlordName, checkRoundStartCommand, string(next.tableID))
+		_, err := self.CallName(ctx, roomServiceName, checkRoundStartCommand, string(next.tableID))
 		cancel()
 		if err != nil {
 			return false, err
@@ -401,7 +401,7 @@ func (service *attackService) handleReady(self gsr.CommandContext, uid uint64, l
 		if err != nil {
 			return false, err
 		}
-		if err := self.SendName(landlordName, sealCommand, string(next.tableID), true); err != nil {
+		if err := self.SendName(roomServiceName, sealCommand, string(next.tableID), true); err != nil {
 			return false, err
 		}
 		next.deal(deck, rand.IntN(3), time.Now())

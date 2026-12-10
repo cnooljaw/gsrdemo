@@ -9,7 +9,7 @@ import (
 	"github.com/cnooljaw/gsrdemo/common/table"
 )
 
-func (service *landlordService) handleRefreshRoomRoute(self gsr.CommandContext) (uint64, error) {
+func (service *roomService) handleRefreshRoomRoute(self gsr.CommandContext) (uint64, error) {
 	if self.Source() == 0 || self.Source() != service.leaseOwner {
 		return 0, runtime.ErrUnknownCommand
 	}
@@ -24,7 +24,7 @@ func (service *landlordService) handleRefreshRoomRoute(self gsr.CommandContext) 
 	return service.room.DrainRevision, nil
 }
 
-func (service *landlordService) handleCheckRoomTarget(self gsr.CommandContext, roomID string) (string, error) {
+func (service *roomService) handleCheckRoomTarget(self gsr.CommandContext, roomID string) (string, error) {
 	if service.room.ID != roomID {
 		return "", errLandlordRoomUnavailable
 	}
@@ -40,7 +40,7 @@ func (service *landlordService) handleCheckRoomTarget(self gsr.CommandContext, r
 	return service.room.Instance, nil
 }
 
-func (service *landlordService) handleGetRoomStatus(_ gsr.CommandContext, roomID string) (map[string]any, error) {
+func (service *roomService) handleGetRoomStatus(_ gsr.CommandContext, roomID string) (map[string]any, error) {
 	if service.room.ID != roomID {
 		return nil, errLandlordRoomUnavailable
 	}
@@ -58,7 +58,7 @@ func (service *landlordService) handleGetRoomStatus(_ gsr.CommandContext, roomID
 }
 
 // 开局只在最终准备时确认一次接客节点，已经开局的托管和出牌沿用本桌。
-func (service *landlordService) handleCheckRoundStart(self gsr.CommandContext, id string) error {
+func (service *roomService) handleCheckRoundStart(self gsr.CommandContext, id string) error {
 	exists, err := service.checkTableSource(self, table.ID(id))
 	if err != nil {
 		return err

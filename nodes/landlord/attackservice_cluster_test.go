@@ -21,12 +21,12 @@ import (
 	gametable "github.com/cnooljaw/gsrdemo/common/table"
 )
 
-const landlordTestRoom, landlordTestInstance = "1001", "fixture"
+const landlordTestNode, landlordTestRoom, landlordTestInstance = "landlord", "1001", "fixture"
 
-func newLandlordTestDirectory(settlementNode cluster.NodeID) *landlordService {
-	directory := newLandlordService(landlordJournal{}, landlordName, settlementNode, landlordTestRoom, landlordTestInstance)
-	directory.room.Mode = gamenode.Serving
-	return directory
+func newTestRoomService(settlementNode cluster.NodeID) *roomService {
+	room := newRoomService(landlordJournal{}, landlordTestNode, settlementNode, landlordTestRoom, landlordTestInstance)
+	room.room.Mode = gamenode.Serving
+	return room
 }
 
 type landlordTestMain struct {
@@ -47,7 +47,7 @@ func (main *landlordTestMain) OnStart(ctx context.Context, self gsr.ServiceConte
 	}
 	ids := make(map[string]runtime.ServiceID, len(main.services))
 	for name, service := range main.services {
-		if name == landlordName && main.node == landlordName {
+		if name == roomServiceName && main.node == landlordTestNode {
 			continue
 		}
 		id, err := start(name, service)
@@ -56,11 +56,11 @@ func (main *landlordTestMain) OnStart(ctx context.Context, self gsr.ServiceConte
 		}
 		ids[name] = id
 	}
-	if directory := main.services[landlordName]; directory != nil && main.node == landlordName {
+	if directory := main.services[roomServiceName]; directory != nil && main.node == landlordTestNode {
 		if fixture, ok := directory.(*landlordTestDirectory); ok {
 			fixture.bind(ids)
 		}
-		if _, err := start(landlordName, directory); err != nil {
+		if _, err := start(roomServiceName, directory); err != nil {
 			return err
 		}
 	}
@@ -107,7 +107,7 @@ func landlordTableSeeds(tables ...*attackService) []landlordTableSeed {
 	return seeds
 }
 
-func (seed landlordTableSeed) register(directory *landlordService, id runtime.ServiceID) {
+func (seed landlordTableSeed) register(directory *roomService, id runtime.ServiceID) {
 	directory.tables.Add(seed.id, id)
 	now := time.Now()
 	occupied := false
@@ -124,7 +124,7 @@ func (seed landlordTableSeed) register(directory *landlordService, id runtime.Se
 }
 
 func directoryForLandlordClusterTables(tables ...*attackService) *landlordTestDirectory {
-	directory := newLandlordTestDirectory("settlement")
+	directory := newTestRoomService("settlement")
 	for _, service := range tables {
 		service.roomID, service.instance = landlordTestRoom, landlordTestInstance
 	}
@@ -263,7 +263,7 @@ func joinLandlordTest(t *testing.T, routes map[cluster.NodeID]string, uid uint64
 	if err != nil {
 		t.Fatal(err)
 	}
-	claim := landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, login, landlordName, landlordTestRoom, candidate).(map[string]any)
+	claim := landlordTestValue(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, login, gameName, landlordTestRoom, candidate).(map[string]any)
 	resume := claim["claim_id"] != candidate
 	command, args := runtime.CommandID(landlordrpc.ResolveCommand), []any{uid, login}
 	if resume {
@@ -299,7 +299,7 @@ type landlordReadyContext struct {
 var _ gsr.CommandContext = (*landlordReadyContext)(nil)
 
 func (self *landlordReadyContext) SendName(name cluster.ServiceName, cmd runtime.CommandID, args ...any) error {
-	if name == landlordName && cmd == sealCommand {
+	if name == roomServiceName && cmd == sealCommand {
 		self.probe.sealAttempts++
 		if self.probe.sealAttempts == 1 {
 			return runtime.ErrMailboxFull
@@ -501,7 +501,7 @@ var _ gsr.CommandContext = (*landlordReclaimContext)(nil)
 
 func (*landlordReclaimContext) Source() runtime.ServiceID { return 1 }
 func (self *landlordReclaimContext) CallName(ctx context.Context, name cluster.ServiceName, cmd runtime.CommandID, args ...any) (any, error) {
-	if name == landlordName && cmd == releaseCommand && args[0] == self.blockedUID {
+	if name == roomServiceName && cmd == releaseCommand && args[0] == self.blockedUID {
 		return nil, runtime.ErrMailboxFull
 	}
 	return self.CommandContext.CallName(ctx, name, cmd, args...)
@@ -541,7 +541,7 @@ func TestReclaimedMembersPushEvents(t *testing.T) {
 					bind(ids)
 					for _, uid := range []uint64{1, 2} {
 						member := gametable.Member{UserID: uid, LoginID: "new-login", Membership: "new-membership"}
-						directory.Service.(*landlordService).tables.Reserve(tableID, member, time.Now().Add(reservationTimeout))
+						directory.Service.(*roomService).tables.Reserve(tableID, member, time.Now().Add(reservationTimeout))
 					}
 				}
 			}
@@ -599,7 +599,7 @@ func TestJoinReclaimPushesCurrentMembers(t *testing.T) {
 			joining := gametable.Member{UserID: 4, LoginID: "login", Membership: "new-member"}
 			directory.bind = func(ids map[string]runtime.ServiceID) {
 				bind(ids)
-				tables := &directory.Service.(*landlordService).tables
+				tables := &directory.Service.(*roomService).tables
 				tables.Release(tableID, old)
 				tables.Reserve(tableID, joining, time.Now().Add(reservationTimeout))
 			}
@@ -647,7 +647,7 @@ func (probe *landlordLeaveProbe) Handle(self gsr.CommandContext, cmd runtime.Com
 	if cmd == 98 {
 		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 		defer cancel()
-		return self.CallName(ctx, landlordName, releaseCommand, args...)
+		return self.CallName(ctx, roomServiceName, releaseCommand, args...)
 	}
 	if cmd == 99 {
 		return int64(probe.releaseCalls), nil
@@ -728,27 +728,27 @@ func TestLandlordDirectoryAcceptsOnlyOwningTable(t *testing.T) {
 	name := string(tableServiceName(mainTable.game.tableID))
 	otherName := string(tableServiceName(otherTable.game.tableID))
 	routes := make(map[cluster.NodeID]string)
-	startLandlordTestNode(t, routes, landlordName, map[string]gsr.Service{
-		landlordName: directory,
-		name:         &landlordLeaveProbe{attackService: mainTable},
-		otherName:    &landlordLeaveProbe{attackService: otherTable},
+	startLandlordTestNode(t, routes, landlordTestNode, map[string]gsr.Service{
+		roomServiceName: directory,
+		name:            &landlordLeaveProbe{attackService: mainTable},
+		otherName:       &landlordLeaveProbe{attackService: otherTable},
 	})
 	for _, command := range []runtime.CommandID{checkRouteCommand, sealCommand, releaseCommand, reconcileReservationsCommand} {
-		_, err := landlordTestRPC(t, routes, landlordName, landlordName, command)
+		_, err := landlordTestRPC(t, routes, landlordTestNode, roomServiceName, command)
 		if !errors.Is(err, runtime.ErrUnknownCommand) {
 			t.Fatalf("跨节点目录命令 %d 未被拒绝：%v", command, err)
 		}
 	}
 	args := []any{uint64(1), "login", "table-cleanup", "member-0", true}
-	if _, err := landlordTestRPC(t, routes, landlordName, otherName, 98, args...); !errors.Is(err, runtime.ErrUnknownCommand) {
+	if _, err := landlordTestRPC(t, routes, landlordTestNode, otherName, 98, args...); !errors.Is(err, runtime.ErrUnknownCommand) {
 		t.Fatalf("其他本地桌可以释放原桌成员：%v", err)
 	}
-	if released := landlordTestValue(t, routes, landlordName, name, 98, args...); released != true {
+	if released := landlordTestValue(t, routes, landlordTestNode, name, 98, args...); released != true {
 		t.Fatalf("本桌释放未被确认：%v", released)
 	}
 }
 
-type landlordSlowRelease struct{ *landlordService }
+type landlordSlowRelease struct{ *roomService }
 
 var _ gsr.Service = (*landlordSlowRelease)(nil)
 
@@ -756,7 +756,7 @@ func (directory *landlordSlowRelease) Handle(self gsr.CommandContext, cmd runtim
 	if cmd == releaseCommand {
 		time.Sleep(1100 * time.Millisecond)
 	}
-	return directory.landlordService.Handle(self, cmd, args...)
+	return directory.roomService.Handle(self, cmd, args...)
 }
 
 // TestSlowMemberReleaseKeepsSnapshotResponsive 保护目录释放超过 Call 预算时，Pulse 退避使积压 Tick 不会饿死本桌快照。
@@ -766,7 +766,7 @@ func TestSlowMemberReleaseKeepsSnapshotResponsive(t *testing.T) {
 	directory := directoryForLandlordClusterTables(table)
 	routes := map[cluster.NodeID]string{}
 	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{
-		landlordrpc.ServiceName:                      &landlordTestDirectory{Service: &landlordSlowRelease{directory.Service.(*landlordService)}, bind: directory.bind},
+		landlordrpc.ServiceName:                      &landlordTestDirectory{Service: &landlordSlowRelease{directory.Service.(*roomService)}, bind: directory.bind},
 		string(tableServiceName(table.game.tableID)): &landlordSettlementProbe{table},
 	})
 	time.Sleep(2200 * time.Millisecond)
@@ -784,7 +784,7 @@ func TestAttackRejoinAndPulse(t *testing.T) {
 		reads[name] = &landlordTestBackend{}
 	}
 	startLandlordTestNode(t, routes, "settlement-02", reads)
-	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: newLandlordTestDirectory("settlement-02")})
+	startLandlordTestNode(t, routes, "landlord", map[string]gsr.Service{landlordrpc.ServiceName: newTestRoomService("settlement-02")})
 	var first map[string]any
 	tableID, serviceName := "", ""
 	for uid := uint64(1); uid <= 3; uid++ {

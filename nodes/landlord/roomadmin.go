@@ -48,7 +48,7 @@ func runRoomAdmin(ctx context.Context, cluster gsr.ClusterConfig, config landlor
 func (admin *roomAdmin) OnStart(_ context.Context, self gsr.ServiceContext) error {
 	switch {
 	case admin.roomStatus:
-		value, err := remote(self, "online", onlinerpc.ServiceName, onlinerpc.GetRoomNodeCommand, landlordName, admin.roomID)
+		value, err := remote(self, "online", onlinerpc.ServiceName, onlinerpc.GetRoomNodeCommand, gameName, admin.roomID)
 		if err != nil {
 			return err
 		}
@@ -80,7 +80,7 @@ func (admin *roomAdmin) OnStart(_ context.Context, self gsr.ServiceContext) erro
 		if !ok || !validIdentity(instance) {
 			return errLandlordInput
 		}
-		value, err = remote(self, "online", onlinerpc.ServiceName, onlinerpc.SwitchReadyRoomNodeCommand, landlordName, admin.roomID, admin.target, instance, admin.expected, admin.operator)
+		value, err = remote(self, "online", onlinerpc.ServiceName, onlinerpc.SwitchReadyRoomNodeCommand, gameName, admin.roomID, admin.target, instance, admin.expected, admin.operator)
 		if err != nil {
 			return err
 		}

@@ -26,7 +26,7 @@ type mainService struct {
 	process        *gamenode.Process
 	stop           context.CancelCauseFunc
 	leaseDeadline  time.Time
-	directoryID    runtime.ServiceID
+	roomServiceID  runtime.ServiceID
 }
 
 var _ gsr.Service = (*mainService)(nil)
@@ -43,19 +43,19 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 	if err != nil {
 		return err
 	}
-	directory := newLandlordService(service.journal, service.node, service.settlementNode, service.roomID, service.process.Instance())
-	directory.leaseOwner, directory.leaseDeadline = self.Self(), deadline
-	id, err := self.CreateService(ctx, directory)
+	room := newRoomService(service.journal, service.node, service.settlementNode, service.roomID, service.process.Instance())
+	room.leaseOwner, room.leaseDeadline = self.Self(), deadline
+	id, err := self.CreateService(ctx, room)
 	if err != nil {
 		return err
 	}
-	if err := self.Node().RegisterService(landlordName, id); err != nil {
+	if err := self.Node().RegisterService(roomServiceName, id); err != nil {
 		return err
 	}
 	if err := self.Node().RegisterService(gamenode.RoomServiceName, id); err != nil {
 		return err
 	}
-	service.directoryID = id
+	service.roomServiceID = id
 	for _, result := range pending {
 		job := newAttackService("", service.journal, result, service.settlementNode)
 		job.leaseDeadline = deadline
@@ -97,7 +97,7 @@ func (service *mainService) Handle(self gsr.CommandContext, command runtime.Comm
 
 func (service *mainService) observeRoomRoute(self gsr.CommandContext) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*callTimeout)
-	value, err := self.Call(ctx, service.directoryID, refreshRoomRouteCommand)
+	value, err := self.Call(ctx, service.roomServiceID, refreshRoomRouteCommand)
 	cancel()
 	if err != nil {
 		_ = self.Logger().Error("斗地主房间状态未确认", "error", err.Error())
@@ -127,7 +127,7 @@ func (service *mainService) finishRoomDrain(self gsr.ServiceContext, revision ui
 		return false, errLandlordLeaseExpired
 	}
 	confirmed, err := gamenode.ConfirmRoomDrain(self, callTimeout,
-		landlordName, service.roomID, service.node, service.process.Instance(), revision)
+		gameName, service.roomID, service.node, service.process.Instance(), revision)
 	if err != nil {
 		return false, err
 	}
@@ -150,7 +150,7 @@ func (service *mainService) renewLease(self gsr.ServiceContext) error {
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), service.leaseDeadline)
 	defer cancel()
-	if _, err := self.Call(ctx, service.directoryID, updateNodeLeaseCommand, deadline); err != nil {
+	if _, err := self.Call(ctx, service.roomServiceID, updateNodeLeaseCommand, deadline); err != nil {
 		return fmt.Errorf("斗地主目录未确认续约: %w", err)
 	}
 	service.leaseDeadline = deadline

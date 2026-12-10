@@ -237,7 +237,7 @@ MoleService 的 `handleSettlementReceipt → accounting.applyReceipt` 更新较�
 
 ### 6.1 凑桌、规则与可见性
 
-[LandlordService](../nodes/landlord/landlordservice.go) 只管理桌预留、人数和用户路由。目录与麻将共用 [common/table](../common/table/directory.go)，占位人数包含有效预留；优先补两人桌、再补一人桌，空闲桌最后选择，同占位数任选。封桌和满桌不参与补位。无人叫地主回到等待阶段后，释放座位会把本桌重新放进选桌索引。正常结算后的桌继续封闭，离席玩家的座位照常回收。目录在同一回调内更新占位与索引。客户端不指定桌号。每桌一个 [AttackService](../nodes/landlord/attackservice.go)，具名组合私有 `attackGame` 和 `roundSettlement`，由本桌串行修改，不增加规则 Service 或共享游戏基类。
+[房间服务](../nodes/landlord/roomservice.go) 只管理桌预留、人数和用户路由。目录与麻将共用 [common/table](../common/table/directory.go)，占位人数包含有效预留；优先补两人桌、再补一人桌，空闲桌最后选择，同占位数任选。封桌和满桌不参与补位。无人叫地主回到等待阶段后，释放座位会把本桌重新放进选桌索引。正常结算后的桌继续封闭，离席玩家的座位照常回收。目录在同一回调内更新占位与索引。客户端不指定桌号。每桌一个 [AttackService](../nodes/landlord/attackservice.go)，具名组合私有 `attackGame` 和 `roundSettlement`，由本桌串行修改，不增加规则 Service 或共享游戏基类。
 
 斗地主首次入座与恢复共用一个 Join，牌桌都要核对 Online 占用。恢复时目录只定位原桌，牌桌再确认真实座位。占用 ID 随座保留，重登替换登录和推送地址。
 
@@ -448,7 +448,7 @@ Redis 与 MySQL 之间没有跨库事务。恢复依赖 Redis 中已经保存的
 | 同一次回调集中刷新、构造快照和广播，其他请求长时间等待 | 限制每批工作量和软时间预算，通过自身 Send 续批 | 工作能在完成一个单元后暂停时使用；命中校验与内存扣返等必须一起提交的动作仍在同一回调完成。分批保持原 owner，不提供并行执行 |
 | 批量广播使账务归批触发延后 | Tick 先归批账务，再推进刷新 | 两者没有必须先刷新的业务依赖时使用；按业务时效安排顺序，避免批量工作占满当前回调 |
 
-实现入口见[地鼠选桌](../nodes/mole/moleservice.go)、[斗地主选桌](../nodes/landlord/landlordservice.go)和[地鼠刷新调度](../nodes/mole/molespawn.go)。当前地鼠的批大小和软预算见[检查点与故障边界](#54-检查点与故障边界)，新游戏依据自己的单元成本和等待要求确定参数。软预算只在单元之间检查，不能中断一次慢操作，也不能代替独立等待边界。
+实现入口见[地鼠选桌](../nodes/mole/moleservice.go)、[斗地主选桌](../nodes/landlord/roomservice.go)和[地鼠刷新调度](../nodes/mole/molespawn.go)。当前地鼠的批大小和软预算见[检查点与故障边界](#54-检查点与故障边界)，新游戏依据自己的单元成本和等待要求确定参数。软预算只在单元之间检查，不能中断一次慢操作，也不能代替独立等待边界。
 
 跨回调分批需要同时说明以下边界：
 

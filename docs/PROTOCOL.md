@@ -287,9 +287,9 @@ Entry 核对原占用、实际节点、当前进程 `instance_id` 及配置的�
 
 ### 2.5 landlord：凑桌与牌桌操作
 
-表中的跨节点请求由 Access Agent 向 Online 占用返回的 `game_node` 发起 Call。入口见[目录](../nodes/landlord/landlordservice.go)与[牌桌](../nodes/landlord/attackservice.go)。
+表中的跨节点请求由 Access Agent 向 Online 占用返回的 `game_node` 发起 Call。入口见[房间服务](../nodes/landlord/roomservice.go)与[牌桌](../nodes/landlord/attackservice.go)。
 
-共享命令分别见[目录契约](../common/rpc/landlord/commands.gen.go)和[AttackService 契约](../common/rpc/landlordattack/commands.gen.go)。目录使用固定 ServiceName `landlord`。Resolve 返回业务 `table_id` 及本桌的 `service_name`，Access 用前者校验快照和推送，用后者直接调用牌桌。各 Handler 的来源限制仍按实际接线执行。
+共享命令分别见[房间服务契约](../common/rpc/landlord/commands.gen.go)和[AttackService 契约](../common/rpc/landlordattack/commands.gen.go)。房间服务使用固定 ServiceName `landlord`。Resolve 返回业务 `table_id` 及本桌的 `service_name`，Access 用前者校验快照和推送，用后者直接调用牌桌。各 Handler 的来源限制仍按实际接线执行。
 
 | Service | Command 常量 | CommandID | 顺序参数 | 成功结果 |
 | --- | --- | ---: | --- | --- |
@@ -305,7 +305,7 @@ Entry 核对原占用、实际节点、当前进程 `instance_id` 及配置的�
 | `ServiceName` | `TableSnapshotCommand` | 4 | `U, L` | 本人桌快照 |
 | `ServiceName` | `TableLeaveCommand` | 5 | `U, L` | 本桌接纳离开或已无该用户时返回 true。局中离开会开启托管并保留座位。同一用户在桌但 LoginID 不匹配时返回 stale_login。客户端切换规则见[公共桌协议](#13-公共桌协议)，服务端回收边界见[设计](DESIGN.md#63-重试清理与恢复) |
 
-旧节点进入排空后，新的 Resolve 或开局返回 `landlord.room_unavailable`。本地租约失效返回 `landlord.lease_expired`。`room` 和 `landlord` 指向同一个目录 Service。预检和状态查询见[游戏节点房间运维](#游戏节点房间运维)，具体行为见[斗地主牌桌排空](DESIGN.md#64-斗地主牌桌排空)。
+旧节点进入排空后，新的 Resolve 或开局返回 `landlord.room_unavailable`。本地租约失效返回 `landlord.lease_expired`。`room` 和 `landlord` 指向同一个房间服务。预检和状态查询见[游戏节点房间运维](#游戏节点房间运维)，具体行为见[斗地主牌桌排空](DESIGN.md#64-斗地主牌桌排空)。
 
 Access 核对 Join、Snapshot 回包的 `table_id`，将快照 map 转成公共 `TableSnapshot` 及对应的斗地主字段。Ready、Call、Rob、Play、Trustee、Leave 的 `true` 转为 `ActionAck`。异常回包走[非法回包流程](DESIGN.md#33-失败替换与断线)。Join 超时可能已加入；仅在明确目标已消失时走 Discard，随后首次入桌可重选，恢复请求仍只查原桌。目录和牌桌之间的本地消息见[节点内协作](#29-节点内协作)。
 
@@ -475,7 +475,7 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 | AttackService → `landlord` | `checkRoundStartCommand` | 11 | Call | `tableID string` | 最后一次 Ready 时核对本节点仍可开新局 |
 | Pulse → 本桌 ServiceID | `tableTickCommand` | 8 | Send | 无 | 推进超时、结算重试及清理。仅接收非零本地来源 |
 
-`reconcileReservationsCommand` 传 Go 值类型身份快照。入座确认、到期回收、重登保护和空桌退出见[斗地主设计](DESIGN.md#61-凑桌规则与可见性)及[恢复边界](DESIGN.md#63-重试清理与恢复)。完整注册见[斗地主目录](../nodes/landlord/landlordservice.go)和[AttackService](../nodes/landlord/attackservice.go)。
+`reconcileReservationsCommand` 传 Go 值类型身份快照。入座确认、到期回收、重登保护和空桌退出见[斗地主设计](DESIGN.md#61-凑桌规则与可见性)及[恢复边界](DESIGN.md#63-重试清理与恢复)。完整注册见[斗地主目录](../nodes/landlord/roomservice.go)和[AttackService](../nodes/landlord/attackservice.go)。
 
 ### 2.10 dhmj：定海麻将凑桌与准备
 

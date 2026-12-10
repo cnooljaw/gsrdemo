@@ -19,7 +19,7 @@ const reservationClaimID = "reservation-claim"
 
 // reservationDirectoryProbe 只在目录回调内缩短尚未确认的预留期限。
 type reservationDirectoryProbe struct {
-	*landlordService
+	*roomService
 	members []table.Member
 }
 
@@ -40,7 +40,7 @@ func (probe *reservationDirectoryProbe) Handle(self gsr.CommandContext, cmd runt
 		}
 		return map[string]any{"exists": exists, "confirmed": confirmed}, nil
 	}
-	return probe.landlordService.Handle(self, cmd, args...)
+	return probe.roomService.Handle(self, cmd, args...)
 }
 
 type reservationTableProbe struct {
@@ -69,8 +69,8 @@ func (probe *reservationTableProbe) Handle(self gsr.CommandContext, cmd runtime.
 func startReservationTable(t *testing.T, users int, login string, delay time.Duration) (map[cluster.NodeID]string, string, map[uint64]string, <-chan struct{}) {
 	t.Helper()
 	const room = "reservation-table"
-	directory := newLandlordTestDirectory("settlement")
-	probe := &reservationDirectoryProbe{landlordService: directory}
+	directory := newTestRoomService("settlement")
+	probe := &reservationDirectoryProbe{roomService: directory}
 	memberships := make(map[uint64]string)
 	claims := make(map[uint64]string)
 	for uid := uint64(1); uid <= uint64(users); uid++ {

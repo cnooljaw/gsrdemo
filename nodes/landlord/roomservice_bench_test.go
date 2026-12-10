@@ -11,7 +11,7 @@ import (
 func BenchmarkLandlordResolveFullTables(b *testing.B) {
 	for _, count := range []int{0, 100, 500, 999} {
 		b.Run(fmt.Sprintf("tables=%d", count), func(b *testing.B) {
-			service := newLandlordTestDirectory("settlement")
+			service := newTestRoomService("settlement")
 			for index := 0; index < count; index++ {
 				seedLandlordTable(b, service, table.ID(fmt.Sprintf("full-%d", index)), uint64(2+index*3), 3)
 			}

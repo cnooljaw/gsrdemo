@@ -7,7 +7,7 @@ import (
 	"github.com/cnooljaw/gsrdemo/common/table"
 )
 
-func seedLandlordTable(t testing.TB, service *landlordService, id table.ID, firstUID uint64, count int) {
+func seedLandlordTable(t testing.TB, service *roomService, id table.ID, firstUID uint64, count int) {
 	t.Helper()
 	service.tables.Add(id, 1)
 	now := time.Now()
@@ -26,7 +26,7 @@ func seedLandlordTable(t testing.TB, service *landlordService, id table.ID, firs
 
 // TestLandlordFillsAvailableTables 保护优先填满可入座桌、跳过封桌及重登保留原桌。
 func TestLandlordFillsAvailableTables(t *testing.T) {
-	service := newLandlordTestDirectory("settlement")
+	service := newTestRoomService("settlement")
 	seedLandlordTable(t, service, "one", 10, 1)
 	seedLandlordTable(t, service, "two", 20, 2)
 	seedLandlordTable(t, service, "sealed", 30, 2)
@@ -53,7 +53,7 @@ func TestLandlordFillsAvailableTables(t *testing.T) {
 
 // TestLandlordReleaseIsIdempotent 保护重复释放及旧桌清理不影响原桌和新桌的其他成员。
 func TestLandlordReleaseIsIdempotent(t *testing.T) {
-	service := newLandlordTestDirectory("settlement")
+	service := newTestRoomService("settlement")
 	seedLandlordTable(t, service, "table", 1, 2)
 	for range 2 {
 		released, err := service.handleRelease(&tableCleanupContext{}, 1, "login", "table", "member", true)
@@ -70,7 +70,7 @@ func TestLandlordReleaseIsIdempotent(t *testing.T) {
 
 // TestLandlordWaitingReleaseReopensTable 保护回到等待阶段后释放座位才恢复补位。
 func TestLandlordWaitingReleaseReopensTable(t *testing.T) {
-	service := newLandlordTestDirectory("settlement")
+	service := newTestRoomService("settlement")
 	seedLandlordTable(t, service, "table", 1, 3)
 	if err := service.handleSeal(&tableCleanupContext{}, "table", true); err != nil {
 		t.Fatal(err)
