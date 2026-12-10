@@ -318,7 +318,7 @@ Join 失败仍可能伴随旧成员回收的更新推送；该推送不代表本
 
 ### 2.6 通用银子结算接口
 
-mole、landlord 通过 `settlement_node` 指定目标（默认 `settlement`），dhmj 固定调用 `settlement`。调用方给 `Call` 传生成包里的 `ServiceName`、Command 常量和顺序参数。`CommandID` 是对应 Service 内的命令编号。
+默认目标 NodeID 为 `settlement`。地鼠和斗地主可通过 `settlement_node` 指定目标，麻将使用默认目标。读写各用自己的生成包，按 `Call(ctx, nodeID, ServiceName, CommandID, args...)` 传入池名、命令常量和顺序参数。
 
 #### 写池 `settlement-write`
 
@@ -391,7 +391,7 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 地鼠由 Submission 直接 Call 写池并校验 BatchID、逐项结果和全部参与者余额；结果未知按原批次退避重试。有效回执先完成 Redis 检查点，再通过节点内消息交付 MoleService。等待与失败边界见[地鼠检查点设计](DESIGN.md#54-检查点与故障边界)。
 
-写、读分别共用一个池名，由 GSR 在对应池内选择成员并返回结果，不传回执地址。Call 超时后必须按原 ID 和内容重试；池化作用见[入口与执行边界](DESIGN.md#71-入口与执行边界)，Call 与 SQL 的计时关系见[调用与超时](DESIGN.md#72-调用与超时)。钱包只能由独立管理入口初始化，普通 RPC 不创建钱包或提交 wallet_init。
+GSR 从指定池中选择成员并通过 Call 返回结果。写入结果未知时，用原 ID 和内容重试写命令。钱包由独立管理入口初始化。 [执行边界](DESIGN.md#71-入口与执行边界) · [Call 与 SQL 的等待预算](DESIGN.md#72-调用与超时) · [钱包初始化](DESIGN.md#74-持久化表与初始化)
 
 ### 2.7 回调 access：快照、校正与旧登录替换
 
