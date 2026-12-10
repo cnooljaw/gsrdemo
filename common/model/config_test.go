@@ -76,6 +76,7 @@ func TestExampleHostConfigsShareOneTable(t *testing.T) {
 		"online-01": "online", "settlement-01": "settlement",
 		"mole-01": "mole-01", "mole-02": "mole-02", "mole-03": "mole-03",
 		"landlord-01": "landlord-01", "landlord-02": "landlord-02", "landlord-03": "landlord-03",
+		"landlord-04": "landlord-04", "landlord-05": "landlord-05",
 		"dhmj-01": "dhmj-01", "dhmj-02": "dhmj-02", "dhmj-03": "dhmj-03",
 	} {
 		var config struct {

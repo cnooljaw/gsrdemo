@@ -35,3 +35,7 @@ bin/landlord -config configs/landlord-02.yaml -node-status
 旧节点确认所有桌和待结算记录已清理后，向 Online 保存排空完成时间再退出。节点退出后可在[滚服控制台](../online/README.md#滚服控制台)查看该时间。
 
 如果切换结果未知，先用 `-room-status` 核对目标和修订号。两台机器部署时，所有实例的 `nodes_file` 要能解析两个 NodeID 的实际监听地址，两节点使用同一房间号，分别保留自己的日志和进程锁目录。旧节点按[设计](../../docs/DESIGN.md#41-同房间滚服)自动排空。
+
+## 两间房独立接客
+
+房间 `1002` 有 [landlord-04](../../configs/landlord-04.yaml) 和 [landlord-05](../../configs/landlord-05.yaml) 两个候选节点。运行 `bin/landlord -config configs/landlord-04.yaml`，在控制台打开「斗地主 1002」，预检并指定它接客。CLI 通过 `--game landlord --room 1002` 选这个房间，省略房号进入默认房 `1001`。滚服时运行 `bin/landlord -config configs/landlord-05.yaml`，在 `1002` 内按该房当前修订号预检并切换。

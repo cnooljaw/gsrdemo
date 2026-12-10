@@ -352,7 +352,7 @@ GOWORK=off GSRDEMO_ACCESS_PROCESSES=1 go -C nodes/access test -count=1 -run '^Te
 │  ├─ landlord-01 <span class="string">当前接客</span>
 │  ├─ landlord-02 <span class="comment">候选</span>
 │  └─ landlord-03 <span class="comment">候选</span>
-└─ 房间 1002 <span class="comment">扩展示例</span>
+└─ 房间 1002 <span class="comment">独立开房</span>
    ├─ landlord-04
    └─ landlord-05</code></pre></div>
 <div class="explain">
@@ -361,7 +361,7 @@ GOWORK=off GSRDEMO_ACCESS_PROCESSES=1 go -C nodes/access test -count=1 -run '^Te
 </div></div></div>
 <div class="takeaway">上一轮旧实例仍有有效租约且未确认排空时，同房暂停下一次切换。</div>
 <footer><span>用 GSR 构建游戏业务</span><span>25 / 26</span></footer>
-<aside class="speaker-notes"><p>room_admin.rooms 每条对应一间房。增加第二间房时可为同一 game 增加一条新 room_id，并配置属于这间房的 NodeID 列表。房号全局唯一，NodeID 在首次取得租约时固定所属房间。nodes 是候选集合，接客角色由 Online 的房间分配决定。房间 1002 只说明扩展方式。</p><p>NodeID 用于 Cluster 寻址。进程重启会生成新实例 ID，预检和排空都要核对实例。牌类旧节点让已开的牌局打完、确认结算后释放座位。地鼠停止接纳新命中，继续确认已接纳的批次并清理原占用。租约失效允许下一轮切换，排空完成时间由原实例确认。</p><h3>源码与契约</h3><ul><li><a href="../configs/online-01.yaml">Online 房间与候选节点配置</a></li><li><a href="../configs/nodes.yaml">Cluster 地址表</a></li><li><a href="DESIGN.md#41-同房间滚服">同房滚服规则</a></li></ul></aside>
+<aside class="speaker-notes"><p>room_admin.rooms 每条对应一间房。新增房间时可为同一 game 增加一条新 room_id，并配置属于这间房的 NodeID 列表。房号全局唯一，NodeID 在首次取得租约时固定所属房间。nodes 是候选集合，接客角色由 Online 的房间分配决定。房间 1001 和 1002 各自开房、各自维护接客分配和修订号。可按<a href="../nodes/landlord/README.md#两间房独立接客">两间房的运行说明</a>演示。</p><p>NodeID 用于 Cluster 寻址。进程重启会生成新实例 ID，预检和排空都要核对实例。牌类旧节点让已开的牌局打完、确认结算后释放座位。地鼠停止接纳新命中，继续确认已接纳的批次并清理原占用。租约失效允许下一轮切换，排空完成时间由原实例确认。</p><h3>源码与契约</h3><ul><li><a href="../configs/online-01.yaml">Online 房间与候选节点配置</a></li><li><a href="../configs/nodes.yaml">Cluster 地址表</a></li><li><a href="DESIGN.md#41-同房间滚服">同房滚服规则</a></li></ul></aside>
 </section>
 <section class="slide" id="slide-26" data-title="同房滚服操作 SOP" data-chapter="10 · 房间与滚服" aria-label="第 26 页：同房滚服操作 SOP">
 <header><div class="chapter">10 · 房间与滚服<span>GSR 1.0.4 · gsrdemo</span></div><h1>同房滚服操作 SOP</h1><p class="subtitle">示例把斗地主房间 1001 的接客节点从 landlord-01 切到 landlord-02。</p></header>

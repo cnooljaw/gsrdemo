@@ -15,6 +15,9 @@ room_admin:
     - game: landlord
       room_id: "1001"
       nodes: [landlord-01, landlord-02, landlord-03]
+    - game: landlord
+      room_id: "1002"
+      nodes: [landlord-04, landlord-05]
     - game: dhmj
       room_id: "2001"
       nodes: [dhmj-01, dhmj-02, dhmj-03]
