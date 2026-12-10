@@ -1,5 +1,5 @@
 instance: landlord-01
-listen: landlord
+listen: landlord-01
 nodes_file: nodes.yaml
 room_id: "1001"
 settlement_node: settlement

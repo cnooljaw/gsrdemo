@@ -73,8 +73,10 @@ func TestExampleHostConfigsShareOneTable(t *testing.T) {
 	}
 	for instance, route := range map[string]string{
 		"access-01": "access-01", "access-02": "access-02", "login-01": "login",
-		"online-01": "online", "mole-01": "mole", "settlement-01": "settlement", "landlord-01": "landlord",
-		"dhmj-01": "dhmj",
+		"online-01": "online", "settlement-01": "settlement",
+		"mole-01": "mole-01", "mole-02": "mole-02", "mole-03": "mole-03",
+		"landlord-01": "landlord-01", "landlord-02": "landlord-02", "landlord-03": "landlord-03",
+		"dhmj-01": "dhmj-01", "dhmj-02": "dhmj-02", "dhmj-03": "dhmj-03",
 	} {
 		var config struct {
 			Node    NodeConfig     `yaml:",inline"`
@@ -88,8 +90,8 @@ func TestExampleHostConfigsShareOneTable(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", instance, err)
 		}
-		if cfg.NodesFile != table || len(cfg.Nodes) != 8 || cfg.Nodes["access-02"] != "127.0.0.1:19006" {
-			t.Fatal("example config uses another table", instance)
+		if cfg.Instance != instance || cfg.NodesFile != table || cfg.Nodes["access-02"] != "127.0.0.1:19006" {
+			t.Fatal("示例实例名或共享节点表不符", instance)
 		}
 	}
 }

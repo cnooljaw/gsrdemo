@@ -10,13 +10,14 @@ default_rooms:
   mole: "3001"
 room_admin:
   address: 127.0.0.1:7890
+  # 同一游戏可以配置多个房间。nodes 列出本房间的候选节点。
   rooms:
     - game: landlord
       room_id: "1001"
-      nodes: [landlord, landlord-02, landlord-03]
+      nodes: [landlord-01, landlord-02, landlord-03]
     - game: dhmj
       room_id: "2001"
-      nodes: [dhmj, dhmj-02, dhmj-03]
+      nodes: [dhmj-01, dhmj-02, dhmj-03]
     - game: mole
       room_id: "3001"
-      nodes: [mole, mole-02, mole-03]
+      nodes: [mole-01, mole-02, mole-03]

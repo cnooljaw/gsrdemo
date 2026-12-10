@@ -120,15 +120,15 @@ MySQL、Redis 先保持运行。**每个节点各用一个终端**，按下表�
 | 1 | login：密码认证 / Token 签发与校验 | `./scripts/dev.sh run login` | Cluster `127.0.0.1:19002` |
 | 2 | online：保存在线位置 | `./scripts/dev.sh run online` | Cluster `127.0.0.1:19003` |
 | 3 | settlement：余额校验和持久记账 | `./scripts/dev.sh run settlement` | Cluster `127.0.0.1:19005` |
-| 4（地鼠） | mole：分桌、目标和命中计算 | `./scripts/dev.sh run mole` | Cluster `127.0.0.1:19004` |
-| 4（斗地主） | landlord：随机凑桌、叫抢与出牌 | `./scripts/dev.sh run landlord` | Cluster `127.0.0.1:19007` |
-| 4（定海麻将） | dhmj：四人凑桌、回合与局末结算 | `./scripts/dev.sh run dhmj` | Cluster `127.0.0.1:19008` |
+| 4（地鼠） | mole-01：分桌、目标和命中计算 | `./scripts/dev.sh run mole` | Cluster `127.0.0.1:19004` |
+| 4（斗地主） | landlord-01：随机凑桌、叫抢与出牌 | `./scripts/dev.sh run landlord` | Cluster `127.0.0.1:19007` |
+| 4（定海麻将） | dhmj-01：四人凑桌、回合与局末结算 | `./scripts/dev.sh run dhmj` | Cluster `127.0.0.1:19008` |
 | 5 | access-01：客户端接入和业务路由 | `./scripts/dev.sh run access` | Cluster `127.0.0.1:19001`；WS `127.0.0.1:7888` |
 | 6（可选） | access-02：第二个接入实例 | `./bin/access -config configs/access-02.yaml` | Cluster `127.0.0.1:19006`；WS `127.0.0.1:7889` |
 
 按要演示的游戏启动第 4 步对应的节点。多款游戏可同时运行，共用 login、online、settlement 和 access。麻将房间分值与 Redis 待结算键见 [dhmj-01.yaml](configs/dhmj-01.yaml)，客户端消息见[麻将协议](docs/PROTOCOL.md#16-定海麻将协议)。
 
-首次运行时，在滚服控制台打开已启动游戏的默认房间。斗地主 `1001` 选择 `landlord`，定海麻将 `2001` 选择 `dhmj`，地鼠 `3001` 选择 `mole`。填写操作者，预检并确认。房间已有接客节点时，启动对应实例即可。 [本机控制台](http://127.0.0.1:7890/) · [开房与切换](nodes/online/README.md#滚服控制台)
+首次运行时，在滚服控制台打开已启动游戏的默认房间。斗地主 `1001` 选择 `landlord-01`，定海麻将 `2001` 选择 `dhmj-01`，地鼠 `3001` 选择 `mole-01`。填写操作者，预检并确认。房间已有接客节点时，启动对应实例即可。 [本机控制台](http://127.0.0.1:7890/) · [开房与切换](nodes/online/README.md#滚服控制台)
 
 settlement 提供 `settlement-write` 与 `settlement-read` 两个 Call 服务池。各池由多个串行 Service 并行处理不同请求，调用方统一 Call 池名。通过 `write_workers/read_workers/mysql_connections/mailbox_capacity` 分别调整写成员数、读成员数、数据库连接数和每成员邮箱容量；默认值、游戏调用及超时处理见 [Settlement 设计](docs/DESIGN.md#7-settlement并行执行与权威账务)。mole、landlord 通过 `settlement_node` 选择结算节点，默认 `settlement`；access 不直接调用结算，无此配置。其他结算实例在 `nodes.yaml` 配置并由游戏节点显式选择，共用权威 MySQL，不自动切换。
 

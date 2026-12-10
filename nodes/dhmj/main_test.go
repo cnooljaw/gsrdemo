@@ -10,7 +10,7 @@ import (
 // TestDhmjConfigRequiresRoom 保护单节点也必须配置有效房号。
 func TestDhmjConfigRequiresRoom(t *testing.T) {
 	config, err := loadDhmjConfig("../../configs/dhmj-01.yaml")
-	if err != nil || config.RoomID != "2001" || config.Node.Listen != "dhmj" {
+	if err != nil || config.RoomID != "2001" || config.Node.Listen != "dhmj-01" {
 		t.Fatalf("默认实例配置未加载：房号=%q 节点=%q %v", config.RoomID, config.Node.Listen, err)
 	}
 	dir := t.TempDir()

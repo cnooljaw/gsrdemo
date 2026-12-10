@@ -126,6 +126,8 @@ Online 的[滚服控制台](../nodes/online/README.md#滚服控制台)通过 GSR
 
 ### 4.1 同房间滚服
 
+配置按游戏、房间和候选节点组织。一个游戏可有多间房，同一 NodeID 只属于一间房。`room_admin.rooms` 每条登记一间房，`nodes` 列出候选节点，实际接客节点由 Online 的房间分配决定。
+
 同一房间通常由一个节点接客。滚服期间，旧节点和新节点共用房号，使用不同 NodeID，各自续约。NodeID 用于 Cluster 寻址，实例 ID 区分同一 NodeID 启动的不同进程。
 
 1. **预检并切换。** 新节点启动后待命。运维预检目标房间和接客就绪状态，再携目标实例 ID 和当前修订号调用 Online。Online 原子更新接客节点与切换记录。
@@ -156,7 +158,7 @@ Entry 和 MoleService 为公开固定入口，契约分别生成到 `moleentry`�
 
 组装见 [MainService](../nodes/mole/main_service.go)，桌对象见 [moleTable](../nodes/mole/moletable.go)，规则见 [attackGame](../nodes/mole/attackgame.go)，内存账见 [moleAccounting](../nodes/mole/moleaccounting.go)。统计池累计唯一已入账的锤数、扣除、返还与净留存，不计等待或拒绝操作，不影响概率，也不是可支出钱包。
 
-地鼠在同一主机上以固定的 `log_directory` 持有进程锁，实例记录与锁文件随目录保留至下次启动。旧进程退出后，新进程凭该锁和旧实例 ID 向 Online 立即接管同一 `mole` 节点。取得租约后从空桌启动，Submission 先恢复已保存的待批次和确认统计，再开放入桌。
+地鼠在同一主机上以固定的 `log_directory` 持有进程锁，实例记录与锁文件随目录保留至下次启动。旧进程退出后，新进程凭该锁和旧实例 ID 向 Online 立即接管同一 NodeID。取得租约后从空桌启动，Submission 先恢复已保存的待批次和确认统计，再开放入桌。
 
 MainService 用 GSR After 每 10 秒续约。玩法和 Submission 各自检查本地截止时间，按发起续约时刻和回包租期计算，提前 5 秒停止接纳消息。续约出错沿用原截止时间，Online 明确拒绝续约或本地截止时发起停服。新进程没有旧实例退出依据时，旧租约有效期间启动会失败，可在租约到期后重启。
 

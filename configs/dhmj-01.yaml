@@ -1,5 +1,5 @@
 instance: dhmj-01
-listen: dhmj
+listen: dhmj-01
 nodes_file: nodes.yaml
 room_id: "2001"
 log_directory: ../logs/dhmj-01

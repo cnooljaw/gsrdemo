@@ -10,7 +10,7 @@ import (
 // TestLandlordConfig 保护本节点必须配置房号和 Redis，并使用共享节点表。
 func TestLandlordConfig(t *testing.T) {
 	config, err := loadLandlordConfig("../../configs/landlord-01.yaml")
-	if err != nil || config.Node.Listen != "landlord" || config.RoomID != "1001" || config.RedisKey != "gsrdemo:landlord:pending" {
+	if err != nil || config.Node.Listen != "landlord-01" || config.RoomID != "1001" || config.RedisKey != "gsrdemo:landlord:pending" {
 		t.Fatalf("config: %+v %v", config, err)
 	}
 	directory := t.TempDir()

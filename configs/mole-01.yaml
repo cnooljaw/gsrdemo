@@ -1,5 +1,5 @@
 instance: mole-01
-listen: mole
+listen: mole-01
 nodes_file: nodes.yaml
 room_id: "3001"
 settlement_node: settlement
