@@ -248,7 +248,7 @@ Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice
 
 排空确认的节点或实例身份不匹配时返回 `online.room_drain_source_changed`。旧租约失效后，只能读取已保存的确认时间。
 
-位置 map 含 `login_id/access_node/agent_name string`。不同 LoginID 按目录实际处理顺序替换；当前 LoginID 绑定不同地址报冲突，不修改状态。已被替换或解绑的旧 LoginID 不得再次 Bind；有限的当前重复提交规则不是永久幂等。
+位置 map 含 `login_id/access_node/agent_name string`。不同 LoginID 按目录实际处理顺序替换。当前 LoginID 提交不同地址时，返回冲突并保留原绑定。Online 只保存当前绑定，Access 为每次登录生成新 LoginID。
 
 Bind 超时可能已经生效，access 不自动重发，只尝试清理候选 LoginID 并关闭连接；Lookup 只给当时快照，不证明远端从未执行。位置命中不保证连接仍然存活；旧连接清理不会删除新绑定，Online 重启后需要显式登录重建。
 
@@ -538,14 +538,17 @@ C2S_PASSWORD_AUTH（1003）
 
 C2S_LOGIN（1001）
   → Agent Call token.VerifyCommand，取得 UserID 并生成本次 LoginID
-  → Agent Call online.BindCommand，绑定当前连接地址
-  → 若有旧位置，向旧 AccessNode / AgentName Send replacedCommand，参数为旧 LoginID
+  → Agent Call online.BindCommand，绑定新连接，返回被替换的位置
+  → 若有旧位置，向旧 AccessNode / AgentName Send accessagent.ReplacedCommand(oldLoginID)
   → Agent Call online.GetGameCommand 读取原游戏提示
   ← S2C_LOGIN（1002），返回 UserID 和可选的 resume_game
 
-旧 Agent 收到 replacedCommand 且 LoginID 匹配
-  → 尽力离开游戏 → Call online.UnbindCommand 条件解绑 → 退出
+旧 Agent 收到 ReplacedCommand 且 LoginID 匹配
+  → 尽力离开游戏 → Call online.UnbindCommand(UserID, oldLoginID)
+  → Exit → OnStop 关闭旧连接
 ```
+
+旧 Agent 的处理独立于登录回包。在线位置、旧连接关闭和座位接管的时机见[失败、替换与断线](DESIGN.md#33-失败替换与断线)。
 
 ### 3.2 地鼠进入与一次命中
 

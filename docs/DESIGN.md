@@ -97,12 +97,18 @@ GSR、nbgameserver、ServerLogic/hlddz 和 GoServerActorFsm 的相邻仓库只�
 - 进入流程通过保留原错误的私有标记交给错误策略，不在 Agent 中硬编码各游戏的进入 MsgID。超时、取消、链路故障及未分类 Handler 失败不能证明未加入；业务明确拒绝、邮箱满和明确未接纳/目标消失仍返回原错误。斗地主和麻将的 Join 结果未知时保留桌地址，地鼠保留占用 ID，断线后尽力向对应入口 Leave，再按 LoginID 条件 Unbind。游戏仍可能有在途操作，未确认时留给后续原桌恢复来核对。
 - `HandleClientMessage` 在 closing 时丢弃已入邮箱的后续客户端请求，必要清理 Command 仍正常处理。选择关闭后不立即 Exit/Close，等待原 `ClientDisconnectedCommand`，尽力 Leave、条件 Unbind 后退出；OnStop 幂等 Close。清理失败不代表后端未加入。
 - Gate 沿用默认一秒总预算，覆盖当前写入、旧队列、末帧和关闭；写完立即关闭，接纳失败/写失败/超时仍有界关闭。SendAndClose 的 nil 只表示接纳，不保证客户端送达；无可靠 RequestID、已知 Notify 或错误编码失败只关闭，不伪造响应。请求已成功响应后的错误、Handler panic 不保证经过错误策略。正式边界见 GSR [发送后关闭指南](https://github.com/cnooljaw/gsr/blob/v1.0.4/docs/guides/SEND-AND-CLOSE.md)。
-- Bind 失败或超时不开放游戏，不自动重发 Bind；按候选 LoginID 尽力清理。Bind 可能已替换旧位置，清理不会恢复旧绑定，旧连接也可能尚未收到替换通知；需要后续显式登录重建位置，不能重放旧 Bind 覆盖较新登录。普通断线依次调用游戏组件 Disconnect，再条件 Unbind，清空身份；OnStop 关闭连接。
-- 进程骤停不能执行清理，Online 或游戏目录可能暂留旧位置，由后续显式登录/进入覆盖。旧 LoginID 的替换通知、操作和解绑不能作用于新登录。
-- 同账号换连接时，Online 先替换绑定，Access 再用 Send 尽力通知旧 Agent 离桌和关闭。新连接继续登录；Send 接纳只表示交给发送队列。旧连接在座的操作权随本桌更新 LoginID 或旧连接离桌而结束。迟到的旧 Leave 不能影响新座，旧 Unbind 也不会删除新绑定。
-- Access 绑定成功后，限时一秒读取账号游戏占用，用于登录回包提示；查询失败不撤销已成功的登录。提示不作为准入依据，也不在 Agent 中缓存占用。
+- Bind 失败或超时时，Access 按候选 LoginID 尽力清理，再结束连接。Bind 可能已经替换 Online 的旧位置，此时旧 Agent 可能尚未收到通知。后续由一次显式登录生成新 LoginID、重建位置。
+- 普通断线依次调用游戏组件 Disconnect、按 LoginID 条件 Unbind，然后清空身份并退出。OnStop 关闭连接。进程骤停时，Online 或游戏目录可能暂留旧位置，后续由显式登录或入桌覆盖。
 
-实现入口：[agent_login.go](../nodes/access/agent_login.go)、[agentSession](../nodes/access/agentsession.go)。
+同账号换连接时，有三个不同的时点。
+
+| 时点 | 行为 |
+| --- | --- |
+| Online 完成 Bind | 新 LoginID 成为当前在线位置。之后 Online 按新 LoginID 校验占用查询和申请，原游戏占用继续保留。新 Agent 用 `Send` 尝试通知旧 Agent，限时一秒读取原游戏提示，再返回登录结果。读取失败时仍可登录。 |
+| 旧 Agent 处理 `ReplacedCommand` | 收到命令且 LoginID 匹配后，旧 Agent 执行断线清理，通过 `Exit` 结束服务，由 `OnStop` 关闭旧连接。迟到的 `Unbind` 只能清理匹配旧 LoginID 的位置。 |
+| 游戏节点更新座位 | 牌桌沿用本桌当前的 LoginID 校验操作。旧连接成功离桌或原座恢复换成新 LoginID 后，旧连接失去该座操作权。迟到的旧离桌按旧身份核对，新座保持有效。 |
+
+实现见 [Agent 登录与清理](../nodes/access/agent_login.go)、[Online 绑定与解绑](../nodes/online/onlineservice.go)。原游戏提示与准入流程见[公共桌协议](PROTOCOL.md#13-公共桌协议)。
 
 ### 3.4 多游戏组合与客户端行为
 
