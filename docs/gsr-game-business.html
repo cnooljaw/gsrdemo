@@ -335,14 +335,15 @@ GOWORK=off GSRDEMO_ACCESS_PROCESSES=1 go -C nodes/access test -count=1 -run '^Te
 
 <section class="slide" id="slide-24" data-title="同一账号同一时间只进一间房" data-chapter="10 · 房间与滚服" aria-label="第 24 页：同一账号同一时间只进一间房">
 <header><div class="chapter">10 · 房间与滚服<span>GSR 1.0.4 · gsrdemo</span></div><h1>同一账号同一时间只进一间房</h1><p class="subtitle">Online 按 UserID 在 Redis 原子取得唯一占用，Access 用回执里的实际节点入桌。</p></header>
-<div class="content"><table><thead><tr><th scope="col">入桌时的账号状态</th><th scope="col">Online 返回的占用</th><th scope="col">玩家看到的结果</th></tr></thead><tbody>
-<tr data-step="1"><td><strong>无有效占用</strong></td><td>为指定房或默认房创建占用</td><td>进入当前接客节点分配的桌</td></tr>
-<tr data-step="2"><td><strong>已在同一游戏</strong></td><td>原房间、节点和实例</td><td>即使申请另一房，也先恢复原桌</td></tr>
-<tr data-step="3"><td><strong>已在另一款游戏</strong></td><td>原游戏的占用</td><td>收到 <code>resume_game</code>，回原游戏恢复</td></tr>
+<div class="content"><table><thead><tr><th scope="col">账号状态和请求</th><th scope="col">Access 如何处理</th><th scope="col">客户端收到的结果</th></tr></thead><tbody>
+<tr data-step="1"><td><strong>无占用，普通入桌</strong></td><td>向指定房或默认房申请占用</td><td>入桌成功后应用 <code>snapshot</code></td></tr>
+<tr data-step="2"><td><strong>已有同游戏占用</strong></td><td>沿原房号和节点恢复原桌</td><td>用 <code>snapshot.room_id</code> 显示实际房号</td></tr>
+<tr data-step="3"><td><strong>已有其他游戏占用</strong></td><td>提示账号当前占用的游戏</td><td>按 <code>resume_game</code> 请求恢复原座</td></tr>
+<tr data-step="4"><td><strong>确认原座消失</strong></td><td>清除本连接的旧桌路由</td><td><code>original_table_gone</code>，可重新选房</td></tr>
 </tbody></table></div>
-<div class="takeaway">换连接沿用原占用。占用释放或失效后，才能再选房。</div>
+<div class="takeaway">带 <code>resume_only=true</code> 只恢复原座。重新选房时另发普通 EnterTable。</div>
 <footer><span>用 GSR 构建游戏业务</span><span>24 / 26</span></footer>
-<aside class="speaker-notes"><p>两个 Access 同时为同一个 UserID 申请入桌时，Online 的 Redis 脚本先核对原占用，再决定是否分配新占用。同一有效占用包括游戏、房号、NodeID、实例 ID 和 ClaimID。Access 发起的普通进入用 ClaimRoomGameCommand，恢复请求只用 GetGameCommand 查询原占用。</p><p>登录位置和游戏占用有各自的生命周期。新连接接管登录位置后，可以恢复原桌。斗地主与麻将局中离开转为托管，仍保留原占用。地鼠离开结束桌上操作，已接纳的命中继续入账，清理确认后释放占用。旧租约失效或换代后的残留占用在查询或申请时回收。</p><h3>源码与契约</h3><ul><li><a href="../nodes/online/gameclaims.go">Redis 原子占用</a></li><li><a href="../nodes/access/agent_table.go">Access 入桌与原桌恢复</a></li><li><a href="PROTOCOL.md#13-公共桌协议">公共桌协议</a></li></ul></aside>
+<aside class="speaker-notes"><p>新连接以新的 LoginID 接管账号的在线位置，游戏占用仍保留在 Online。登录回包有 <code>resume_game=landlord</code> 时，发送 <code>EnterTable {game: "landlord", resume_only: true}</code>。Access 用 GetGameCommand 查询原占用，并向记录中的实际节点请求恢复。</p><p>普通入桌用 ClaimRoomGameCommand 原子核对或申请占用。例：账号原来在斗地主 1001，发送 <code>EnterTable {game: "landlord", room_id: "1002"}</code> 仍尝试回到 1001 的原座。恢复成功时，<code>snapshot.room_id</code> 为 <code>1001</code>。原占用释放后再发同一请求，就可以申请 1002。</p><p>已无有效原占用，或游戏节点确认原座消失且占用已清理时，返回 <code>original_table_gone</code>。界面可在当前连接回到选房，再发普通入桌。超时和不可达走错误处理。演示 CLI 会在收到原座消失或其他游戏占用的入桌结果后提示并退出。</p><h3>源码与契约</h3><ul><li><a href="../nodes/online/gameclaims.go">Redis 原子占用</a></li><li><a href="../nodes/access/agent_table.go">Access 入桌与原桌恢复</a></li><li><a href="PROTOCOL.md#13-公共桌协议">公共桌协议</a></li></ul></aside>
 </section>
 <section class="slide" id="slide-25" data-title="滚服切换同一房间的接客节点" data-chapter="10 · 房间与滚服" aria-label="第 25 页：滚服切换同一房间的接客节点">
 <header><div class="chapter">10 · 房间与滚服<span>GSR 1.0.4 · gsrdemo</span></div><h1>滚服切换同一房间的接客节点</h1><p class="subtitle">一个游戏可有多间房。一个房间可配置多个候选节点，同一时刻由一个节点接客。</p></header>

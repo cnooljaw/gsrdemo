@@ -45,15 +45,18 @@
 | `GetTableSnapshot` | 1321 → 1322 | 空 | `GetTableSnapshotResponse.snapshot`，恢复当前可见场景 |
 | `LeaveTable` | 1331 → 1005 | 空 | `ActionAck`，清除本连接的当前桌路由 |
 
+| 入桌方式 | 请求参数与查找范围 |
+| --- | --- |
+| 普通入桌 | 传 `game`，`resume_only=false`，用 `room_id` 选房，省略时使用默认房。Online 优先返回有效的原占用。同一游戏沿用原房间和节点，另一游戏返回下表中的 `resume_game`。无有效占用时才申请新占用。 |
+| 恢复原座 | 登录或入桌回包带 `resume_game` 时，以该值为 `game`，传 `resume_only=true`，省略 `room_id`。只恢复已有占用的原座。原占用已经失效或释放时，返回 `original_table_gone`。 |
+
 | 入桌结果 | 客户端处理 |
 | --- | --- |
-| `snapshot TableSnapshot` | 已入桌，应用快照 |
+| `snapshot TableSnapshot` | 已入桌，应用快照。用 `snapshot.room_id` 显示实际房号，包括跨房请求恢复到了原房的情况 |
 | `resume_game string` | 账号仍占用该游戏，对该游戏发起 `resume_only=true` 的请求 |
-| `original_table_gone` | 原座已消失，或已无原占用。Access 已清除本连接的旧桌路由，玩家可以在当前连接重新选择游戏 |
+| `original_table_gone` | 原座已消失且原占用已释放，或已经查不到有效原占用。Access 清除本连接的旧桌路由，客户端可以在当前连接另发普通 `EnterTable` 重新选房 |
 
-登录回包有 `resume_game` 时，客户端优先恢复该游戏。普通入桌发现同一游戏仍有占用时，只恢复原桌；占用属于另一游戏时，返回 `resume_game`。旧游戏占用失效后，一次普通 `EnterTable` 即可在同一连接进入新游戏。若恢复时游戏节点报告占用已变更，Access 向 Online 核对当前占用后再返回业务结果。超时和通信故障仍走通用错误处理。
-
-`room_id` 用于新入桌选房，省略时由 Online 选择默认房间。恢复沿用原占用的房间与节点，传入另一个房号也先恢复原桌。Access 在转发入桌前要求占用回包中的房号为非空字符串，异常时返回错误并关闭当前连接。`TableSnapshot.room_id` 是服务端确认的实际房号。
+恢复时游戏节点报告占用变更，Access 向 Online 核对当前占用。超时和通信故障走[通用错误](#17-错误)，结果未知时按[关闭边界](DESIGN.md#33-失败替换与断线)处理。Access 要求 Online 回包中的实际房号为非空字符串，异常时返回错误并关闭当前连接。
 
 地鼠确认成员已移除且占用已释放后回应离桌成功。斗地主和麻将的局中离桌只撤销当前连接的操作权，牌局继续托管；原占用按游戏本身的回收规则释放。Leave 未确认时可按原路由重试。
 
