@@ -6,7 +6,7 @@ OnlineService 管理内存中的当前连接位置，以及 Redis 中的账号�
 - [gameclaims.go](gameclaims.go) 原子取得占用、按占用身份释放。
 - [gamerooms.go](gamerooms.go) 核对房间修订号和目标实例，保存接客节点与最近一次切换记录。
 
-[状态与重启边界](../../docs/DESIGN.md#4-online-位置目录) · [命令契约](../../docs/PROTOCOL.md#23-online登录位置与游戏占用) · [运行方式](../../README.md#运行-demo)
+[状态与重启边界](../../docs/DESIGN.md#4-online-位置目录) · [登录与准入契约](../../docs/PROTOCOL.md#23-online-登录与房间准入) · [租约与滚服契约](../../docs/PROTOCOL.md#24-节点租约与房间滚服) · [运行方式](../../README.md#运行-demo)
 
 ## 滚服控制台
 
@@ -33,4 +33,4 @@ OnlineService 管理内存中的当前连接位置，以及 Redis 中的账号�
 
 ## 默认房间
 
-`default_rooms` 按游戏配置默认房间号，供 `ClaimRoomGameCommand` 在省略房号时使用。默认房先通过控制台开房，再接收玩家。 [Online 配置](../../configs/online-01.yaml) · [准入契约](../../docs/PROTOCOL.md#23-online登录位置与游戏占用)
+`default_rooms` 按游戏配置默认房间号，供 `ClaimRoomGameCommand` 在省略房号时使用。默认房先通过控制台开房，再接收玩家。 [Online 配置](../../configs/online-01.yaml) · [准入契约](../../docs/PROTOCOL.md#23-online-登录与房间准入)

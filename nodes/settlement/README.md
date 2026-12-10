@@ -6,4 +6,4 @@
 - [settlementwriteservice.go](settlementwriteservice.go) 校验并提交写请求。[settlementstore.go](settlementstore.go) 在事务内核对原操作、锁定钱包并保存流水和回执。
 - [settlementgroup.go](settlementgroup.go) 执行多人扣返、余额封顶和手续费规则。[settlementreadservice.go](settlementreadservice.go) 提供准入余额查询和受控的账务查询。写入结果未知时由游戏按原请求重试。
 
-[账务设计](../../docs/DESIGN.md#7-settlement并行执行与权威账务) · [协议](../../docs/PROTOCOL.md#26-通用银子结算接口) · [运行方式](../../README.md#运行-demo)
+[账务设计](../../docs/DESIGN.md#7-settlement并行执行与权威账务) · [协议](../../docs/PROTOCOL.md#28-通用银子结算接口) · [运行方式](../../README.md#运行-demo)

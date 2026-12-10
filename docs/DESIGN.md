@@ -114,9 +114,9 @@ GSR、nbgameserver、ServerLogic/hlddz 和 GoServerActorFsm 的相邻仓库只�
 
 Agent 通过唯一 `games` 清单组装 [comMole](../nodes/access/commole.go)、[comLandlord](../nodes/access/comlandlord.go) 和 [comDhmj](../nodes/access/comdhmj.go)。同包组件实现 [gameComponent](../nodes/access/component.go) 的入桌、快照和离桌；有准备阶段的组件另实现 `ReadyTable`。`Entered` 由当前连接的桌路由推导，用于分发和断线清理。已知路由在回包校验失败或结果未知时仍可用于清理。
 
-[账号准入](../nodes/access/agent_table.go)以 Online 的占用结果为准。普通入桌统一通过 `ClaimRoomGameCommand` 原子申请房间占用，省略房号时由 Online 选默认房；恢复请求只读原占用。Online 确认目标游戏的占用后，Agent 清除本连接缓存的其他游戏路由。申请结果未知时保留当前路由。斗地主和麻将共用 [joinNamedTable](../nodes/access/component_table.go) 在占用指定的实际节点查目录，再直呼本桌。Agent 保存实际房间供回包，使用节点和桌地址分发操作及断线清理。后续每个玩法动作仍由游戏核对桌上的 LoginID。客户端流程见[公共桌协议](PROTOCOL.md#13-公共桌协议)和 [Online RPC](PROTOCOL.md#23-online登录位置与游戏占用)。
+[账号准入](../nodes/access/agent_table.go)以 Online 的占用结果为准。普通入桌统一通过 `ClaimRoomGameCommand` 原子申请房间占用，省略房号时由 Online 选默认房；恢复请求只读原占用。Online 确认目标游戏的占用后，Agent 清除本连接缓存的其他游戏路由。申请结果未知时保留当前路由。斗地主和麻将共用 [joinNamedTable](../nodes/access/component_table.go) 在占用指定的实际节点查目录，再直呼本桌。Agent 保存实际房间供回包，使用节点和桌地址分发操作及断线清理。后续每个玩法动作仍由游戏核对桌上的 LoginID。客户端流程见[公共桌协议](PROTOCOL.md#13-公共桌协议)和 [Online RPC](PROTOCOL.md#23-online-登录与房间准入)。
 
-组件通过 [componentDependencies](../nodes/access/component.go) 读取当前身份快照、执行有界 Call 和向客户端 Push。入桌准入由 Agent 统一检查。[组装器](../nodes/access/agent_handlers.go) 集中注册 Agent 的认证、登录和桌请求，合并各游戏的注册表。组装时拒绝空白或重复的游戏名、重复编号及占用 Gate 断线命令。每条推送按命令编号直接绑定处理方法，完整列表见 [Access 回调协议](PROTOCOL.md#27-回调-access快照校正与旧登录替换)。
+组件通过 [componentDependencies](../nodes/access/component.go) 读取当前身份快照、执行有界 Call 和向客户端 Push。入桌准入由 Agent 统一检查。[组装器](../nodes/access/agent_handlers.go) 集中注册 Agent 的认证、登录和桌请求，合并各游戏的注册表。组装时拒绝空白或重复的游戏名、重复编号及占用 Gate 断线命令。每条推送按命令编号直接绑定处理方法，完整列表见 [Access 回调协议](PROTOCOL.md#29-回调-access快照校正与旧登录替换)。
 
 这些业务命令同属一个 Agent Service，统一在 [agent.go](../nodes/access/agent.go) 定义；Agent 与游戏组件直接引用同包源常量，远端节点引用生成的 `accessagent` 契约。Agent 名称由连接启动时生成，契约不包含固定 ServiceName。Gate 断线事件使用框架命令。
 
@@ -133,7 +133,7 @@ TypeScript CLI 完成密码认证再 Token 登录，也可显式保存 0600 Toke
 
 Online 的 [默认房间配置](../nodes/online/README.md#默认房间)只为省略房号的房间申请选定房间。Online 重启沿用 Redis 中的占用、租约和房间分配。Redis 访问有 500 毫秒预算，存储失败时返回错误，内存位置命令继续独立处理。
 
-Online 不保存座位、牌局状态或占用历史。命令的参数和返回值见 [Online RPC](PROTOCOL.md#23-online登录位置与游戏占用)。
+Online 不保存座位、牌局状态或占用历史。命令的参数和返回值见 [Online RPC](PROTOCOL.md#23-online-登录与房间准入)。
 
 Online 的[滚服控制台](../nodes/online/README.md#滚服控制台)通过 GSR HTTPIngress 调用独立运维 Service。运维 Service 按游戏和房间号查询房间分配，通过候选节点的[公共 `room` 入口](PROTOCOL.md#游戏节点房间运维)查询进度和预检目标。地鼠另外显示待确认命中与保留占用。节点失联且欠缺排空确认时标记为状态未确认。
 
@@ -333,7 +333,7 @@ prepareOperation：固定本局 OperationID 与三人金额
 
 ### 7.2 调用与超时
 
-写入统一经过以下路径。命令、参数和回执见[通用银子结算接口](PROTOCOL.md#26-通用银子结算接口)。
+写入统一经过以下路径。命令、参数和回执见[通用银子结算接口](PROTOCOL.md#28-通用银子结算接口)。
 
 ```text
 Cluster.Call → GSR 选择池成员 → 邮箱排队
@@ -358,7 +358,7 @@ Cluster.Call → GSR 选择池成员 → 邮箱排队
 [事务实现](../nodes/settlement/settlementstore.go) 为每批开启一个 MySQL 事务：
 
 1. 核对已有 BatchID、OperationID；同 ID 同内容复用原结果，不同内容报冲突。按 UserID 排序，使用 `FOR UPDATE NOWAIT` 锁钱包，锁冲突返回可重试错误。
-2. 按请求顺序检查并计算余额、版本。Single 是一笔单人操作；Batch 中各笔单人操作分别判定；Group 按事务内余额独立封顶，返回实际扣返。带手续费的付款明细结算在同一事务内先扣手续费，再按剩余余额计算输赢。具体分配与限制见 [Group 协议](PROTOCOL.md#26-通用银子结算接口)。
+2. 按请求顺序检查并计算余额、版本。Single 是一笔单人操作；Batch 中各笔单人操作分别判定；Group 按事务内余额独立封顶，返回实际扣返。带手续费的付款明细结算在同一事务内先扣手续费，再按剩余余额计算输赢。具体分配与限制见 [Group 协议](PROTOCOL.md#28-通用银子结算接口)。
 3. 同事务保存钱包、操作索引、请求明细和完整回执，Commit 成功才返回。SQL 或提交错误不当作业务拒绝；Call 成功后仍须检查回执中各项 `committed/rejected`。
 
 OperationID 是全局财务身份，BatchID 是提交身份；Single/Group 派生稳定 BatchID。规范请求作 SHA-256 摘要，跨批次重复操作保留原终态及 `origin_batch`，不重复扣返；幂等记录不自动过期。需要 MySQL 8.0+ / InnoDB，结算服不保存持久待执行队列，未完成请求由游戏负责恢复。
@@ -494,7 +494,7 @@ Redis 与 MySQL 之间没有跨库事务。恢复依赖 Redis 中已经保存的
 
 [牌桌的 `tableTickCommand`](../nodes/dhmj/attackservice.go)推进截止时间并发出玩法事件，再检查是否需要结算。玩家操作触发终局时，后续 Tick 尝试结算。超时动作在 Tick 里裁出终局时，同一次 Tick 先发终局事件，再尝试结算。房间服务在排空或清理时也可唤醒本桌 Tick。
 
-[结算流程](../nodes/dhmj/roundsettlement.go)固定生成一次 OperationID、四人手续费及理论付款，先写入 Redis，再调用 `settlementwrite.SettleTransferGroupWithFeesCommand`。Redis 单次操作最多等 250ms，结算 Call 的等待范围见[调用与超时](#72-调用与超时)。有效回执提供实扣费用、牌局扣返、余额与版本，[本人快照](PROTOCOL.md#210-dhmj定海麻将凑桌与准备)可读到该结果。有回执后尝试删除 Redis 待记录，删除失败只重试清理。
+[结算流程](../nodes/dhmj/roundsettlement.go)固定生成一次 OperationID、四人手续费及理论付款，先写入 Redis，再调用 `settlementwrite.SettleTransferGroupWithFeesCommand`。Redis 单次操作最多等 250ms，结算 Call 的等待范围见[调用与超时](#72-调用与超时)。有效回执提供实扣费用、牌局扣返、余额与版本，[本人快照](PROTOCOL.md#快照与终局数据)可读到该结果。有回执后尝试删除 Redis 待记录，删除失败只重试清理。
 
 Call 超时、临时故障或回执不完整时，牌桌间隔至少 1 秒重提同一份请求。确定性契约或账务错误暂停自动重试并保留记录。故障边界见[持久化汇总](#8-持久化与故障边界汇总)。
 
@@ -512,7 +512,7 @@ Call 超时、临时故障或回执不完整时，牌桌间隔至少 1 秒重提
 
 麻将沿用[同房滚服规则](#41-同房间滚服)。待结算记录按 `redis_key:NodeID` 隔离。被分配的实例接收新入座预留。第四人准备时，目录再次核对当前接客节点再封桌。
 
-同房切换后，旧节点拒绝新入座和开局，回收等待桌，已开局的桌继续操作、托管、重登及结算。结算确认后，旧桌先向在线玩家发出回执，再释放其座位。结算时离线的玩家沿用上文的 30 秒窗口，期间可重登回看。旧节点确认所有桌已清理退出、待结算 Hash 已清空，再向 Online 确认排空并退出。牌桌异常退出且未确认清理时，目录不会报告排空完成。运维调用见[麻将目录 RPC](PROTOCOL.md#210-dhmj定海麻将凑桌与准备)。
+同房切换后，旧节点拒绝新入座和开局，回收等待桌，已开局的桌继续操作、托管、重登及结算。结算确认后，旧桌先向在线玩家发出回执，再释放其座位。结算时离线的玩家沿用上文的 30 秒窗口，期间可重登回看。旧节点确认所有桌已清理退出、待结算 Hash 已清空，再向 Online 确认排空并退出。牌桌异常退出且未确认清理时，目录不会报告排空完成。运维调用见[游戏节点房间运维](PROTOCOL.md#游戏节点房间运维)。
 
 ## 11. 后续工作
 
