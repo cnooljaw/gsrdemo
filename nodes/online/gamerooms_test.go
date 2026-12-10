@@ -13,10 +13,12 @@ import (
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 )
 
-// TestOnlineRoomSwitchKeepsExistingClaims 保护默认房间和显式选房共用分配，滚服后原占用仍留在旧节点。
+// TestOnlineRoomSwitchKeepsExistingClaims 保护滚服后原占用仍留在旧节点，同游戏的另一间房独立接客。
 func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 	const game, room, oldNode, newNode = "landlord", "1001", "landlord-01", "landlord-02"
+	const otherRoom, otherNode, otherInstance = "1002", "landlord-04", "other"
 	store := gameClaimStore{client: startClaimRedis(t), prefix: "test:rooms"}
+	openTestRoom(t, newOnlineService(store), game, otherRoom, otherNode, otherInstance)
 	address, _ := startClusterFixture(t, "online", NewMain("online", store, map[string]string{game: room}, roomAdminConfig{}))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -25,6 +27,10 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 	newClaim := map[string]any{"game": game, "room_id": room, "game_node": newNode, "instance_id": "new", "claim_id": "claim-2"}
 	if err := runOnlineAccess(ctx, address, "access-01", t.TempDir(), func(self gsr.ServiceContext) error {
 		check := expectOnlineCall
+		otherRollout, err := callOnline(self, onlinerpc.GetRoomRolloutCommand, game, otherRoom)
+		if err != nil || otherRollout == nil {
+			return fmt.Errorf("未读到第二间房的开房记录: %v %v", otherRollout, err)
+		}
 		if err := check(self, getRoom, nil, game, room); err != nil {
 			return err
 		}
@@ -61,6 +67,9 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 		if err := check(self, getRoom, wantRoom, game, room); err != nil {
 			return err
 		}
+		if err := check(self, onlinerpc.GetRoomRolloutCommand, otherRollout, game, otherRoom); err != nil {
+			return fmt.Errorf("切换改动了同游戏另一间房: %w", err)
+		}
 		if err := check(self, onlinerpc.BindCommand, wantLocation("login-1", "access-01", "agent-1"), uint64(1), "login-3", "access-01", "agent-3"); err != nil {
 			return err
 		}
@@ -69,6 +78,9 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 		}
 		if err := check(self, claimRoom, oldClaim, uint64(1), "login-3", game, room, "retry"); err != nil {
 			return err
+		}
+		if err := check(self, claimRoom, oldClaim, uint64(1), "login-3", game, otherRoom, "another-room"); err != nil {
+			return fmt.Errorf("跨房申请没有沿用原占用: %w", err)
 		}
 		if err := check(self, claimRoom, oldClaim, uint64(1), "login-3", "other-game", "", "retry"); err != nil {
 			return err
@@ -94,7 +106,23 @@ func TestOnlineRoomSwitchKeepsExistingClaims(t *testing.T) {
 		if err := check(self, onlinerpc.ReleaseGameCommand, false, uint64(2), game, oldNode, "claim-2"); err != nil {
 			return err
 		}
-		return check(self, onlinerpc.ReleaseGameCommand, true, uint64(2), game, newNode, "claim-2")
+		if err := check(self, onlinerpc.ReleaseGameCommand, true, uint64(2), game, newNode, "claim-2"); err != nil {
+			return err
+		}
+		otherClaim := map[string]any{
+			"game": game, "room_id": otherRoom, "game_node": otherNode, "instance_id": otherInstance, "claim_id": "claim-3",
+		}
+		if err := check(self, claimRoom, otherClaim, uint64(2), "login-2", game, otherRoom, "claim-3"); err != nil {
+			return err
+		}
+		const otherNextNode, otherNextInstance = "landlord-05", "other-next"
+		if err := check(self, onlinerpc.StartGameNodeCommand, int64(30000), otherNextNode, otherRoom, otherNextInstance, ""); err != nil {
+			return err
+		}
+		if err := check(self, switchRoom, uint64(2), game, otherRoom, otherNextNode, otherNextInstance, uint64(1), "test"); err != nil {
+			return fmt.Errorf("第一间房仍在排空时，第二间房不能独立切换: %w", err)
+		}
+		return check(self, getRoom, wantRoom, game, room)
 	}); err != nil {
 		t.Fatal(err)
 	}

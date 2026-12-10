@@ -385,7 +385,7 @@ Redis 与 MySQL 之间没有跨库事务。恢复依赖 Redis 中已经保存的
 | 认证不等于登录、失败回包后关闭 | [agent_auth_test.go](../nodes/access/agent_auth_test.go)、[tokenservice_test.go](../nodes/login/tokenservice_test.go)、[token_redis_test.go](../nodes/login/token_redis_test.go) |
 | 游戏回包校验、离开确认、失败后的请求封闭与路由清理 | [component_test.go](../nodes/access/component_test.go)、[agent_failure_test.go](../nodes/access/agent_failure_test.go) |
 | Online 条件替换/解绑、TCP 与重启空目录 | [onlineservice_test.go](../nodes/online/onlineservice_test.go)、[Cluster 用例](../nodes/online/onlineservice_cluster_test.go) |
-| Online 房号与节点归属、租约换代和过期、滚服预检与排空确认 | [控制台配置与预检](../nodes/online/room_admin_test.go)、[占用与租约](../nodes/online/gameclaims_test.go)、[房间切换与排空](../nodes/online/gamerooms_test.go) |
+| Online 房号与节点归属、实例租约、同游戏跨房占用、切换隔离与排空 | [控制台配置与预检](../nodes/online/room_admin_test.go)、[占用与租约](../nodes/online/gameclaims_test.go)、[房间切换与排空](../nodes/online/gamerooms_test.go) |
 | 地鼠原子入场、登录隔离与未知结果重试 | [进入协作用例](../nodes/mole/roomservice_cluster_test.go)、[失败与超时用例](../nodes/mole/roomservice_atomic_test.go) |
 | 地鼠原子入场、内存余额、回执、重试与检查点恢复 | [入场与离开用例](../nodes/mole/moleservice_test.go)、[Accounting 用例](../nodes/mole/moleaccounting_test.go)、[检查点用例](../nodes/mole/molesubmissionservice_redis_test.go)、[余额协作用例](../nodes/mole/moleaccounting_cluster_test.go)、[提交恢复用例](../nodes/mole/molesubmissionservice_cluster_test.go) |
 | 地鼠单 owner 的周期刷新与业务请求混合容量样本 | [显式启用的负载测试](../nodes/mole/moleservice_load_test.go) |
