@@ -58,7 +58,7 @@
 
 恢复时游戏节点报告占用变更，Access 向 Online 核对当前占用。超时和通信故障走[通用错误](#17-错误)，结果未知时按[关闭边界](DESIGN.md#33-失败替换与断线)处理。Access 要求 Online 回包中的实际房号为非空字符串，异常时返回错误并关闭当前连接。
 
-地鼠确认成员已移除且占用已释放后回应离桌成功。斗地主和麻将的局中离桌只撤销当前连接的操作权，牌局继续托管；原占用按游戏本身的回收规则释放。Leave 未确认时可按原路由重试。
+地鼠离桌成功表示成员已移除。该账号有待入账的命中时，离桌可以先回 `ActionAck`，占用在结清后释放。没有待入账命中时，确认原占用已释放后才回执。斗地主和麻将的局中离桌撤销当前连接的操作权，座位保留并由服务器托管。Leave 未确认时可按原路由重试。 [地鼠离桌契约](#24-mole进入与桌内操作)
 
 `TableSnapshot` 包含 `table_id`、本人 `seat`、`phase`、在座 `players` 和事件 `revision`。每个玩家包含 `user_id`、`seat` 和 `ready`。玩法场景通过 `oneof state` 返回。地鼠使用 `mole MoleSnapshot`，斗地主使用 `landlord LandlordSnapshot`，麻将使用 `dhmj DhmjSnapshot`。
 
