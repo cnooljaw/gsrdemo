@@ -255,7 +255,9 @@ CLI 自动准备，按牌桌事件更新手牌。能胡就胡，其余响应选�
 
 RPC 契约生成与客户端协议生成是两个入口，生成后仍需验证实际 Handler 与业务调用链。
 
-进程验收使用真实 MySQL 和临时 Redis。麻将验收启动四个客户端，地鼠与斗地主各用三个。先安装依赖、建表并准备本机配置，确保 `redis-server` 和 `redis-cli` 可用。每次验收前构建节点和客户端，确保同一版协议。`-count=1` 确保实际启动进程。
+### 真实进程验收
+
+进程用例读取本机 login 和 settlement 的专用 MySQL 配置，自行创建临时账号、钱包、游戏配置和 Redis 进程。先安装依赖、建表并确保 `redis-server` 和 `redis-cli` 可用。每次验收前构建节点和客户端，确保同一版协议。用例退出时回收自己启动的节点及 Redis，并清理测试数据。
 
 ```shell
 ./scripts/dev.sh build
@@ -263,7 +265,13 @@ GOWORK=off GSRDEMO_ACCESS_PROCESSES=1 go -C nodes/access test -count=1 \
   -run '^TestAccess(ThreeClientsLiveMySQL|TwoNodesReconnectLiveMySQL|LandlordThreeClientsLiveMySQL|FourDhmjClientsLiveMySQL|DhmjSettlementOutageLiveMySQL|CLITargetRefusalAndUnknownResult|CLITokenFileAuthentication)$' -v -timeout=5m
 ```
 
-只跑某款游戏时，可替换上面的 `-run`。斗地主使用 `'^TestAccessLandlordThreeClientsLiveMySQL$'`，包含三人全离线后由托管打完并结算的场景。麻将使用 `'^TestAccess(FourDhmjClients|DhmjSettlementOutage)LiveMySQL$'`。
+只跑某款游戏时，可替换上面的 `-run`。
+
+| 游戏 | `-run` 筛选 | 验收场景 |
+| --- | --- | --- |
+| 地鼠 | `'^TestAccessThreeClientsLiveMySQL$'` | 三人同桌、命中及入账核对 |
+| 斗地主 | `'^TestAccessLandlordThreeClientsLiveMySQL$'` | 三人打牌、全离线托管与结算 |
+| 定海麻将 | `'^TestAccess(FourDhmjClients\|DhmjSettlementOutage)LiveMySQL$'` | 四人打牌、结算中断与恢复 |
 
 只复跑麻将四人全离线到入账时，使用 `-run '^TestAccessDhmjSettlementOutageLiveMySQL$/^全员离线托管结算$'`。
 
@@ -278,7 +286,7 @@ GOWORK=off GSRDEMO_ACCESS_PROCESSES=1 go -C nodes/access test -count=1 \
   -run '^TestAccess(Mole|Landlord|Dhmj)RollingRoomLiveMySQL$' -v -timeout=5m .
 ```
 
-用例创建并清理自己的随机测试账号和钱包，只启动和回收自己的节点与 Redis 进程。各用例的覆盖范围见[设计文档](docs/DESIGN.md#91-行为覆盖入口)。
+滚服用例沿用上节的进程启动与清理方式。各用例的覆盖范围见[设计文档](docs/DESIGN.md#91-行为覆盖入口)。
 
 ## 源码与文档
 
