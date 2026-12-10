@@ -357,7 +357,7 @@ GOWORK=off GSRDEMO_ACCESS_PROCESSES=1 go -C nodes/access test -count=1 -run '^Te
    └─ landlord-05</code></pre></div>
 <div class="explain">
 <div data-step="2"><h3>切换写入 Online</h3><p>预检后提交目标实例 ID 和房间修订号，Online 原子更新接客分配。</p></div>
-<div data-step="3"><h3>新旧占用分别走自己的节点</h3><p>新玩家进新节点，原玩家沿原占用回原桌。旧节点收尾后确认排空并退出。</p></div>
+<div data-step="3"><h3>新占用指向新节点</h3><p>旧节点按玩法处理原占用，完成结算和清理后确认排空并退出。</p></div>
 </div></div></div>
 <div class="takeaway">上一轮旧实例仍有有效租约且未确认排空时，同房暂停下一次切换。</div>
 <footer><span>用 GSR 构建游戏业务</span><span>25 / 26</span></footer>
@@ -366,14 +366,14 @@ GOWORK=off GSRDEMO_ACCESS_PROCESSES=1 go -C nodes/access test -count=1 -run '^Te
 <section class="slide" id="slide-26" data-title="同房滚服操作 SOP" data-chapter="10 · 房间与滚服" aria-label="第 26 页：同房滚服操作 SOP">
 <header><div class="chapter">10 · 房间与滚服<span>GSR 1.0.4 · gsrdemo</span></div><h1>同房滚服操作 SOP</h1><p class="subtitle">示例把斗地主房间 1001 的接客节点从 landlord-01 切到 landlord-02。</p></header>
 <div class="content"><table><thead><tr><th scope="col">阶段</th><th scope="col">运维操作</th><th scope="col">继续前的核对</th></tr></thead><tbody>
-<tr data-step="1"><td><strong>准备</strong></td><td>启动 <code>landlord-02</code>，打开滚服控制台</td><td>同一房号 1001，目标显示待命</td></tr>
-<tr data-step="2"><td><strong>切换</strong></td><td>选择目标、填写操作者、预检后确认</td><td>当前节点、目标实例与房间修订号相符</td></tr>
-<tr data-step="3"><td><strong>验收</strong></td><td>让新玩家入房，并检查旧玩家原桌</td><td>新占用走 02，旧局继续到结算</td></tr>
-<tr data-step="4"><td><strong>收尾</strong></td><td>查看旧节点的牌桌与待结算进度</td><td>显示排空完成时间，旧进程正常退出</td></tr>
+<tr data-step="1"><td><strong>准备</strong></td><td>保持 <code>landlord-01</code> 接客，启动 <code>landlord-02</code></td><td>两节点均属房间 1001，目标待命</td></tr>
+<tr data-step="2"><td><strong>切换</strong></td><td>选择目标，填写操作者，点「预检目标」</td><td>核对节点、目标实例和修订号，再确认切换</td></tr>
+<tr data-step="3"><td><strong>验收</strong></td><td>让无占用账号入房，让在局账号重登</td><td>新占用去 <code>landlord-02</code>，旧局恢复原桌</td></tr>
+<tr data-step="4"><td><strong>收尾</strong></td><td>查看旧节点的牌桌、结算和清理进度</td><td>核对排空完成时间，确认旧进程退出</td></tr>
 </tbody></table></div>
-<div class="takeaway">回包丢失时先刷新核对最近切换记录。回切前按最新修订号重新预检。</div>
+<div class="takeaway">「排空未确认，可继续切换」表示旧租约已失效，结算和清理结果仍需核对。</div>
 <footer><span>用 GSR 构建游戏业务</span><span>26 / 26</span></footer>
-<aside class="speaker-notes"><p>在已有 landlord-01 接客的前提下，另开终端执行 bin/landlord -config configs/landlord-02.yaml。打开 http://127.0.0.1:7890/，选斗地主 1001，以当前修订号预检并确认。地鼠新节点先按各自配置初始化检查点，恢复成功后才能通过预检。</p><p>确认切换后，用一个新账号入房，再用原账号重登，验证分配和原座恢复。控制台显示等待旧实例排空或租约到期时，等这一轮解除限制。显示排空未确认、可继续切换时，可再做预检，旧实例的结算进度可查日志。计划换回旧 NodeID 时，等该旧进程正常退出并启动新实例，再做预检和切换。</p><p>控制台未收到切换结果时，刷新读取最近一次记录。目标、实例、操作者及下一修订号均吻合时显示已确认。其余情况按当前分配和最近一次记录核对，再决定下一步。</p><h3>操作与验收</h3><ul><li><a href="../nodes/online/README.md#滚服控制台">滚服控制台</a></li><li><a href="../nodes/landlord/README.md#同房滚服">斗地主启动与切换命令</a></li><li><a href="../README.md#同房滚服验收">三个游戏的验收命令</a></li></ul></aside>
+<aside class="speaker-notes"><p>另开终端执行 <code>bin/landlord -config configs/landlord-02.yaml</code>，打开控制台并选斗地主 1001。首次开房的修订号为 0，已有房间按预检返回的当前修订号确认。地鼠节点先按各自配置初始化检查点，恢复成功后才能通过预检。</p><p>收到「切换未获确认」时，留在当前房间，点「刷新状态」，核对当前分配和最近切换记录。收到房间分配更新或目标实例变更的提示时，重新预检。</p><p>旧局仍在结算时继续观察「节点进度」。控制台只在原实例提交排空确认后显示完成时间。计划回切时先确认原进程退出，再启动同 NodeID 的新实例并重新预检。</p><h3>操作与验收</h3><ul><li><a href="../nodes/online/README.md#切换和排空状态">控制台提示与处理方式</a></li><li><a href="../nodes/landlord/README.md#同房滚服">斗地主启动与切换命令</a></li><li><a href="../README.md#同房滚服验收">三个游戏的验收命令</a></li></ul></aside>
 </section>
 
 </div></main>
