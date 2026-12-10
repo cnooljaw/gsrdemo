@@ -147,7 +147,7 @@
 
 Access 取当前连接的 UserID 和 LoginID，牌桌按服务器轮次、响应窗口和可选动作裁决。Respond 的动作编号见[麻将牌桌 RPC](#210-dhmj定海麻将凑桌与准备)。`ActionAck` 只确认当前请求，不附牌面或结算数据。收到 Respond 的成功回执后，客户端可清空原 `window_id` 的本人选项，窗口和截止时间由后续推送更新。若已进入新窗口，保留新窗口选项。请求超时后，可用 `GetTableSnapshot` 确认当前状态。
 
-Access 支持推送 `1396 DhmjSettlementPush`，字段为 `table_id` 和本人 `settlement`，`request_id` 为 0。麻将牌桌在结算确认后向各在线玩家发送本人回执。漏收时，可在原牌桌和本人座位仍保留期间读取快照。座位回收与节点重启的边界见[麻将设计](DESIGN.md#10-定海麻将随机房与局末结算)和[持久化与故障汇总](DESIGN.md#8-持久化与故障边界汇总)。
+Access 支持推送 `1396 DhmjSettlementPush`，字段为 `table_id` 和本人 `settlement`，`request_id` 为 0。结算确认后，牌桌向在线玩家发送本人回执。此推送独立于玩法事件的 `revision`。漏收时，可在原牌桌和本人座位仍保留期间读取快照。终局后快照先带 `round_end`，生成结算请求后带本人 `settlement`，其状态在确认入账前为 `pending`。座位回收与节点重启的边界见[麻将设计](DESIGN.md#10-定海麻将随机房与局末结算)。
 
 `1392 DhmjDiscardPush` 发给同桌在线玩家，`request_id` 为 0。字段为 `table_id string, revision/turn uint64, seat/tile int64`，`turn` 是本次出牌使用的轮次。等待区和开局后的牌局事件共用一条递增序号，第一位玩家进桌从 1 开始。快照始终返回当前 `revision`，客户端可忽略快照已包含的事件，发现缺口时可重新请求快照。
 
@@ -617,11 +617,13 @@ ReadyTable → Call dhmjattack.TableReadyCommand，四人准备后发牌
 终局裁决 → 牌桌 Send accessagent.DhmjRoundEndPushCommand
   → Agent 下发 S2C_DHMJ_ROUND_END_PUSH（1399）
 
-终局后首次收到牌桌 Pulse 的 tableTickCommand → 牌桌计算理论付款
+tableTickCommand 发现已终局 → 牌桌计算理论付款
   → 保存原请求到 Redis → Call settlementwrite.SettleTransferGroupWithFeesCommand
   → 校验回执并尝试清理 Redis，清理失败时后续只重试删除
   → 牌桌向在线玩家 Send accessagent.DhmjSettlementPushCommand
   → Agent 下发 S2C_DHMJ_SETTLEMENT_PUSH（1396）个人回执
 ```
+
+Tick 内的超时动作同样可以裁出终局，本次 Tick 发完终局事件后继续结算。 [牌桌时序](DESIGN.md#10-定海麻将随机房与局末结算)
 
 三个游戏在结算结果未知时都使用原 ID 和原内容重试。客户端通过游戏响应或推送接收结果。节点重启只补交已经持久化的账务请求，具体可恢复的状态见[持久化与故障汇总](DESIGN.md#8-持久化与故障边界汇总)。
