@@ -128,18 +128,18 @@ const (
 
 #### 3.3.2 新增游戏的接入顺序
 
-以下是沿用当前工程结构的工作顺序，不代表这些游戏能力已经实现。先确认业务方案，再逐节点完成与验证；Service 标记格式遵循上一节。
+先确认业务方案，再按下面的顺序逐节点实现与验证。Service 标记格式见上一节。
 
 | 顺序 | 要完成的工作 | 核对位置与结果 |
 | --- | --- | --- |
 | 1. 确认职责 | 明确谁持有玩法和座位状态、需要哪些状态、预期规模与执行频率。按状态归属和等待边界决定 Service 与节点划分 | 写明离开何时释放座位和账号占用、是否托管、重登何时交还操作权。涉及资金时明确结算接口、原请求 ID 和恢复时机。规则写入 DESIGN，未实现事项留在末尾 |
 | 2. 定义调用契约 | 在 PROTOCOL 按 C/S、跨节点和本地协作列出调用方、目标、顺序参数、结果、错误及重试身份 | 远程参数遵循 GSR 规范类型；固定入口、动态实例或服务池的寻址方式明确 |
-| 3. 实现 Service | 名称和命令块放在 Service 附近，标记整 Service 的 public/private；显式编写 Dispatcher 和 Handler，再由 MainService 组装 | 固定入口用 `name=`；动态实例省略；编号显式且在同一 Service 内唯一，公私标记不代替来源校验。各游戏的房间服务统一用 `roomservice.go`、`roomService`、`newRoomService`，并注册公共 `room` 入口，MainService 登记实例并用 GSR After 续约和观察房间分配 |
+| 3. 实现 Service | 将命令定义、Dispatcher 和 Handler 放在对应 Service 附近。房间服务统一用 `roomservice.go`、`roomService`、`newRoomService` | 由 MainService 为同一房间 Service 注册业务名和公共 `room` 名称。复用 [gamenode 的运维命令](../common/gamenode/room.go)注册 `CheckRoomTargetCommand`、`GetRoomStatusCommand`。实例登记、GSR After 续约和排空确认见[斗地主组装示例](../nodes/landlord/main_service.go) |
 | 4. 生成 RPC 契约 | 执行 README 的 `generate rpc` 入口，核对 `common/rpc/<service>/commands.gen.go` 后再接调用方 | 跨节点引用生成常量，节点内部优先引用源定义；源定义和产物一并入库，不手改生成文件 |
 | 5. 接入客户端协议 | 按实际需要修改现有 `.proto`、生成 Go/TS 协议并接入客户端 | C/S 的 MsgID 与 Service 的 CommandID 分开；如增加 Agent 推送，命令归 `agent.go` 的同一公开命令块，并重新生成 RPC 契约 |
-| 6. 实现接入组件 | 在 access 根目录新增 `com<游戏>.go`，与 Agent 同为 `package main`；实现现有 `gameComponent` 并加入唯一 `games` 清单 | 参考 [commole](../nodes/access/commole.go)、[comlandlord](../nodes/access/comlandlord.go)；通过 `componentDependencies` 取当前身份，不保存父 Agent/self，不复制状态。进入 RPC 的错误交 `enterFailure` 分类并保留已知清理路由；关闭边界见 [DESIGN](DESIGN.md#33-失败替换与断线) |
-| 7. 配置房间并首次开房 | 节点 YAML 必填所属房间的 `room_id`。房号全局唯一，同房实例共用房号，各实例的 NodeID 写入 [nodes.yaml](../configs/nodes.yaml)。更新 [dev.sh 的节点参数](../scripts/dev.sh#L31)和 [go.work.example](../go.work.example) | 在 [Online 配置](../configs/online-01.yaml)的 `room_admin.rooms` 登记房号、游戏和候选节点。支持省略客户端房号时，再配置该游戏的 `default_rooms`。启动节点后，按[控制台流程](../nodes/online/README.md#滚服控制台)预检并指定接客节点 |
-| 8. 验证和同步文档 | 先查已有用例，按新增行为补关键失败测试，再按影响范围执行工程检查和实际通信验收 | 核对 Handler、参数和回执，验证离开结果未知、重复离开和旧 LoginID。未开房时新入桌应被拒绝，切换后新入桌去新节点，旧占用按游戏规则恢复或释放。支持托管时验证全员离线仍能推进及重登恢复。涉及资金时核对排空前的待结算、原 ID 和实际扣返 |
+| 6. 实现接入组件 | 在 access 根目录新增 `com<游戏>.go`，与 Agent 同为 `package main`，实现 `gameComponent` 并加入唯一 `games` 清单 | 参考 [commole](../nodes/access/commole.go)、[comlandlord](../nodes/access/comlandlord.go)。用 `componentDependencies` 读取当前身份。进入 RPC 的错误交 `enterFailure` 分类并保留已知清理路由。关闭边界见 [DESIGN](DESIGN.md#33-失败替换与断线) |
+| 7. 配置房间并首次开房 | 按[房间与节点约定](../nodes/online/README.md#滚服控制台)填写节点 YAML 的 `room_id`、[节点地址表](../configs/nodes.yaml)和 [Online 配置](../configs/online-01.yaml)。将新模块加入 [dev.sh](../scripts/dev.sh) 和 [go.work.example](../go.work.example) | 按控制台流程预检并指定接客节点。需要支持客户端省略房号时，在 `default_rooms` 配置默认房号，开房后再验证省略房号的入桌请求 |
+| 8. 验证和同步文档 | 补新增行为的关键失败用例，执行工程检查及[实际通信验收](../README.md#同房滚服验收) | 核对 Handler、参数、回执、旧 LoginID 和离桌结果未知。确认未开房拒绝入桌，有原座时跨房请求先恢复原座，释放后才能换房。同房切换后验证新玩家到新节点、原占用按游戏规则保留或释放。涉及托管或资金时，验证离线推进、重登、原结算 ID、实际扣返及排空完成条件 |
 
 **从地鼠 Enter 看一条最小接线**：
 
