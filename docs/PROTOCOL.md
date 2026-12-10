@@ -241,7 +241,7 @@ Node/Service 均为 `online`，见 [OnlineService](../nodes/online/onlineservice
 
 运维先确认目标的游戏、房间及接客就绪状态，再携其实例 ID 切换。旧修订号返回 `online.room_route_changed`，目标无有效租约返回 `online.game_node_unavailable`，目标换代返回 `online.room_target_changed`。修订号及目标校验通过后，重复指定当前接客节点会返回当前修订号，保留原切换记录。切换结果未知时，先读取当前分配和最近一次记录。记录里的实例 ID 表示切换当时的实例。
 
-按[同房滚服规则](DESIGN.md#64-同房间滚服)暂缓下一次切换时，`SwitchReadyRoomNodeCommand` 返回 `online.room_drain_pending`，控制台 HTTP 返回 409。
+按[同房滚服规则](DESIGN.md#41-同房间滚服)暂缓下一次切换时，`SwitchReadyRoomNodeCommand` 返回 `online.room_drain_pending`，控制台 HTTP 返回 409。
 
 排空确认的节点或实例身份不匹配时返回 `online.room_drain_source_changed`。旧租约失效后，只能读取已保存的确认时间。
 
@@ -305,7 +305,7 @@ Entry 核对原占用、实际节点、当前进程 `instance_id` 及配置的�
 | `ServiceName` | `TableSnapshotCommand` | 4 | `U, L` | 本人桌快照 |
 | `ServiceName` | `TableLeaveCommand` | 5 | `U, L` | 本桌接纳离开或已无该用户时返回 true。局中离开会开启托管并保留座位。同一用户在桌但 LoginID 不匹配时返回 stale_login。客户端切换规则见[公共桌协议](#13-公共桌协议)，服务端回收边界见[设计](DESIGN.md#63-重试清理与恢复) |
 
-旧节点进入排空后，新的 Resolve 或开局返回 `landlord.room_unavailable`。本地租约失效返回 `landlord.lease_expired`。`room` 和 `landlord` 指向同一个目录 Service。预检和状态查询见[游戏节点房间运维](#游戏节点房间运维)，具体行为见[同房间滚服](DESIGN.md#64-同房间滚服)。
+旧节点进入排空后，新的 Resolve 或开局返回 `landlord.room_unavailable`。本地租约失效返回 `landlord.lease_expired`。`room` 和 `landlord` 指向同一个目录 Service。预检和状态查询见[游戏节点房间运维](#游戏节点房间运维)，具体行为见[斗地主牌桌排空](DESIGN.md#64-斗地主牌桌排空)。
 
 Access 核对 Join、Snapshot 回包的 `table_id`，将快照 map 转成公共 `TableSnapshot` 及对应的斗地主字段。Ready、Call、Rob、Play、Trustee、Leave 的 `true` 转为 `ActionAck`。异常回包走[非法回包流程](DESIGN.md#33-失败替换与断线)。Join 超时可能已加入；仅在明确目标已消失时走 Discard，随后首次入桌可重选，恢复请求仍只查原桌。目录和牌桌之间的本地消息见[节点内协作](#29-节点内协作)。
 

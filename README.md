@@ -269,7 +269,9 @@ GOWORK=off GSRDEMO_ACCESS_PROCESSES=1 go -C nodes/access test -count=1 \
 
 ### 同房滚服验收
 
-手工演示三款游戏的首次开房、切换与排空，见 [滚服控制台](nodes/online/README.md#滚服控制台)。构建节点和客户端后，运行以下命令执行真实 MySQL 滚服验收。
+手工演示三款游戏的首次开房、切换与排空，见[滚服控制台](nodes/online/README.md#滚服控制台)。运行 `./scripts/dev.sh check online` 可先检查房号、实例租约、切换与排空规则，相关用例用 `redis-server` 启动临时 Redis。
+
+构建节点和客户端后，运行以下命令执行真实 MySQL 滚服验收。
 
 ```shell
 GOWORK=off GSRDEMO_ACCESS_PROCESSES=1 go -C nodes/access test -count=1 \
