@@ -21,7 +21,7 @@ type mainService struct {
 	next          int
 	process       *gamenode.Process
 	stop          context.CancelCauseFunc
-	directoryID   runtime.ServiceID
+	roomServiceID runtime.ServiceID
 	leaseDeadline time.Time
 }
 
@@ -46,19 +46,19 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 	if err != nil {
 		return fmt.Errorf("读取定海麻将待结算请求：%w", err)
 	}
-	directory := newDirectory(service.rules, service.journal, service.node, service.roomID, service.process.Instance())
-	directory.leaseOwner, directory.leaseDeadline = self.Self(), deadline
-	id, err := self.CreateService(ctx, directory)
+	room := newRoomService(service.rules, service.journal, service.node, service.roomID, service.process.Instance())
+	room.leaseOwner, room.leaseDeadline = self.Self(), deadline
+	id, err := self.CreateService(ctx, room)
 	if err != nil {
 		return err
 	}
-	if err := self.Node().RegisterService(directoryName, id); err != nil {
+	if err := self.Node().RegisterService(roomServiceName, id); err != nil {
 		return err
 	}
 	if err := self.Node().RegisterService(gamenode.RoomServiceName, id); err != nil {
 		return err
 	}
-	service.directoryID = id
+	service.roomServiceID = id
 	if err := self.Node().OpenCluster(service.node); err != nil {
 		return err
 	}
@@ -110,7 +110,7 @@ func (service *mainService) Handle(self gsr.CommandContext, cmd runtime.CommandI
 
 func (service *mainService) observeRoomRoute(self gsr.CommandContext) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*callTimeout)
-	value, err := self.Call(ctx, service.directoryID, refreshRoomRouteCommand)
+	value, err := self.Call(ctx, service.roomServiceID, refreshRoomRouteCommand)
 	cancel()
 	if err != nil {
 		_ = self.Logger().Error("定海麻将排空进度未确认", "error", err.Error())
@@ -126,7 +126,7 @@ func (service *mainService) observeRoomRoute(self gsr.CommandContext) error {
 				return errNodeLeaseExpired
 			}
 			confirmed, err := gamenode.ConfirmRoomDrain(self, callTimeout,
-				directoryName, service.roomID, service.node, service.process.Instance(), revision)
+				gameName, service.roomID, service.node, service.process.Instance(), revision)
 			if err == nil {
 				_ = self.Logger().Info("定海麻将旧节点清理结束", "room_id", service.roomID, "revision", revision, "drained_at_ms", confirmed)
 				service.stop(nil)
@@ -168,7 +168,7 @@ func (service *mainService) renewLease(self gsr.ServiceContext) error {
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), service.leaseDeadline)
 	defer cancel()
-	if _, err := self.Call(ctx, service.directoryID, updateNodeLeaseCommand, deadline); err != nil {
+	if _, err := self.Call(ctx, service.roomServiceID, updateNodeLeaseCommand, deadline); err != nil {
 		return fmt.Errorf("定海麻将目录未确认续约：%w", err)
 	}
 	service.leaseDeadline = deadline

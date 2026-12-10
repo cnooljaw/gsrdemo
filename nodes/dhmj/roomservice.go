@@ -15,12 +15,14 @@ import (
 	gametable "github.com/cnooljaw/gsrdemo/common/table"
 )
 
-//rpc:service dhmj public name=directoryName
+const gameName = "dhmj"
+
+//rpc:service dhmj public name=roomServiceName
 const (
-	directoryName                    = "dhmj"
-	resolveCommand runtime.CommandID = 1
-	discardCommand runtime.CommandID = 2
-	resumeCommand  runtime.CommandID = 7
+	roomServiceName                   = "dhmj"
+	resolveCommand  runtime.CommandID = 1
+	discardCommand  runtime.CommandID = 2
+	resumeCommand   runtime.CommandID = 7
 )
 
 const (
@@ -52,8 +54,8 @@ var (
 	errRoomUnavailable   = runtime.NewStatusError(runtime.ErrorClassDomain, "dhmj.room_unavailable", "定海麻将节点当前不接收新桌")
 )
 
-// directory 负责注册牌桌和核对本地消息来源。预留状态由 tables 管理。
-type directory struct {
+// roomService 管理房间分配、牌桌路由和入座预留。实际座位归牌桌所有。
+type roomService struct {
 	tables        gametable.Directory[runtime.ServiceID]
 	rules         roomRules
 	journal       settlementJournal
@@ -64,14 +66,14 @@ type directory struct {
 	liveTables    gametable.LiveTables
 }
 
-var _ gsr.Service = (*directory)(nil)
+var _ gsr.Service = (*roomService)(nil)
 
-func newDirectory(rules roomRules, journal settlementJournal, node cluster.NodeID, roomID, instance string) *directory {
-	service := &directory{
+func newRoomService(rules roomRules, journal settlementJournal, node cluster.NodeID, roomID, instance string) *roomService {
+	service := &roomService{
 		tables:  gametable.NewDirectory[runtime.ServiceID](seatCount),
 		journal: journal,
 		rules:   rules,
-		room:    gamenode.Room{Game: directoryName, ID: roomID, Node: node, Instance: instance, Mode: gamenode.Standby},
+		room:    gamenode.Room{Game: gameName, ID: roomID, Node: node, Instance: instance, Mode: gamenode.Standby},
 	}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		resolveCommand:               service.handleResolve,
@@ -90,15 +92,15 @@ func newDirectory(rules roomRules, journal settlementJournal, node cluster.NodeI
 	return service
 }
 
-func (service *directory) OnStart(_ context.Context, self gsr.ServiceContext) error {
+func (service *roomService) OnStart(_ context.Context, self gsr.ServiceContext) error {
 	return service.room.Refresh(self, callTimeout)
 }
 
-func (service *directory) OnStop(context.Context) error {
+func (service *roomService) OnStop(context.Context) error {
 	return nil
 }
 
-func (service *directory) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
+func (service *roomService) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
 	if self.Source() == 0 {
 		switch cmd {
 		case checkRouteCommand, sealCommand, releaseCommand, reconcileReservationsCommand, updateNodeLeaseCommand, refreshRoomRouteCommand:
@@ -111,7 +113,7 @@ func (service *directory) Handle(self gsr.CommandContext, cmd runtime.CommandID,
 	return service.dispatcher.Handle(self, cmd, args...)
 }
 
-func (service *directory) handleUpdateLease(self gsr.CommandContext, deadline time.Time) error {
+func (service *roomService) handleUpdateLease(self gsr.CommandContext, deadline time.Time) error {
 	if self.Source() == 0 || self.Source() != service.leaseOwner {
 		return runtime.ErrUnknownCommand
 	}
@@ -151,7 +153,7 @@ func tableServiceName(id gametable.ID) cluster.ServiceName {
 	return cluster.ServiceName("dhmj-table-" + string(id))
 }
 
-func (service *directory) handleResolve(self gsr.CommandContext, uid uint64, login string) (map[string]any, error) {
+func (service *roomService) handleResolve(self gsr.CommandContext, uid uint64, login string) (map[string]any, error) {
 	if uid == 0 || !validIdentity(login) {
 		return nil, errStaleLogin
 	}
@@ -176,7 +178,7 @@ func (service *directory) handleResolve(self gsr.CommandContext, uid uint64, log
 		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 		attack := newAttackService(tableID, service.rules, service.journal)
 		attack.leaseDeadline, attack.instance = service.leaseDeadline, service.room.Instance
-		attack.node, attack.roomID, attack.directoryID = service.room.Node, service.room.ID, self.Self()
+		attack.node, attack.roomID, attack.roomServiceID = service.room.Node, service.room.ID, self.Self()
 		tableService, err := self.CreateService(ctx, attack)
 		cancel()
 		if err != nil {
@@ -189,7 +191,7 @@ func (service *directory) handleResolve(self gsr.CommandContext, uid uint64, log
 }
 
 // handleResume 只刷新原桌的路由身份；真实座位仍由牌桌确认。
-func (service *directory) handleResume(self gsr.CommandContext, uid uint64, login, claimID string) (map[string]any, error) {
+func (service *roomService) handleResume(self gsr.CommandContext, uid uint64, login, claimID string) (map[string]any, error) {
 	if uid == 0 || !validIdentity(login) || !validIdentity(claimID) {
 		return nil, errStaleLogin
 	}
@@ -209,7 +211,7 @@ func (service *directory) handleResume(self gsr.CommandContext, uid uint64, logi
 	return service.reserve(tableID, uid, login)
 }
 
-func (service *directory) reserve(tableID gametable.ID, uid uint64, login string) (map[string]any, error) {
+func (service *roomService) reserve(tableID gametable.ID, uid uint64, login string) (map[string]any, error) {
 	if !leaseValid(service.leaseDeadline, time.Now()) {
 		return nil, errNodeLeaseExpired
 	}
@@ -232,7 +234,7 @@ func checkGameClaim(self gsr.ServiceContext, uid uint64, login, claimID string, 
 		return err
 	}
 	claim, _ := value.(map[string]any)
-	if claim["game"] != directoryName || claim["game_node"] != string(node) || claim["claim_id"] != claimID ||
+	if claim["game"] != gameName || claim["game_node"] != string(node) || claim["claim_id"] != claimID ||
 		claim["instance_id"] != instance || claim["room_id"] != roomID {
 		return errGameClaimMismatch
 	}
@@ -242,7 +244,7 @@ func checkGameClaim(self gsr.ServiceContext, uid uint64, login, claimID string, 
 func releaseGameClaim(self gsr.ServiceContext, uid uint64, node cluster.NodeID, claimID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
-	value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.ReleaseGameCommand, uid, directoryName, string(node), claimID)
+	value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.ReleaseGameCommand, uid, gameName, string(node), claimID)
 	if err != nil {
 		return err
 	}
@@ -253,7 +255,7 @@ func releaseGameClaim(self gsr.ServiceContext, uid uint64, node cluster.NodeID, 
 	return nil
 }
 
-func (service *directory) handleCheck(self gsr.CommandContext, uid uint64, login, id, membership string) (bool, error) {
+func (service *roomService) handleCheck(self gsr.CommandContext, uid uint64, login, id, membership string) (bool, error) {
 	tableID := gametable.ID(id)
 	if address, exists := service.tables.Address(tableID); !exists || self.Source() != address {
 		return false, runtime.ErrUnknownCommand
@@ -262,7 +264,7 @@ func (service *directory) handleCheck(self gsr.CommandContext, uid uint64, login
 	return service.tables.Check(tableID, member, time.Now()), nil
 }
 
-func (service *directory) handleSeal(self gsr.CommandContext, id string) error {
+func (service *roomService) handleSeal(self gsr.CommandContext, id string) error {
 	tableID := gametable.ID(id)
 	if address, exists := service.tables.Address(tableID); !exists || self.Source() != address {
 		return runtime.ErrUnknownCommand
@@ -280,7 +282,7 @@ func (service *directory) handleSeal(self gsr.CommandContext, id string) error {
 	return nil
 }
 
-func (service *directory) handleRelease(self gsr.CommandContext, uid uint64, login, id, membership string) (bool, error) {
+func (service *roomService) handleRelease(self gsr.CommandContext, uid uint64, login, id, membership string) (bool, error) {
 	tableID := gametable.ID(id)
 	if current := service.tables.TableFor(uid); current == "" || current != tableID {
 		return true, nil
@@ -292,7 +294,7 @@ func (service *directory) handleRelease(self gsr.CommandContext, uid uint64, log
 	return service.tables.Release(tableID, member), nil
 }
 
-func (service *directory) handleDiscard(_ gsr.CommandContext, id string) error {
+func (service *roomService) handleDiscard(_ gsr.CommandContext, id string) error {
 	service.tables.Discard(gametable.ID(id))
 	return nil
 }
@@ -303,7 +305,7 @@ type reservationReconciliation struct {
 	draining bool
 }
 
-func (service *directory) handleReconcileReservations(self gsr.CommandContext, id string, members [seatCount]gametable.Member, stage gametable.Stage) (reservationReconciliation, error) {
+func (service *roomService) handleReconcileReservations(self gsr.CommandContext, id string, members [seatCount]gametable.Member, stage gametable.Stage) (reservationReconciliation, error) {
 	tableID := gametable.ID(id)
 	if address, exists := service.tables.Address(tableID); exists && self.Source() != address {
 		return reservationReconciliation{}, runtime.ErrUnknownCommand

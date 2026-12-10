@@ -54,7 +54,7 @@ func (service *attackService) handleJoinGame(self gsr.CommandContext, uid uint64
 	if !ok || location["login_id"] != login || location["access_node"] != access || location["agent_name"] != agent {
 		return nil, errStaleLogin
 	}
-	value, err = service.callDirectory(self, checkRouteCommand, uid, login, string(service.tableID), membership)
+	value, err = service.callRoomService(self, checkRouteCommand, uid, login, string(service.tableID), membership)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func (service *attackService) handleReady(self gsr.CommandContext, uid uint64, l
 	if err != nil {
 		return false, err
 	}
-	if _, err := service.callDirectory(self, sealCommand, string(service.tableID)); err != nil {
+	if _, err := service.callRoomService(self, sealCommand, string(service.tableID)); err != nil {
 		return false, err
 	}
 	if !leaseValid(service.leaseDeadline, time.Now()) {
@@ -275,7 +275,7 @@ func (service *attackService) releaseSeat(self gsr.ServiceContext, seat int, mem
 }
 
 func (service *attackService) releaseRoute(self gsr.ServiceContext, member gametable.Member) (bool, error) {
-	value, err := service.callDirectory(self, releaseCommand, member.UserID, member.LoginID, string(service.tableID), member.Membership)
+	value, err := service.callRoomService(self, releaseCommand, member.UserID, member.LoginID, string(service.tableID), member.Membership)
 	if err != nil {
 		return false, err
 	}
@@ -316,7 +316,7 @@ func (service *attackService) reconcileSeats(self gsr.ServiceContext) error {
 		members[seat] = player.Member
 	}
 	stage := service.statusStage(members == ([seatCount]gametable.Member{}))
-	value, err := service.callDirectory(self, reconcileReservationsCommand, string(service.tableID), members, stage)
+	value, err := service.callRoomService(self, reconcileReservationsCommand, string(service.tableID), members, stage)
 	if err != nil {
 		return err
 	}
@@ -337,10 +337,10 @@ func (service *attackService) reconcileSeats(self gsr.ServiceContext) error {
 	return nil
 }
 
-func (service *attackService) callDirectory(self gsr.ServiceContext, command runtime.CommandID, args ...any) (any, error) {
+func (service *attackService) callRoomService(self gsr.ServiceContext, command runtime.CommandID, args ...any) (any, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
-	return self.CallName(ctx, directoryName, command, args...)
+	return self.CallName(ctx, roomServiceName, command, args...)
 }
 
 func (service *attackService) pushSeat(self gsr.ServiceContext, seat int, uid uint64, joined, ready bool, skipUID uint64) {

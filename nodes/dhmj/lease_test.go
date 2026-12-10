@@ -20,7 +20,7 @@ type leaseTestContext struct {
 func (self leaseTestContext) Source() runtime.ServiceID { return self.source }
 
 func (self leaseTestContext) CallName(_ context.Context, name cluster.ServiceName, command runtime.CommandID, _ ...any) (any, error) {
-	if name != directoryName || command != reconcileReservationsCommand {
+	if name != roomServiceName || command != reconcileReservationsCommand {
 		return nil, runtime.ErrUnknownCommand
 	}
 	if !leaseValid(self.deadline, time.Now()) {
@@ -51,31 +51,31 @@ func TestExpiredLeaseStopsDhmjTable(t *testing.T) {
 		t.Fatalf("过期结算仍尝试访问存储：%v", err)
 	}
 	renewed := time.Now().Add(time.Minute)
-	table.nextDirectoryCheck = time.Time{}
+	table.nextSeatReconcile = time.Time{}
 	self.deadline = renewed
 	if _, err := table.Handle(self, tableTickCommand); err != nil || table.leaseDeadline != renewed {
 		t.Fatalf("牌桌没能从同进程目录取得已确认的续约：%v", err)
 	}
 }
 
-// TestDhmjDirectoryLeaseUpdatesRequireCurrentMain 保护其他本地 Service 和已过期的目录无法续期。
-func TestDhmjDirectoryLeaseUpdatesRequireCurrentMain(t *testing.T) {
-	directory := newTestDirectory()
-	directory.leaseOwner = 1
-	directory.leaseDeadline = time.Now().Add(time.Minute)
-	newDeadline := directory.leaseDeadline.Add(time.Minute)
-	if _, err := directory.Handle(leaseTestContext{source: 2}, updateNodeLeaseCommand, newDeadline); !errors.Is(err, runtime.ErrUnknownCommand) {
+// TestDhmjRoomLeaseUpdatesRequireCurrentMain 保护其他本地 Service 和已过期的目录无法续期。
+func TestDhmjRoomLeaseUpdatesRequireCurrentMain(t *testing.T) {
+	room := newTestRoomService()
+	room.leaseOwner = 1
+	room.leaseDeadline = time.Now().Add(time.Minute)
+	newDeadline := room.leaseDeadline.Add(time.Minute)
+	if _, err := room.Handle(leaseTestContext{source: 2}, updateNodeLeaseCommand, newDeadline); !errors.Is(err, runtime.ErrUnknownCommand) {
 		t.Fatalf("其他 Service 更新了目录租约：%v", err)
 	}
 	owner := leaseTestContext{source: 1}
-	if _, err := directory.Handle(owner, updateNodeLeaseCommand, newDeadline); err != nil || directory.leaseDeadline != newDeadline {
+	if _, err := room.Handle(owner, updateNodeLeaseCommand, newDeadline); err != nil || room.leaseDeadline != newDeadline {
 		t.Fatalf("MainService 未能确认续约：%v", err)
 	}
-	directory.leaseDeadline = time.Now().Add(-time.Second)
-	if _, err := directory.Handle(owner, updateNodeLeaseCommand, newDeadline); !errors.Is(err, errNodeLeaseExpired) {
+	room.leaseDeadline = time.Now().Add(-time.Second)
+	if _, err := room.Handle(owner, updateNodeLeaseCommand, newDeadline); !errors.Is(err, errNodeLeaseExpired) {
 		t.Fatalf("迟到的更新重新开放已过期的目录：%v", err)
 	}
-	if _, err := directory.Handle(owner, resolveCommand, uint64(1), "login"); !errors.Is(err, errNodeLeaseExpired) {
+	if _, err := room.Handle(owner, resolveCommand, uint64(1), "login"); !errors.Is(err, errNodeLeaseExpired) {
 		t.Fatalf("已过期的目录仍可选桌：%v", err)
 	}
 }

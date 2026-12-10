@@ -41,7 +41,7 @@ func loadDhmjConfig(path string) (dhmjConfig, error) {
 	}
 	listen := config.Node.Listen
 	if !validIdentity(listen) || len(listen) > 95 || strings.ContainsAny(listen, "/\\") ||
-		(listen != directoryName && !strings.HasPrefix(listen, directoryName+"-")) {
+		(listen != gameName && !strings.HasPrefix(listen, gameName+"-")) {
 		return config, errors.New("定海麻将 listen 必须为 dhmj 或 dhmj-*")
 	}
 	if !validIdentity(config.RoomID) {

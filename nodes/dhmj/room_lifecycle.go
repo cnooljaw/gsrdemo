@@ -8,7 +8,7 @@ import (
 	"github.com/cnooljaw/gsrdemo/common/gamenode"
 )
 
-func (service *directory) handleRefreshRoomRoute(self gsr.CommandContext) (uint64, error) {
+func (service *roomService) handleRefreshRoomRoute(self gsr.CommandContext) (uint64, error) {
 	if self.Source() == 0 || self.Source() != service.leaseOwner {
 		return 0, runtime.ErrUnknownCommand
 	}
@@ -23,7 +23,7 @@ func (service *directory) handleRefreshRoomRoute(self gsr.CommandContext) (uint6
 	return service.room.DrainRevision, nil
 }
 
-func (service *directory) handleCheckRoomTarget(self gsr.CommandContext, roomID string) (string, error) {
+func (service *roomService) handleCheckRoomTarget(self gsr.CommandContext, roomID string) (string, error) {
 	if service.room.ID != roomID {
 		return "", errRoomUnavailable
 	}
@@ -39,7 +39,7 @@ func (service *directory) handleCheckRoomTarget(self gsr.CommandContext, roomID 
 	return service.room.Instance, nil
 }
 
-func (service *directory) handleGetRoomStatus(_ gsr.CommandContext, roomID string) (map[string]any, error) {
+func (service *roomService) handleGetRoomStatus(_ gsr.CommandContext, roomID string) (map[string]any, error) {
 	if service.room.ID != roomID {
 		return nil, errRoomUnavailable
 	}
@@ -49,7 +49,7 @@ func (service *directory) handleGetRoomStatus(_ gsr.CommandContext, roomID strin
 	}
 	counts := service.liveTables.Counts()
 	return map[string]any{
-		"game": directoryName, "room_id": roomID, "game_node": string(service.room.Node),
+		"game": gameName, "room_id": roomID, "game_node": string(service.room.Node),
 		"instance_id": service.room.Instance, "mode": mode, "lease_deadline_ms": service.leaseDeadline.UnixMilli(),
 		"waiting_tables": counts.Waiting, "playing_tables": counts.Playing,
 		"settling_tables": counts.Settling, "cleaning_tables": counts.Cleaning,

@@ -22,8 +22,8 @@ import (
 
 const dhmjTestRoom, dhmjTestInstance = "2001", "fixture"
 
-func newTestDirectory() *directory {
-	return newDirectory(defaultRoomRules, settlementJournal{}, directoryName, dhmjTestRoom, dhmjTestInstance)
+func newTestRoomService() *roomService {
+	return newRoomService(defaultRoomRules, settlementJournal{}, "dhmj", dhmjTestRoom, dhmjTestInstance)
 }
 
 type fixtureMain struct {
@@ -139,8 +139,8 @@ func (s agentPushSink) Handle(_ gsr.CommandContext, cmd runtime.CommandID, args 
 	return nil, nil
 }
 
-// TestDirectoryClusterJoinReadyAndReconnect 保护等待区事件、开局前核对接客分配、重连及同桌出牌广播。
-func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
+// TestRoomServiceClusterJoinReadyAndReconnect 保护等待区事件、开局前核对接客分配、重连及同桌出牌广播。
+func TestRoomServiceClusterJoinReadyAndReconnect(t *testing.T) {
 	routes := make(map[cluster.NodeID]string)
 	pushes := make(chan []any, 8)
 	deals := make(chan []any, seatCount)
@@ -153,7 +153,7 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 		claims:           make(map[uint64]string),
 	})
 	startDirectoryFixture(t, routes, "settlement", settlementread.ServiceName, directoryBackend{})
-	startDirectoryFixture(t, routes, "dhmj", dhmjrpc.ServiceName, newTestDirectory())
+	startDirectoryFixture(t, routes, "dhmj", dhmjrpc.ServiceName, newTestRoomService())
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var verified bool
@@ -168,7 +168,7 @@ func TestDirectoryClusterJoinReadyAndReconnect(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, login, directoryName, dhmjTestRoom, candidate)
+			value, err := self.Cluster().Call(ctx, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, login, gameName, dhmjTestRoom, candidate)
 			if err != nil {
 				return nil, err
 			}

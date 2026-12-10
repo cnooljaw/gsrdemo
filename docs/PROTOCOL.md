@@ -479,7 +479,7 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 ### 2.10 dhmj：定海麻将凑桌与准备
 
-[comDhmj](../nodes/access/comdhmj.go) 从账号占用取得实际 NodeID，向该节点的 `dhmj` 目录获取桌号、服务名和入座凭据，再直呼本桌。入座时核对 Online 占用的节点、房间和进程实例。客户端通过桌号识别同桌场景。命令定义见[目录契约](../common/rpc/dhmj/commands.gen.go)和[牌桌契约](../common/rpc/dhmjattack/commands.gen.go)。
+[comDhmj](../nodes/access/comdhmj.go) 从账号占用取得实际 NodeID，向该节点的 `dhmj` 房间服务获取桌号、服务名和入座凭据，再直呼本桌。入座时核对 Online 占用的节点、房间和进程实例。客户端通过桌号识别同桌场景。命令定义见[房间服务契约](../common/rpc/dhmj/commands.gen.go)和[牌桌契约](../common/rpc/dhmjattack/commands.gen.go)。
 
 | Service | Command 常量 | CommandID | 顺序参数 | 成功结果 |
 | --- | --- | ---: | --- | --- |

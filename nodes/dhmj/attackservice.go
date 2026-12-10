@@ -31,31 +31,31 @@ var errInvalidTableAction = runtime.NewStatusError(runtime.ErrorClassDomain, "dh
 
 // attackService 独占单桌状态。
 type attackService struct {
-	game               round
-	dispatcher         *gsr.Dispatcher
-	players            [seatCount]tablePlayer
-	started            bool
-	rules              roomRules
-	journal            settlementJournal
-	settlement         *roundSettlement
-	scoreFailed        bool
-	lastTurn           turnState
-	tableID            gametable.ID
-	pulse              runtime.ServiceID
-	settledAt          time.Time
-	nextDirectoryCheck time.Time
-	leaseDeadline      time.Time
-	instance           string
-	node               cluster.NodeID
-	roomID             string
-	directoryID        runtime.ServiceID
-	draining           bool
+	game              round
+	dispatcher        *gsr.Dispatcher
+	players           [seatCount]tablePlayer
+	started           bool
+	rules             roomRules
+	journal           settlementJournal
+	settlement        *roundSettlement
+	scoreFailed       bool
+	lastTurn          turnState
+	tableID           gametable.ID
+	pulse             runtime.ServiceID
+	settledAt         time.Time
+	nextSeatReconcile time.Time
+	leaseDeadline     time.Time
+	instance          string
+	node              cluster.NodeID
+	roomID            string
+	roomServiceID     runtime.ServiceID
+	draining          bool
 }
 
 var _ gsr.Service = (*attackService)(nil)
 
 func newAttackService(id gametable.ID, rules roomRules, journal settlementJournal) *attackService {
-	service := &attackService{tableID: id, rules: rules, journal: journal, node: directoryName}
+	service := &attackService{tableID: id, rules: rules, journal: journal, node: gameName}
 	service.dispatcher = gsr.MustDispatcher(map[runtime.CommandID]any{
 		tableJoinGameCommand: service.handleJoinGame,
 		tableReadyCommand:    service.handleReady,
@@ -87,7 +87,7 @@ func (*attackService) OnStop(context.Context) error { return nil }
 
 func (service *attackService) Handle(self gsr.CommandContext, cmd runtime.CommandID, args ...any) (any, error) {
 	if cmd == tableTickCommand {
-		if source := self.Source(); source == 0 || (source != service.pulse && source != service.directoryID) {
+		if source := self.Source(); source == 0 || (source != service.pulse && source != service.roomServiceID) {
 			return nil, runtime.ErrUnknownCommand
 		}
 	}
@@ -147,10 +147,10 @@ func (service *attackService) handleTick(self gsr.CommandContext) error {
 	now := time.Now()
 	if !leaseValid(service.leaseDeadline, now) {
 		// 牌桌可能尚未收到本节点已经确认的续约。先核对目录，本次 Tick 暂停推进。
-		if now.Before(service.nextDirectoryCheck) {
+		if now.Before(service.nextSeatReconcile) {
 			return errNodeLeaseExpired
 		}
-		service.nextDirectoryCheck = now.Add(tableSweepPeriod)
+		service.nextSeatReconcile = now.Add(tableSweepPeriod)
 		return service.reconcileSeats(self)
 	}
 	if service.started {
@@ -162,8 +162,8 @@ func (service *attackService) handleTick(self gsr.CommandContext) error {
 			return err
 		}
 	}
-	if service.tableID != "" && !now.Before(service.nextDirectoryCheck) {
-		service.nextDirectoryCheck = now.Add(tableSweepPeriod)
+	if service.tableID != "" && !now.Before(service.nextSeatReconcile) {
+		service.nextSeatReconcile = now.Add(tableSweepPeriod)
 		if err := service.reclaimSeats(self, time.Now()); err != nil {
 			return err
 		}

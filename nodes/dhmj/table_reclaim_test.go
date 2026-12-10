@@ -30,7 +30,7 @@ func (table reclaimTable) Handle(self gsr.CommandContext, cmd runtime.CommandID,
 }
 
 func startReclaimTable(ctx context.Context, self gsr.ServiceContext, table *attackService) (runtime.ServiceID, error) {
-	d := newTestDirectory()
+	d := newTestRoomService()
 	table.roomID, table.instance = dhmjTestRoom, dhmjTestInstance
 	var members [seatCount]gametable.Member
 	for seat, player := range table.players {
@@ -46,11 +46,11 @@ func startReclaimTable(ctx context.Context, self gsr.ServiceContext, table *atta
 	}
 	d.tables.Reconcile(table.tableID, members[:], time.Now())
 	d.tables.SetSealed(table.tableID, true)
-	directoryID, err := self.CreateService(ctx, d)
+	roomServiceID, err := self.CreateService(ctx, d)
 	if err != nil {
 		return 0, err
 	}
-	return id, self.Node().RegisterService(directoryName, directoryID)
+	return id, self.Node().RegisterService(roomServiceName, roomServiceID)
 }
 
 // TestAllOfflineTableContinuesToRoundEnd 保护四人局中离开后牌桌仍由 Pulse 推进，并保留原桌成员。
@@ -263,7 +263,7 @@ func TestSettledTableClosesAfterRejoinAndLeave(t *testing.T) {
 					return fmt.Errorf("最后一人离开后牌桌仍可调用：%w", ctx.Err())
 				}
 			}
-			route, err := self.CallName(ctx, directoryName, resolveCommand, users[0], "new")
+			route, err := self.CallName(ctx, roomServiceName, resolveCommand, users[0], "new")
 			if err != nil {
 				return err
 			}

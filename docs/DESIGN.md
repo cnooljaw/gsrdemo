@@ -394,7 +394,7 @@ Redis 与 MySQL 之间没有跨库事务。恢复依赖 Redis 中已经保存的
 | 斗地主未入座预留到期、空桌退出及超时已入座保护 | [期限规则用例](../nodes/landlord/landlordreservation_test.go)、[真实 TCP 与 Pulse 用例](../nodes/landlord/landlordreservation_cluster_test.go) |
 | 斗地主同房滚服、新桌分配、原桌重登和待结算排空 | [双节点进程验收](../nodes/access/access_landlord_rolling_test.go) |
 | 斗地主规则、Call 终态、超时隔离、原请求重试、暂停与清理 | [attackgame_test.go](../nodes/landlord/attackgame_test.go)、[roundsettlement_test.go](../nodes/landlord/roundsettlement_test.go)、[Journal 故障用例](../nodes/landlord/landlordjournal_test.go)、[Call 集成用例](../nodes/landlord/roundsettlement_cluster_test.go) |
-| 定海麻将等待区、牌桌事件、离线托管至终局和空桌回收 | [四人凑桌与重连](../nodes/dhmj/directory_cluster_test.go)、[牌桌事件用例](../nodes/dhmj/roundevents_test.go)、[离线托管与空桌回收](../nodes/dhmj/table_reclaim_test.go) |
+| 定海麻将等待区、牌桌事件、离线托管至终局和空桌回收 | [四人凑桌与重连](../nodes/dhmj/roomservice_cluster_test.go)、[牌桌事件用例](../nodes/dhmj/roundevents_test.go)、[离线托管与空桌回收](../nodes/dhmj/table_reclaim_test.go) |
 | 定海麻将 CLI 事件恢复与四人实际结算 | [客户端恢复用例](../typeclient/src/dhmj.test.ts)、[四人进程验收](../nodes/access/access_dhmj_cli_test.go) |
 | 定海麻将运行时重启后，从真实 Redis 读取原请求，向模拟结算服务原样补交并清理待记录 | [麻将启动恢复用例](../nodes/dhmj/roundsettlement_test.go) |
 | 结算服停机时保留原麻将占用，跨游戏请求提示回原桌。四人可离线托管至终局。恢复后核对原请求唯一入账、四人钱包及 Redis 清理，确认离桌后可切入地鼠 | [结算服停机进程验收](../nodes/access/access_dhmj_recovery_test.go) |
@@ -460,7 +460,7 @@ Redis 与 MySQL 之间没有跨库事务。恢复依赖 Redis 中已经保存的
 
 ## 10. 定海麻将：随机房与局末结算
 
-[节点目录](../nodes/dhmj/directory.go)管理桌地址和入座预留，通过 [common/table](../common/table/directory.go) 维护可选桌、成员路由和预留期限，优先补人数最多的等待桌。创建等待桌时注册本桌服务名。[牌桌](../nodes/dhmj/attackservice.go)从等待阶段起持有四个座位、准备、登录路由和牌局状态。牌桌核对 Online 和入座预留，准备时读钱包，四人准备后封桌发牌。
+[房间服务](../nodes/dhmj/roomservice.go)管理桌地址和入座预留，通过 [common/table](../common/table/directory.go) 维护可选桌、成员路由和预留期限，优先补人数最多的等待桌。创建等待桌时注册本桌服务名。[牌桌](../nodes/dhmj/attackservice.go)从等待阶段起持有四个座位、准备、登录路由和牌局状态。牌桌核对 Online 和入座预留，准备时读钱包，四人准备后封桌发牌。
 
 [comDhmj](../nodes/access/comdhmj.go)先向目录解析地址，再直呼本桌入座。准备、快照、离桌和玩法动作都使用该地址。Join 结果未知时，Agent 回错并关闭连接，再按已知牌桌地址和当前登录尽力离桌。请求和回包见[定海麻将协议](PROTOCOL.md#16-定海麻将协议)。
 
