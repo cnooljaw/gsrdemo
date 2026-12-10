@@ -2,7 +2,7 @@
 
 地鼠使用[公共桌协议](../../docs/PROTOCOL.md#13-公共桌协议)入桌即玩。每次命中先返回即时结果和可用银子，再后台归批入账。MoleService 串行持有桌、成员、目标和内存账，结算服持有权威余额。
 
-- [moleentryservice.go](moleentryservice.go) 核对当前登录和账号占用，缺余额时查询结算读池。离桌有待入账命中时，等本人结清后再释放账号占用。
+- [roomservice.go](roomservice.go) 的 `roomService` 核对当前登录和账号占用，缺余额时查询结算读池。离桌有待入账命中时，等本人结清后再释放账号占用。
 - [moleservice.go](moleservice.go) 处理入桌、命中和离开。离开立即离桌，已接纳的命中继续结算。[attackgame.go](attackgame.go) 实现目标与命中规则，[molespawn.go](molespawn.go) 推进目标刷新。
 - [moleaccounting.go](moleaccounting.go) 维护显示余额、待确认扣返和在途批次。[molesubmissionservice.go](molesubmissionservice.go) 保存原批次、调用结算写池并交回回执，余额有变化时由玩法侧校正。
 

@@ -9,7 +9,7 @@ import (
 	onlinerpc "github.com/cnooljaw/gsrdemo/common/rpc/online"
 )
 
-// TestMoleClaimedLeaveDoesNotHoldTableOrSettlement 保护只有 Entry 的正式入口能管理成员，释放超时不影响已接纳的命中入账。
+// TestMoleClaimedLeaveDoesNotHoldTableOrSettlement 保护房间服务统一受理离桌，释放超时不影响已接纳的命中入账。
 func TestMoleClaimedLeaveDoesNotHoldTableOrSettlement(t *testing.T) {
 	const uid, claim = uint64(1), "claim-1"
 	routes, _ := prepareMoleCluster(t, newSettlementFixture())

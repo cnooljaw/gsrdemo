@@ -41,13 +41,13 @@ func (service *moleService) sweepClaims(self gsr.ServiceContext, now time.Time) 
 		}
 	}
 	if len(ready) != 0 {
-		if err := self.SendName(moleEntryName, moleReleaseSettledClaimsCommand, ready); err != nil {
+		if err := self.SendName(roomServiceName, moleReleaseSettledClaimsCommand, ready); err != nil {
 			logMoleError(self, "地鼠结算后释放占用未接纳", err)
 		}
 	}
 }
 
-func (service *moleEntryService) handleReleaseSettledClaims(self gsr.CommandContext, claims []moleClaim) error {
+func (service *roomService) handleReleaseSettledClaims(self gsr.CommandContext, claims []moleClaim) error {
 	if self.Source() == 0 {
 		return runtime.ErrUnknownCommand
 	}

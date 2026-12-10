@@ -44,7 +44,7 @@ func loadMoleConfig(path string) (moleConfig, error) {
 	}
 	listen := config.Node.Listen
 	if !validMoleIdentifier(listen) || len(listen) > 95 || strings.ContainsAny(listen, "/\\") ||
-		(listen != moleServiceName && !strings.HasPrefix(listen, moleServiceName+"-")) {
+		(listen != gameName && !strings.HasPrefix(listen, gameName+"-")) {
 		return config, errors.New("地鼠 listen 必须为 mole 或 mole-*")
 	}
 	if !validMoleIdentifier(config.RoomID) {

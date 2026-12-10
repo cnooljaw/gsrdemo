@@ -24,6 +24,7 @@ import (
 
 const (
 	moleTestWait = 8 * time.Second
+	moleTestNode = "mole"
 	moleTestRoom = "3001"
 )
 
@@ -256,7 +257,7 @@ func (service *onlineFixture) handleLookup(_ gsr.CommandContext, userID uint64) 
 }
 
 func (service *onlineFixture) handleStartNode(_ gsr.CommandContext, node, room, instance, _ string) (int64, error) {
-	if node != moleServiceName || room != moleTestRoom || instance == "" {
+	if node != moleTestNode || room != moleTestRoom || instance == "" {
 		return 0, nil
 	}
 	service.instance = instance
@@ -264,17 +265,17 @@ func (service *onlineFixture) handleStartNode(_ gsr.CommandContext, node, room, 
 }
 
 func (service *onlineFixture) handleRenewNode(_ gsr.CommandContext, node, instance string) (int64, error) {
-	if node != moleServiceName || instance != service.instance {
+	if node != moleTestNode || instance != service.instance {
 		return 0, nil
 	}
 	return 30000, nil
 }
 
 func (service *onlineFixture) handleGetRoom(_ gsr.CommandContext, game, room string) (any, error) {
-	if game != moleServiceName || room != moleTestRoom || service.instance == "" {
+	if game != gameName || room != moleTestRoom || service.instance == "" {
 		return nil, nil
 	}
-	return map[string]any{"game_node": moleServiceName, "revision": uint64(1)}, nil
+	return map[string]any{"game_node": moleTestNode, "revision": uint64(1)}, nil
 }
 
 func (service *onlineFixture) handleClaimRoomGame(self gsr.CommandContext, userID uint64, loginID, game, room, claimID string) (any, error) {
@@ -291,7 +292,7 @@ func (service *onlineFixture) handleGetGame(_ gsr.CommandContext, userID uint64,
 		return nil, errMoleStaleLogin
 	}
 	if claim := service.claims[userID]; claim != nil {
-		if claim["game"] == moleServiceName && claim["instance_id"] != service.instance {
+		if claim["game"] == gameName && claim["instance_id"] != service.instance {
 			delete(service.claims, userID)
 			return nil, nil
 		}
@@ -473,12 +474,12 @@ func newMoleTestMain(t *testing.T, fixture *settlementFixture, settlementNode cl
 	if fixture.checkpoint.client == nil {
 		fixture.checkpoint = testMoleCheckpoint(t)
 	}
-	process, err := gamenode.Open(t.TempDir(), moleServiceName)
+	process, err := gamenode.Open(t.TempDir(), moleTestNode)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = process.Close() })
-	return NewMain(moleServiceName, settlementNode, moleTestRoom, fixture.checkpoint, nil, process)
+	return NewMain(moleTestNode, settlementNode, moleTestRoom, fixture.checkpoint, nil, process)
 }
 
 func prepareMoleCluster(t *testing.T, fixture *settlementFixture) (map[cluster.NodeID]string, func()) {
@@ -502,7 +503,7 @@ func claimMoleTestGame(t *testing.T, routes map[cluster.NodeID]string, uid uint6
 	if err != nil {
 		t.Fatal(err)
 	}
-	value, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, login, moleServiceName, moleTestRoom, candidate)
+	value, err := moleRPC(t, routes, "online", onlinerpc.ServiceName, onlinerpc.ClaimRoomGameCommand, uid, login, gameName, moleTestRoom, candidate)
 	if err != nil {
 		t.Fatal(err)
 	}

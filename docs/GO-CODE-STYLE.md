@@ -134,7 +134,7 @@ const (
 | --- | --- | --- |
 | 1. 确认职责 | 明确谁持有玩法和座位状态、需要哪些状态、预期规模与执行频率。按状态归属和等待边界决定 Service 与节点划分 | 写明离开何时释放座位和账号占用、是否托管、重登何时交还操作权。涉及资金时明确结算接口、原请求 ID 和恢复时机。规则写入 DESIGN，未实现事项留在末尾 |
 | 2. 定义调用契约 | 在 PROTOCOL 按 C/S、跨节点和本地协作列出调用方、目标、顺序参数、结果、错误及重试身份 | 远程参数遵循 GSR 规范类型；固定入口、动态实例或服务池的寻址方式明确 |
-| 3. 实现 Service | 名称和命令块放在 Service 附近，标记整 Service 的 public/private；显式编写 Dispatcher 和 Handler，再由 MainService 组装 | 固定入口用 `name=`；动态实例省略；编号显式且在同一 Service 内唯一，公私标记不代替来源校验。游戏的目录或 Entry 同时注册公共 `room` 入口，MainService 登记实例并用 GSR After 续约和观察房间分配 |
+| 3. 实现 Service | 名称和命令块放在 Service 附近，标记整 Service 的 public/private；显式编写 Dispatcher 和 Handler，再由 MainService 组装 | 固定入口用 `name=`；动态实例省略；编号显式且在同一 Service 内唯一，公私标记不代替来源校验。各游戏的房间服务统一用 `roomservice.go`、`roomService`、`newRoomService`，并注册公共 `room` 入口，MainService 登记实例并用 GSR After 续约和观察房间分配 |
 | 4. 生成 RPC 契约 | 执行 README 的 `generate rpc` 入口，核对 `common/rpc/<service>/commands.gen.go` 后再接调用方 | 跨节点引用生成常量，节点内部优先引用源定义；源定义和产物一并入库，不手改生成文件 |
 | 5. 接入客户端协议 | 按实际需要修改现有 `.proto`、生成 Go/TS 协议并接入客户端 | C/S 的 MsgID 与 Service 的 CommandID 分开；如增加 Agent 推送，命令归 `agent.go` 的同一公开命令块，并重新生成 RPC 契约 |
 | 6. 实现接入组件 | 在 access 根目录新增 `com<游戏>.go`，与 Agent 同为 `package main`；实现现有 `gameComponent` 并加入唯一 `games` 清单 | 参考 [commole](../nodes/access/commole.go)、[comlandlord](../nodes/access/comlandlord.go)；通过 `componentDependencies` 取当前身份，不保存父 Agent/self，不复制状态。进入 RPC 的错误交 `enterFailure` 分类并保留已知清理路由；关闭边界见 [DESIGN](DESIGN.md#33-失败替换与断线) |
@@ -144,7 +144,7 @@ const (
 **从地鼠 Enter 看一条最小接线**：
 
 1. [game.proto](../nodes/access/proto/demo/v1/game.proto) 定义公共 `EnterTable`。[onEnterTable](../nodes/access/agent_table.go) 向 Online 申请房间占用或读取原占用，再把回执中的实际 NodeID 交给游戏组件。
-2. [comMole](../nodes/access/commole.go) 使用生成的 [moleentry 契约](../common/rpc/moleentry/commands.gen.go) Call 地鼠入口，传占用 ID 和是否仅恢复；[MoleEntryService](../nodes/mole/moleentryservice.go) 核对占用，再 Call [MoleService](../nodes/mole/moleservice.go) 入桌。
+2. [comMole](../nodes/access/commole.go) 使用生成的 [moleentry 契约](../common/rpc/moleentry/commands.gen.go) Call 地鼠入口，传占用 ID 和是否仅恢复；[房间服务](../nodes/mole/roomservice.go) 核对占用，再 Call [MoleService](../nodes/mole/moleservice.go) 入桌。
 3. 组件提取桌 ID，再校验快照和余额；全部通过后 Agent 才响应。地鼠收到未知结果时，即使没有桌 ID，仍按原占用尽力清理。推送由组件的 `CommandHandlers` 注册，Agent 的 `games` 清单统一组装。
 
 新游戏替换自己的协议、Service 和校验，不复制地鼠记账规则。客户端协议生成与 RPC 常量生成是两个独立步骤；以上只展示进入链路，超时、离开及资金边界须按该游戏实际设计补齐。

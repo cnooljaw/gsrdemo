@@ -40,7 +40,7 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 
 	game := newMoleService()
 	game.onStopped = service.onStopped
-	entry := newMoleEntryService(service.node, service.settlementNode, service.roomID, service.process.Instance())
+	room := newRoomService(service.node, service.settlementNode, service.roomID, service.process.Instance())
 	submission := newMoleSubmissionService(service.checkpoint, service.settlementNode)
 	game.lease, submission.lease = lease, lease
 	for _, child := range []struct {
@@ -48,7 +48,7 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 		service gsr.Service
 	}{
 		{moleServiceName, game},
-		{moleEntryName, entry},
+		{roomServiceName, room},
 		{moleSubmissionName, submission},
 	} {
 		id, err := self.CreateService(ctx, child.service)
@@ -59,7 +59,7 @@ func (service *mainService) OnStart(ctx context.Context, self gsr.ServiceContext
 			return err
 		}
 		switch child.name {
-		case moleEntryName:
+		case roomServiceName:
 			if err := self.Node().RegisterService(gamenode.RoomServiceName, id); err != nil {
 				return err
 			}

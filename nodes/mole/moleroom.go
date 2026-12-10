@@ -11,7 +11,7 @@ import (
 
 const (
 	moleObserveRoomCommand  runtime.CommandID = 2  // MainService
-	moleRefreshRoomCommand  runtime.CommandID = 5  // Entry
+	moleRefreshRoomCommand  runtime.CommandID = 5  // roomService
 	moleRoomProgressCommand runtime.CommandID = 15 // MoleService
 	moleRoomPollPeriod                        = 250 * time.Millisecond
 )
@@ -26,7 +26,7 @@ type moleRoomProgress struct {
 
 func (service *mainService) observeRoom(self gsr.CommandContext) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*moleCallTimeout)
-	value, err := self.CallName(ctx, moleEntryName, moleRefreshRoomCommand)
+	value, err := self.CallName(ctx, roomServiceName, moleRefreshRoomCommand)
 	cancel()
 	if err != nil {
 		logMoleError(self, "地鼠房间分配或排空进度未确认", err)
@@ -35,7 +35,7 @@ func (service *mainService) observeRoom(self gsr.CommandContext) error {
 		if !gamenode.BeforeDeadline(time.Now(), service.leaseDeadline) {
 			return errMoleLeaseExpired
 		}
-		confirmed, err := gamenode.ConfirmRoomDrain(self, moleCallTimeout, moleServiceName,
+		confirmed, err := gamenode.ConfirmRoomDrain(self, moleCallTimeout, gameName,
 			service.roomID, service.node, service.process.Instance(), revision)
 		if err == nil {
 			_ = self.Logger().Info("地鼠旧节点清理结束", "room_id", service.roomID, "revision", revision, "drained_at_ms", confirmed)
@@ -51,7 +51,7 @@ func (service *mainService) observeRoom(self gsr.CommandContext) error {
 	return err
 }
 
-func (service *moleEntryService) handleRefreshRoom(self gsr.CommandContext) (uint64, error) {
+func (service *roomService) handleRefreshRoom(self gsr.CommandContext) (uint64, error) {
 	if self.Source() == 0 {
 		return 0, runtime.ErrUnknownCommand
 	}
@@ -71,7 +71,7 @@ func (service *moleEntryService) handleRefreshRoom(self gsr.CommandContext) (uin
 	return 0, nil
 }
 
-func (service *moleEntryService) handleCheckRoomTarget(self gsr.CommandContext, roomID string) (string, error) {
+func (service *roomService) handleCheckRoomTarget(self gsr.CommandContext, roomID string) (string, error) {
 	if service.room.ID != roomID {
 		return "", errMoleRoomUnavailable
 	}
@@ -91,7 +91,7 @@ func (service *moleEntryService) handleCheckRoomTarget(self gsr.CommandContext, 
 	return service.room.Instance, nil
 }
 
-func (service *moleEntryService) handleGetRoomStatus(self gsr.CommandContext, roomID string) (map[string]any, error) {
+func (service *roomService) handleGetRoomStatus(self gsr.CommandContext, roomID string) (map[string]any, error) {
 	if service.room.ID != roomID {
 		return nil, errMoleRoomUnavailable
 	}
@@ -111,14 +111,14 @@ func (service *moleEntryService) handleGetRoomStatus(self gsr.CommandContext, ro
 		playing = progress.tables
 	}
 	return map[string]any{
-		"game": moleServiceName, "room_id": roomID, "game_node": string(service.room.Node),
+		"game": gameName, "room_id": roomID, "game_node": string(service.room.Node),
 		"instance_id": service.room.Instance, "mode": string(service.room.Mode), "lease_deadline_ms": progress.leaseDeadlineMS,
 		"waiting_tables": uint64(0), "playing_tables": playing, "settling_tables": settling, "cleaning_tables": cleaning,
 		"pending_hits": progress.pendingHits, "held_claims": progress.heldClaims,
 	}, nil
 }
 
-func (service *moleEntryService) roomProgress(self gsr.CommandContext, beginDrain bool) (moleRoomProgress, error) {
+func (service *roomService) roomProgress(self gsr.CommandContext, beginDrain bool) (moleRoomProgress, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), moleCallTimeout)
 	defer cancel()
 	value, err := self.CallName(ctx, moleServiceName, moleRoomProgressCommand, beginDrain)

@@ -253,7 +253,7 @@ Bind 超时可能已经生效，access 不自动重发，只尝试清理候选 L
 
 #### 游戏节点房间运维
 
-Online 控制台按配置的目标 NodeID Call `room`，各节点的目录或 Entry 直接处理 [公共房间命令](../common/gamenode/room.go)。控制台切换前核对状态里的游戏、房间、节点和预检实例，再调用 Online 的 `SwitchReadyRoomNodeCommand`。斗地主 CLI 也通过 `room` 预检目标和查询状态。
+Online 控制台按配置的目标 NodeID Call `room`，各节点的房间服务直接处理 [公共房间命令](../common/gamenode/room.go)。控制台切换前核对状态里的游戏、房间、节点和预检实例，再调用 Online 的 `SwitchReadyRoomNodeCommand`。斗地主 CLI 也通过 `room` 预检目标和查询状态。
 
 | Command 常量 | CommandID | 顺序参数 | 成功结果 |
 | --- | ---: | --- | --- |
@@ -266,7 +266,7 @@ Online 控制台按配置的目标 NodeID Call `room`，各节点的目录或 En
 
 ### 2.4 mole：进入与桌内操作
 
-Access 按 Online 占用返回的实际 NodeID 调用 [Entry](../nodes/mole/moleentryservice.go) 和 [MoleService](../nodes/mole/moleservice.go)。共享常量见 [Entry 契约](../common/rpc/moleentry/commands.gen.go)与 [Mole 契约](../common/rpc/mole/commands.gen.go)。表中的 `tableID string` 对应快照字段 `table_id`，随业务参数传给 MoleService。
+Access 按 Online 占用返回的实际 NodeID 调用 [房间服务](../nodes/mole/roomservice.go) 和 [MoleService](../nodes/mole/moleservice.go)。共享常量见 [房间服务契约](../common/rpc/moleentry/commands.gen.go)与 [Mole 契约](../common/rpc/mole/commands.gen.go)。表中的 `tableID string` 对应快照字段 `table_id`，随业务参数传给 MoleService。
 
 | Service | Command 常量 | CommandID | 顺序参数 | 成功结果 |
 | --- | --- | ---: | --- | --- |
@@ -277,13 +277,13 @@ Access 按 Online 占用返回的实际 NodeID 调用 [Entry](../nodes/mole/mole
 
 Access 核对 Snapshot 的 `table_id` 与当前桌一致，确认 Leave 后清理桌标识。断线时仍按 UserID、LoginID、占用 ID 尽力调用 `MoleLeaveGameCommand`，不要求已有桌 ID。非法回包处理见[失败与断线](DESIGN.md#33-失败替换与断线)。
 
-Entry 核对原占用、实际节点、当前进程 `instance_id` 及配置的房间。占用不匹配返回 `mole.game_claim_mismatch`，本地租约失效返回 `mole.lease_expired`。原座已离开但本人结算或占用释放待确认时，恢复返回 `mole.settlement_pending`。`mole.original_table_gone` 表示确认没有原成员且原占用已释放或已不存在。排空时新入桌和新命中可返回 `mole.room_unavailable`。
+房间服务核对原占用、实际节点、当前进程 `instance_id` 及配置的房间。占用不匹配返回 `mole.game_claim_mismatch`，本地租约失效返回 `mole.lease_expired`。原座已离开但本人结算或占用释放待确认时，恢复返回 `mole.settlement_pending`。`mole.original_table_gone` 表示确认没有原成员且原占用已释放或已不存在。排空时新入桌和新命中可返回 `mole.room_unavailable`。
 
-`room` 和 `mole-entry` 指向同一个 Entry Service。预检和状态查询见[游戏节点房间运维](#游戏节点房间运维)。
+`room` 和 `mole-entry` 指向同一个房间服务。预检和状态查询见[游戏节点房间运维](#游戏节点房间运维)。
 
-内部余额视图字段为 `balance/confirmed_balance/available int64`、`version/revision uint64`；access 在 C/S 边界把 confirmed_balance/version 转成 ConfirmedSilver。只有 MoleService 明确返回 `mole.balance_required`，Entry 才调用 `settlementread.GetBalanceCommand`；已有内存账不接受查询结果覆盖。
+内部余额视图字段为 `balance/confirmed_balance/available int64`、`version/revision uint64`；access 在 C/S 边界把 confirmed_balance/version 转成 ConfirmedSilver。只有 MoleService 明确返回 `mole.balance_required`，房间服务才调用 `settlementread.GetBalanceCommand`；已有内存账不接受查询结果覆盖。
 
-同 LoginID/ActionID 的相同目标请求在记录保留期间返回原结果，冲突拒绝；服务端生成 HitID 并固定抽样，OperationID 沿用 HitID。客户端结果未知不换 ID 重抽，不经 Entry 查询原 HitID。桌、成员和内存账的同步规则及恢复边界见[地鼠设计](DESIGN.md#5-地鼠即时玩法与后台入账)。
+同 LoginID/ActionID 的相同目标请求在记录保留期间返回原结果，冲突拒绝；服务端生成 HitID 并固定抽样，OperationID 沿用 HitID。客户端结果未知不换 ID 重抽，不经房间服务查询原 HitID。桌、成员和内存账的同步规则及恢复边界见[地鼠设计](DESIGN.md#5-地鼠即时玩法与后台入账)。
 
 ### 2.5 landlord：凑桌与牌桌操作
 
@@ -445,12 +445,12 @@ OperationID 是全局财务身份，BatchID 是提交身份。同身份同内容
 
 ### 2.9 节点内协作
 
-节点内协作使用本地 Call 或 Send。地鼠的 Entry、MoleService 和 Submission 通过消息协作，桌与内存账之间直接调用普通函数。
+节点内协作使用本地 Call 或 Send。地鼠的房间服务、MoleService 和 Submission 通过消息协作，桌与内存账之间直接调用普通函数。
 
 | 调用方 → 目标 Service | 本地 Command 常量 | CommandID | 方式 | 顺序参数 | 结果与来源限制 |
 | --- | --- | ---: | --- | --- | --- |
-| Entry → `mole` | `moleJoinTableCommand` | 1 | Call | `U, L, N, A, seed map, claimID string, resumeOnly bool`。`claimID` 必填。`seed` 可为 nil，否则含 `amount int64, version uint64` | 完整快照及 silver。缺账户且无 `seed` 返回 `mole.balance_required`，不修改状态。仅非零本地来源 |
-| Entry → `mole` | `moleLeaveGameLocalCommand` | 13 | Call | `U, L, claimID string`。`claimID` 必填 | 移除匹配成员或确认没有成员后返回 true。仅非零本地来源。随后由 Entry 释放占用 |
+| `mole-entry` → `mole` | `moleJoinTableCommand` | 1 | Call | `U, L, N, A, seed map, claimID string, resumeOnly bool`。`claimID` 必填。`seed` 可为 nil，否则含 `amount int64, version uint64` | 完整快照及 silver。缺账户且无 `seed` 返回 `mole.balance_required`，不修改状态。仅非零本地来源 |
+| `mole-entry` → `mole` | `moleLeaveGameLocalCommand` | 13 | Call | `U, L, claimID string`。`claimID` 必填 | 移除匹配成员或确认没有成员后返回 true。仅非零本地来源。随后由房间服务释放占用 |
 | Pulse → `mole` | `moleTickCommand` | 5 | Send | 无 | 先归批，再推进一批到期刷新。仅非零本地来源 |
 | MoleService → 自身 ServiceID | `moleRefreshCommand` | 12 | Send | 无 | 分批刷新剩余到期的桌，仅接受自身来源，最多一条续批在途。预算与失败边界见[刷新调度](DESIGN.md#54-检查点与故障边界) |
 | Submission → `mole` | `moleInitAccountingCommand` | 6 | Send | `pool molePool, sequence uint64` | 初始化恢复统计。仅非零本地来源 |
@@ -549,8 +549,8 @@ C2S_LOGIN（1001）
 ```text
 EnterTable(game="mole")
   → Agent 取得或核对 Online 占用，再 Call moleentry.MoleEnterGameCommand
-  → Entry 核对 Online 登录和占用
-  → Entry 本地 Call moleJoinTableCommand
+  → 房间服务核对 Online 登录和占用
+  → 房间服务本地 Call moleJoinTableCommand
   → 缺余额时 Call settlementread.GetBalanceCommand，带确认余额重试 moleJoinTableCommand
   ← EnterTableResponse，返回完成选桌、入座和账户初始化后的快照，余额在 snapshot.mole.silver
 
