@@ -18,7 +18,12 @@ import (
 	demopb "github.com/cnooljaw/gsrdemo/nodes/access/gen/demo/v1"
 )
 
-// TestAccessLandlordRollingRoomLiveMySQL 保护同房切换、旧桌重登、运行状态及待结算排空。
+const (
+	landlordOtherRoom = "1002"
+	landlordOtherNode = "landlord-other"
+)
+
+// TestAccessLandlordRollingRoomLiveMySQL 保护滚服时恢复原桌、跨房请求及结算后排空。
 func TestAccessLandlordRollingRoomLiveMySQL(t *testing.T) {
 	runAccessProcessFixture(t, 5, 2, "landlord", dhmjOutageNone, true)
 }
@@ -146,6 +151,7 @@ func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string
 		return view
 	}
 	switchRoom(old, "0", "game_node=landlord-old revision=1")
+	switchAccessRoomOnConsole(t, ctx, roomAdminAddress, "/api/rooms/landlord/"+landlordOtherRoom, "", landlordOtherNode, 0)
 	clients, bySeat, active := seatAccessLandlordRound(t, gates, players[:3], room)
 	if active.GetPhase() != "playing" {
 		t.Fatalf("老桌未开局: %s", active.GetPhase())
@@ -184,6 +190,11 @@ func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string
 	view := enter(resumed, true)
 	if view.TableId != active.TableId || view.GetPlayers()[view.Seat].GetLandlord().GetTrustee() {
 		t.Fatal("切换后未恢复原桌并解除托管")
+	}
+	otherRoomRequest := &demopb.EnterTableRequest{Game: "landlord", RoomId: landlordOtherRoom}
+	originalView := landlordProcessView(t, resumed, demopb.MsgId_C2S_ENTER_TABLE, otherRoomRequest)
+	if originalView.GetRoomId() != room || originalView.GetTableId() != active.TableId || originalView.Seat != view.Seat {
+		t.Fatalf("有原占用时显式选另一房应继续恢复原房原座: %s / %s / %d", originalView.GetRoomId(), originalView.GetTableId(), originalView.Seat)
 	}
 	clients[0] = resumed
 	bySeat[view.Seat] = resumed
@@ -239,5 +250,9 @@ func verifyLandlordRollingRoom(t *testing.T, ctx context.Context, gates []string
 		if len(accessProcessRedis(t, ctx, redisAddress, "GET", claimKey(index))) != 0 {
 			t.Fatalf("旧节点退出时仍有在局占用: %d", players[index].id)
 		}
+	}
+	otherView := landlordProcessView(t, resumed, demopb.MsgId_C2S_ENTER_TABLE, otherRoomRequest)
+	if otherView.GetRoomId() != landlordOtherRoom || otherView.GetTableId() == active.TableId || otherView.GetPhase() != "waiting" {
+		t.Fatalf("原占用释放后应通过原连接进入另一房间: %s / %s / %s", otherView.GetRoomId(), otherView.GetTableId(), otherView.GetPhase())
 	}
 }

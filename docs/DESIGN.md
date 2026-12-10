@@ -392,7 +392,7 @@ Redis 与 MySQL 之间没有跨库事务。恢复依赖 Redis 中已经保存的
 | 地鼠新玩家走新节点，旧命中入账后原玩家以确认余额换桌 | [双节点进程验收](../nodes/access/access_mole_rolling_test.go) |
 | 斗地主成员回收、重登隔离、Join 核对与慢目录退避 | [成员回收用例](../nodes/landlord/attackservice_test.go)、[牌桌通信及 Pulse 用例](../nodes/landlord/attackservice_cluster_test.go) |
 | 斗地主未入座预留到期、空桌退出及超时已入座保护 | [期限规则用例](../nodes/landlord/landlordreservation_test.go)、[真实 TCP 与 Pulse 用例](../nodes/landlord/landlordreservation_cluster_test.go) |
-| 斗地主同房滚服、新桌分配、原桌重登和待结算排空 | [双节点进程验收](../nodes/access/access_landlord_rolling_test.go) |
+| 斗地主同房滚服、新桌分配、跨房时恢复原座、待结算排空及释放后换房 | [真实进程验收](../nodes/access/access_landlord_rolling_test.go) |
 | 斗地主规则、Call 终态、超时隔离、原请求重试、暂停与清理 | [attackgame_test.go](../nodes/landlord/attackgame_test.go)、[roundsettlement_test.go](../nodes/landlord/roundsettlement_test.go)、[Journal 故障用例](../nodes/landlord/landlordjournal_test.go)、[Call 集成用例](../nodes/landlord/roundsettlement_cluster_test.go) |
 | 定海麻将等待区、牌桌事件、离线托管至终局和空桌回收 | [四人凑桌与重连](../nodes/dhmj/roomservice_cluster_test.go)、[牌桌事件用例](../nodes/dhmj/roundevents_test.go)、[离线托管与空桌回收](../nodes/dhmj/table_reclaim_test.go) |
 | 定海麻将 CLI 事件恢复与四人实际结算 | [客户端恢复用例](../typeclient/src/dhmj.test.ts)、[四人进程验收](../nodes/access/access_dhmj_cli_test.go) |

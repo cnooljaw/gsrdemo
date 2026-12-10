@@ -300,6 +300,9 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 		nodeNames = []string{"login", "online", "settlement", game + "-old", game + "-new", "access-01"}
 	}
 	rollingLandlord := rolling && game == "landlord"
+	if rollingLandlord {
+		nodeNames = append(nodeNames, landlordOtherNode)
+	}
 	if outage == dhmjOutageRejoin || outage == dhmjOutageRestart {
 		nodeNames = append(nodeNames, "mole")
 	}
@@ -353,12 +356,18 @@ func runAccessProcessFixture(t *testing.T, playerCount, accessCount int, game st
 			if roomAdminAddress != "" {
 				body += fmt.Sprintf("room_admin:\n  address: %s\n  rooms:\n    - game: %s\n      room_id: %q\n      nodes: [%s-old, %s-new]\n",
 					roomAdminAddress, game, testRoomIDs[game], game, game)
+				if rollingLandlord {
+					body += fmt.Sprintf("    - game: landlord\n      room_id: %q\n      nodes: [%s]\n", landlordOtherRoom, landlordOtherNode)
+				}
 			}
 		}
 		if node == "settlement" {
 			body += "mysql_dsn: " + strconv.Quote(settlementDSN) + "\n"
 		}
 		room := testRoomIDs[role]
+		if node == landlordOtherNode {
+			room = landlordOtherRoom
+		}
 		if room != "" {
 			body += fmt.Sprintf("redis_url: redis://%s/0\nredis_key: %s\nroom_id: %q\n", redisAddress, accessRedisKey, room)
 		}
