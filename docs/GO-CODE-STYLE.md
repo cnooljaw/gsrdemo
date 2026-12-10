@@ -107,7 +107,7 @@ func (mole *comMole) ProtocolHandlers() map[uint32]any {
 - 每个 Service 使用独立命令块，和 Dispatcher 就近维护；块内所有命令都显式赋值。同一 Service 编号唯一，不同 Service 可以复用编号。当前为未部署的 demo，CommandID 可重新整理，无需为已删除接口保留编号；调整时同步生成契约、调用方、测试和协议文档。
 - 标记格式为 `//rpc:service <契约包名> public|private [name=<本地名称常量>]`。包名使用小写字母，公开契约包名在仓库中唯一。`name=` 引用同一块内显式定义的非空字符串，生成固定 `ServiceName`；其他项为 uint32 范围的显式整数，首字母大写后导出。生成器只提取常量，不生成 Handler、参数编解码、调用包装或重试策略。
 - 契约包名应与现有 Service 名称对应；不同节点有同名 Service 时加节点前缀，例如 `mole` 对应 MoleService，`landlordattack` 对应斗地主 AttackService，避免再引入一套角色名称。
-- 固定单实例和服务池生成固定逻辑名称；池成员共享一份契约，数量和成员 ID 不进入生成文件。动态房间省略 `name=`，只生成命令，调用使用业务返回的实例名称。节点地址从配置取得。
+- 固定单实例和服务池生成固定逻辑名称。池成员共享一份契约，数量和成员 ID 由节点配置和运行时管理。动态 Agent 和牌桌省略 `name=`，只生成命令，调用使用业务返回的 ServiceName。NodeID、房号与 ServiceName 的关系见[寻址示例](DESIGN.md#23-service-契约与寻址)。
 - 源定义由对应节点维护，`common/rpc/<service>/commands.gen.go` 由工具生成并纳入 Git。所属节点内部优先引用源定义，跨节点调用方引用生成常量；禁止手改生成文件或另抄一份编号。Agent 与游戏接入组件在同包内通过文件和类型组织，直接共享 Agent 命令，不为共享常量增加独立包。工程生成与同步检查命令见 [README](../README.md#开发与验证)。
 - 多个游戏共同实现的房间运维命令在 [common/gamenode](../common/gamenode/room.go) 定义一次，各游戏的 Dispatcher 和调用方直接引用这组常量。
 - 公开/私有标记控制契约生成，不是 GSR 的访问控制。节点组装决定是否对外发布名称；需要限制本地来源的 Handler 继续执行来源检查，不能依赖常量是否导出。

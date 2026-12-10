@@ -38,25 +38,32 @@ GSR、nbgameserver、ServerLogic/hlddz 和 GoServerActorFsm 的相邻仓库只�
 | AccessToken | 认证后签发的平台凭据，用于建立登录，不代表某条在线连接 |
 | LoginID | 每次成功登录生成的随机身份，用于隔离旧连接、旧操作和迟到解绑 |
 | AccessNode + AgentName | 跨节点推送地址；不使用临时 ServiceID 作为远程业务地址 |
-| Membership | 斗地主成员实例，隔离离开后重进的迟到清理；地鼠成员与账务由同一 owner 修改，不使用此字段 |
-| ActionID / Turn | 地鼠客户端请求身份 / 斗地主轮次，用于检查重复或迟到操作 |
+| RoomID（`room_id`） | 全局唯一的房号，供客户端选房，例如 `1002` |
+| NodeID（`game_node`） | Cluster 路由名，例如 `landlord-04`。地址在 `nodes.yaml`，游戏准入和恢复使用实际占用中的 NodeID |
+| 实例 ID（`instance_id`） | 进程启动身份。同一 NodeID 重启会取得新实例 ID，用于核对租约、滚服预检和排空确认 |
+| ClaimID | Online 为一个账号保留的游戏占用身份。释放时按原身份核对 |
+| TableID（`table_id`） | 游戏节点中的桌标识，用于匹配快照和事件 |
+| Membership | 斗地主、定海麻将的入座身份，用于核对预留和隔离迟到清理 |
+| ActionID / Turn | 地鼠客户端请求身份 / 牌桌操作轮次，用于检查重复或迟到操作 |
 | OperationID / BatchID | 财务原子操作身份 / 结算请求批次身份，重试不得改 ID 或内容 |
 
 ### 2.3 Service 契约与寻址
 
 节点的业务命令定义在对应 Service 文件或附近。公开 Service 按整块命令生成共享契约，私有 Service 只保留节点内定义；节点内部优先使用源常量，跨节点引用 `common/rpc/<service>`。维护规则与生成入口见 [Service 命令与共享契约](GO-CODE-STYLE.md#331-service-命令与共享契约)。
 
-| 节点 | 公开契约包 | 寻址方式 |
-| --- | --- | --- |
-| login | `auth`、`token` | 固定名称 `auth`、`token` |
-| online | `online` | 固定名称 `online` |
-| settlement | `settlementwrite`、`settlementread` | 固定池名 `settlement-write`、`settlement-read`，成员由 GSR 选择 |
-| access | `accessagent` | 登录位置中的动态 AgentName |
-| mole | `mole`、`moleentry` | 均为固定入口；`TableID` 随业务参数传递 |
-| landlord | `landlord`、`landlordattack` | 固定目录名称 `landlord`，目录返回牌桌的 `service_name` 用于跨节点 Call，`TableID` 用于业务校验 |
-| dhmj | `dhmj`、`dhmjattack` | 固定目录名称 `dhmj`。目录返回牌桌 `service_name`，Access 用它直呼入桌及后续操作。`TableID` 用于识别同桌状态 |
+| 节点角色 | 示例 NodeID | 公开契约包 | ServiceName |
+| --- | --- | --- | --- |
+| login | `login` | `auth`、`token` | 固定名称 `auth`、`token` |
+| online | `online` | `online` | 固定名称 `online` |
+| settlement | `settlement` | `settlementwrite`、`settlementread` | 固定池名 `settlement-write`、`settlement-read`，由 GSR 选择成员 |
+| access | `access-01` | `accessagent` | 登录位置中的动态 AgentName |
+| mole | `mole-01` | `moleentry`、`mole` | 房间服务 `mole-entry`、玩法服务 `mole`。TableID 随玩法参数传递 |
+| landlord | `landlord-04` | `landlord`、`landlordattack` | 房间服务 `landlord`、该服务返回的动态牌桌 `service_name` |
+| dhmj | `dhmj-01` | `dhmj`、`dhmjattack` | 房间服务 `dhmj`、该服务返回的动态牌桌 `service_name` |
 
-固定入口生成 `ServiceName`，动态实例的命令独立生成。地鼠、斗地主和麻将的快照与事件使用同一个桌标识概念，Go 业务状态使用 [table.ID](../common/table/id.go)，跨节点与客户端字段使用字符串 `table_id`。业务节点地址从配置或已验证的位置记录取得，池成员数只影响节点组装。公开标记不代替 Handler 的来源、身份和参数校验。
+例如玩家选择斗地主房间 `1002`，Online 返回 `game_node=landlord-04` 时，Access 使用 `landlord-04`、`landlordrpc.ServiceName` 和 `landlordrpc.ResolveCommand` 发起 Call，参数为 UserID、LoginID。房间服务返回牌桌 `service_name` 后，Access 在同一节点直呼本桌。运维通过该节点的公共 `room` 服务预检和查询进度。 [真实入桌调用](../nodes/access/component_table.go) · [房间运维命令](PROTOCOL.md#游戏节点房间运维)
+
+固定入口生成 `ServiceName`，动态实例只生成命令。三款游戏在 Go 中使用 [table.ID](../common/table/id.go)，跨节点与客户端字段使用字符串 `table_id`。Handler 按各自的调用约定校验消息来源、身份与参数。
 
 新增游戏从职责确认、命令定义与生成，到同包组件接入和实际验证的顺序，见 [新增游戏的接入顺序](GO-CODE-STYLE.md#332-新增游戏的接入顺序)。
 
