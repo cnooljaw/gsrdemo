@@ -29,7 +29,9 @@ OnlineService 管理内存中的当前连接位置，以及 Redis 中的账号�
 
 ### 房间配置
 
-`room_admin` 按房号配置所属游戏和候选节点。房号全局唯一，每个 NodeID 只登记在一个房间。同房滚服的节点使用不同 NodeID，配置在同一个房间条目中。新游戏发布公共 `room` 入口后，添加房间和候选节点配置即可纳入控制台。监听仅开放在回环地址，跨机器操作可通过 SSH 转发到 Online 所在主机。 [房间运维契约](../../docs/PROTOCOL.md#游戏节点房间运维)
+`room_admin.address` 是控制台的 HTTP 监听地址，须使用本机回环 IP 和端口，并同时配置至少一间房。省略整个 `room_admin` 配置时，Online 仍提供 Cluster 服务。跨机器操作可通过 SSH 转发到 Online 所在主机。 [Online 配置示例](../../configs/online-01.yaml)
+
+`room_admin.rooms` 按房号配置所属游戏和候选节点。房号全局唯一，每个 NodeID 只登记在一个房间。同房滚服的节点使用不同 NodeID，配置在同一个房间条目中。新游戏发布公共 `room` 入口后，添加房间和候选节点配置即可纳入控制台。 [房间运维契约](../../docs/PROTOCOL.md#游戏节点房间运维) · [HTTP 请求与本地命令](../../docs/ROOM-ROLLOUT.md#运维-http)
 
 ## 默认房间
 

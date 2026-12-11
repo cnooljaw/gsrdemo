@@ -111,14 +111,15 @@ MainService 定期用本地 `refreshRoomRouteCommand` 让房间服务查询 Onli
 
 ### 运维 HTTP
 
-以 `/api/rooms/landlord/1001` 为本例的基础路径，控制台运行在 Online 的本机回环地址。
+Online 的 MainService 先注册本地 `room-admin`，再调用 `self.Node().OpenHTTP`。路由通过 `http.ServeMux` 分发。Handler 用 `HTTPIngress.CallName` 将状态查询、预检和切换交给 `room-admin`，等待上限为 3 秒。运维 Service 在节点内查询或更新接客分配，通过 Cluster 查询游戏节点的状态。 [监听配置](../nodes/online/README.md#房间配置) · [启动源码](../nodes/online/main_service.go) · [HTTP 接入教程](gsr-game-business.html#/28)
 
-| 请求 | 关键参数和结果 |
-| --- | --- |
-| `GET /api/rooms` | 已配置的房间和候选节点 |
-| `GET /api/rooms/landlord/1001` | 当前分配、最近切换记录与节点进度 |
-| `POST /api/rooms/landlord/1001/precheck` | JSON 传 `target`，返回 `current_node`、`target`、`instance_id` 及字符串形式的 `revision` |
-| `POST /api/rooms/landlord/1001/switch` | JSON 传预检返回的 `target`、`instance_id`、`revision`，以及 `operator`。成功返回新修订号 |
+| 请求 | 处理入口 | 关键参数和结果 |
+| --- | --- | --- |
+| `GET /` | HTTP Handler | 返回嵌入的控制台页面 |
+| `GET /api/rooms` | HTTP Handler | 返回已配置的房间和候选节点 |
+| `GET /api/rooms/landlord/1001` | `roomAdminStatusCommand` | 当前分配、最近切换记录与节点进度 |
+| `POST /api/rooms/landlord/1001/precheck` | `roomAdminPrecheckCommand` | JSON 传 `target`，返回 `current_node`、`target`、`instance_id` 及字符串形式的 `revision` |
+| `POST /api/rooms/landlord/1001/switch` | `roomAdminSwitchCommand` | JSON 传预检返回的 `target`、`instance_id`、`revision`，以及 `operator`。成功返回新修订号 |
 
 确认时原样使用预检返回的实例和修订号。例如本轮预检返回修订号 1，确认 JSON 使用 `"revision": "1"`。 [HTTP 实现](../nodes/online/room_admin_http.go)
 
