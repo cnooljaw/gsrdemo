@@ -4,7 +4,7 @@
 
 调用链：客户端 → access → login / online / mole、landlord 或 dhmj → settlement → MySQL。Redis 保存临时认证 Token、地鼠批次和统计检查点，以及斗地主和麻将的待结算请求。
 
-节点设计和调用契约见 [DESIGN](docs/DESIGN.md) 与 [PROTOCOL](docs/PROTOCOL.md)。新增游戏按[接入顺序](docs/GO-CODE-STYLE.md#332-新增游戏的接入顺序)开发，也可在[教程第 20 页](docs/gsr-game-business.html#/20)逐项勾选。开房和切换演示见[教程第 26 页](docs/gsr-game-business.html#/26)。
+首次接触项目可看 [GSR 游戏业务教程](docs/gsr-game-business.html)，从本地运行开始读三款游戏的调用和代码。节点设计和调用契约见 [DESIGN](docs/DESIGN.md) 与 [PROTOCOL](docs/PROTOCOL.md)。开发新游戏可用[接入清单](docs/gsr-game-business.html#/26)逐项勾选。同房切换见[滚服演示](docs/gsr-game-business.html#/29)。
 
 ## 运行 Demo
 
