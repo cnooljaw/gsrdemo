@@ -55,7 +55,7 @@
   <div class="explain">
     <div data-step="1"><h3>准备并启动</h3><p>先启动 MySQL、Redis 并按 README 初始化。每个节点用一个终端启动。</p></div>
     <div data-step="2"><h3>开房并入桌</h3><p>打开本机控制台，将 <code>mole-01</code> 设为地鼠房间 3001 的接客节点。</p></div>
-    <div data-step="3"><h3>看客户端结果</h3><p>演示账号打三次地鼠，观察命中、余额变化和离桌回包。</p></div>
+    <div data-step="3"><h3>看客户端结果</h3><p>看到 <code>enter</code> 后核对实际房号 3001。三次 <code>hit</code> 成功后，客户端打印 <code>leave</code>。</p></div>
   </div>
   <div class="codebox run-code"><div class="code-label">Shell · 在仓库根目录运行</div><pre><code><span class="comment"># 各开一个终端，按顺序启动</span>
 ./scripts/dev.sh run login
@@ -75,10 +75,11 @@ unset demo_password</span></code></pre></div>
 <footer><span>用 GSR 构建游戏业务</span><span>02 / 29</span></footer>
 <aside class="speaker-notes">
   <p>首次按 README 启动 MySQL 和 Redis、安装客户端依赖、构建、建表并准备本机配置，再初始化演示账号、钱包及地鼠检查点。换成斗地主或麻将时，启动命令中的 <code>mole</code> 换成对应的节点，再在控制台开该游戏的房间。</p>
-  <p>用命令行客户端登录后，观察命中和离桌回包。地鼠 CLI 显示 <code>leave</code> 表示已经退出玩法，账务由地鼠节点在后台继续确认。</p>
+  <p><code>login</code> 表示登录成功。<code>enter</code> 的 <code>value.snapshot.roomId</code> 是实际房号。<code>hit</code> 中的 <code>status=accepted</code> 表示地鼠节点已接纳本次命中。<code>leave</code> 表示玩家已离桌，后台继续入账。要确认最终入账，用进程验收按原 HitID 对照 MySQL 流水与余额。</p>
   <p>自动验收用例自行启动所需节点和临时 Redis，并使用本机专用 MySQL。按 README 选普通业务闭环、重登与结算恢复，或同房滚服用例。停演示前先集中核对入账，再按 README 停止服务。</p>
   <h3>操作与验收</h3><ul>
     <li><a href="../README.md#运行-demo">构建、初始化与启动顺序</a></li>
+    <li><a href="../nodes/online/README.md#快速检查控制台">确认房间是否已经开好</a></li>
     <li><a href="../README.md#6-启动多个客户端">三款游戏的客户端命令</a></li>
     <li><a href="../README.md#真实进程验收">真实进程验收</a></li>
     <li><a href="../README.md#同房滚服验收">同房滚服验收</a></li>
