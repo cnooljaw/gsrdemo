@@ -33,6 +33,17 @@ OnlineService 管理内存中的当前连接位置，以及 Redis 中的账号�
 
 `room_admin.rooms` 按房号配置所属游戏和候选节点。房号全局唯一，每个 NodeID 只登记在一个房间。同房滚服的节点使用不同 NodeID，配置在同一个房间条目中。新游戏发布公共 `room` 入口后，添加房间和候选节点配置即可纳入控制台。 [房间运维契约](../../docs/PROTOCOL.md#游戏节点房间运维) · [HTTP 请求与本地命令](../../docs/ROOM-ROLLOUT.md#运维-http)
 
+### 快速检查控制台
+
+Online 启动后，用房间列表确认监听和配置，再读指定房间的当前分配与节点进度。
+
+```sh
+curl -fsS http://127.0.0.1:7890/api/rooms
+curl -fsS http://127.0.0.1:7890/api/rooms/landlord/1001
+```
+
+第一个请求返回配置中的候选节点。第二个请求中，`route: null` 表示房间尚未开房，有分配时可看 `route.game_node`。候选节点的 `status: null` 表示本次未取得它的状态。两个请求均为只读。
+
 ## 默认房间
 
 `default_rooms` 按游戏配置默认房间号，供 `ClaimRoomGameCommand` 在省略房号时使用。默认房先通过控制台开房，再接收玩家。 [Online 配置](../../configs/online-01.yaml) · [准入契约](../../docs/PROTOCOL.md#23-online-登录与房间准入)
