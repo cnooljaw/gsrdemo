@@ -1,6 +1,6 @@
 # GSR Demo
 
-基于 **GSR v1.0.4** 的多节点游戏示例，包含打地鼠、三人斗地主和四人定海麻将。TypeScript 命令行客户端演示登录、玩法事件和银子结算。
+基于 **GSR v1.0.5** 的多节点游戏示例，包含打地鼠、三人斗地主和四人定海麻将。TypeScript 命令行客户端演示登录、玩法事件和银子结算。
 
 调用链：客户端 → access → login / online / mole、landlord 或 dhmj → settlement → MySQL。Redis 保存临时认证 Token、地鼠批次和统计检查点，以及斗地主和麻将的待结算请求。
 
@@ -251,6 +251,8 @@ CLI 自动准备，按牌桌事件更新手牌。能胡就胡，其余响应选�
 
 协议定义在 [game.proto](nodes/access/proto/demo/v1/game.proto)，生成产物入库。需要编辑器 workspace 时执行 `cp go.work.example go.work`，编辑器的 Go SDK 同样须为 1.24+。
 
+`generate access` 使用项目锁定的 GSR v1.0.5 构建消息目录生成器。新版声明支持 `proto3 optional`，Buf 可以正常处理这类字段。麻将协议用可选座位字段区分省略和座位 `0`。
+
 公开 Service 的 RPC 名称与命令在对应 Service 文件中维护，生成到 `common/rpc/<service>/commands.gen.go` 并入库；修改源定义后执行 `generate rpc`。`check` 会只读核对生成结果，缺失、过期或多余的生成文件都会报错。定义方式见 [Service 命令与共享契约](docs/GO-CODE-STYLE.md#331-service-命令与共享契约)，当前入口见 [Service 契约与寻址](docs/DESIGN.md#23-service-契约与寻址)。
 
 RPC 契约生成与客户端协议生成是两个入口，生成后仍需验证实际 Handler 与业务调用链。
@@ -292,7 +294,7 @@ GOWORK=off GSRDEMO_ACCESS_PROCESSES=1 go -C nodes/access test -count=1 \
 
 ## 源码与文档
 
-每个节点是 `nodes/<角色>` 下的独立 Go module；共享配置在 `common/model`，客户端在 `typeclient`；节点间直接使用 GSR Call/Send。构建依赖发布的 GSR v1.0.4。
+每个节点是 `nodes/<角色>` 下的独立 Go module；共享配置在 `common/model`，客户端在 `typeclient`；节点间直接使用 GSR Call/Send。构建依赖发布的 GSR v1.0.5。
 
 - 接入与身份：[Access](nodes/access/README.md)、[Login](nodes/login/README.md)、[Online](nodes/online/README.md)。
 - 游戏与账务：[打地鼠](nodes/mole/README.md)、[斗地主](nodes/landlord/README.md)、[定海麻将](nodes/dhmj/README.md)、[Settlement](nodes/settlement/README.md)。

@@ -10,7 +10,7 @@
 
 | 项目 | 当前约定 |
 | --- | --- |
-| 传输 | GSR v1.0.4 MAC WebSocket；握手、序号和 MAC 由 Gate 处理，业务使用 Protobuf Envelope；MAC 不加密载荷 |
+| 传输 | GSR v1.0.5 MAC WebSocket；握手、序号和 MAC 由 Gate 处理，业务使用 Protobuf Envelope；MAC 不加密载荷 |
 | Envelope | `msg_id uint32`、`request_id uint32`、`payload bytes` |
 | 请求与响应 | `KIND_REQUEST` 使用非零 `request_id`，`KIND_RESPONSE` 携带原 `request_id` |
 | 服务端推送 | `KIND_PUSH` 使用 `request_id=0`，按所属游戏的事件规则更新状态 |

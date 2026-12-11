@@ -2,7 +2,7 @@ module github.com/cnooljaw/gsrdemo/nodes/dhmj
 
 go 1.24.0
 
-require github.com/cnooljaw/gsr v1.0.4
+require github.com/cnooljaw/gsr v1.0.5
 
 require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
